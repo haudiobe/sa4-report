@@ -205,21 +205,25 @@ function evaluate(job, result) {
   return failures;
 }
 
-/** Pure: a result from the description chunks of its Drive files ("IT28 result <id> <i>/<n>"); null while incomplete. */
+/**
+ * Pure: a result from the description chunks of its Drive files ("IT28 result <id> <i>/<n>"); null while incomplete.
+ * After the final run (2026-11-29): Drive lists a file before its description is set (seen: 0.75 s apart), so a part
+ * without a description, or parts that are not yet JSON, are incomplete too -- the next poll reads them again.
+ */
 function assemble(id, files) {
   const parts = {};
   let n = 0;
   files.forEach((f) => {
     const m = new RegExp('^IT28 result ' + id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' (\\d+)/(\\d+)\\.txt$').exec(f.name || '');
     if (!m) return;
-    parts[Number(m[1])] = f.description || '';
+    if (f.description) parts[Number(m[1])] = f.description;
     n = Number(m[2]);
   });
   if (!n) return null;
   for (let i = 1; i <= n; i++) if (parts[i] === undefined) return null;
   let text = '';
   for (let i = 1; i <= n; i++) text += parts[i];
-  return JSON.parse(text);
+  try { return JSON.parse(text); } catch (e) { return null; }
 }
 
 /** The agreed sequence for each copy: the stage pushed with each job. After the last job the original script goes back. */

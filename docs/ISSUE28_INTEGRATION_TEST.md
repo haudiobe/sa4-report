@@ -267,3 +267,6 @@ Run 7 explained the time of the update: a one-off identity check on a copy witho
   - The poll now retries 5xx, 429 and a 403 that Drive marks as a rate limit (`rateLimitExceeded`, `userRateLimitExceeded`): `driveRetryable` in `issue28-jobs.js`, tested in `tests/issue28-jobs.test.js`.
   - Any other 4xx still stops the wait, now with Drive's answer in the message.
   - The harness (`Issue28Check.js`) and the stage pins are unchanged.
+- **A result read before Drive has its description (2026-11-29).** The restarted run stopped after configure-main had finished in the copy: Drive listed the result file 0.75 s before its description was set, and reading the empty part threw.
+  - `assemble` now treats a part without a description, or parts that are not yet JSON, as incomplete; the next poll reads them again (`tests/issue28-jobs.test.js`).
+  - The run went on with `--from 4` after the configure-main result had been read again and checked (`--wait`); the harness and the stage pins are unchanged.

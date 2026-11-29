@@ -100,6 +100,11 @@ const files = parts.map((p, i) => ({ name: 'IT28 result main-x-1 ' + (i + 1) + '
 check('the parts in any order: the result; another job with a longer id is not mixed in', J.assemble('main-x-1', files), JSON.parse(text));
 check('a part missing: not yet (null)', J.assemble('main-x-1', files.filter((x) => !/ 2\/3/.test(x.name))), null);
 check('no part: null', J.assemble('main-x-1', []), null);
+// After the final run (2026-11-29): the poll saw the file before its description was set; the orchestrator stopped.
+check('a part listed before its description is set, or a part cut short: not yet (null), no exception',
+  [J.assemble('main-x-1', files.map((x) => (/ 3\/3/.test(x.name) ? { name: x.name } : x))), J.assemble('main-x-1', files.map((x) => (/ 3\/3/.test(x.name) ? { name: x.name, description: '' } : x))),
+    J.assemble('main-x-1', files.map((x) => (/ 3\/3/.test(x.name) ? { name: x.name, description: x.description.slice(0, -1) } : x))), J.assemble('main-x-2', [{ name: 'IT28 result main-x-2 1/1.txt' }])],
+  [null, null, null, null]);
 
 // After the final run (2026-11-27): inspect stops the plan when the copy is not identical to s5.
 {
