@@ -238,4 +238,17 @@ const PLAN = {
     ['A', 'stage'], ['B', 'stage'], ['C', 'stage'], ['C', 'phase-c'], ['t33', 'stage'], ['t33', 'uninstall']]
 };
 
-module.exports = { JOBS, MANUAL_ROWS, PROTECTED_ROWS, MAIN_MEETING, AHG_MEETING, AHG_CONFIG, AHG_SESSIONS, SETTLED_REFERENCE, PLAN, makeJob, evaluate, assemble };
+/**
+ * A Drive answer the poll may retry (after the final run of 2026-11-27, whose wait stopped on one 403): a server error,
+ * 429, or a 403 that Drive marks as a rate limit. Any other 4xx (a 403 for a missing permission, 401, 404) stays final.
+ */
+const DRIVE_RATE_LIMIT_REASONS = ['rateLimitExceeded', 'userRateLimitExceeded'];
+function driveRetryable(status, bodyText) {
+  if (status >= 500 || status === 429) return true;
+  if (status !== 403) return false;
+  let reasons = [];
+  try { reasons = ((JSON.parse(bodyText || '{}').error || {}).errors || []).map((e) => e && e.reason); } catch (e) { return false; }
+  return reasons.length > 0 && reasons.every((r) => DRIVE_RATE_LIMIT_REASONS.includes(r));
+}
+
+module.exports = { JOBS, MANUAL_ROWS, PROTECTED_ROWS, MAIN_MEETING, AHG_MEETING, AHG_CONFIG, AHG_SESSIONS, SETTLED_REFERENCE, PLAN, makeJob, evaluate, assemble, driveRetryable };

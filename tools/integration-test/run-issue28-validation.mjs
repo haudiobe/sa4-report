@@ -45,21 +45,25 @@ const refresh = async () => {
   tokenAt = Date.now();
 };
 /** Drive metadata of the result files whose name contains `text` (drive.metadata.readonly: names and descriptions only). */
-// A passing Drive or network error (seen: HTTP 500) is retried; the poll goes on.
+// A passing Drive or network error (seen: HTTP 500; a 403 after hours of polling, 2026-11-27) is retried when Drive
+// marks it as passing (issue28-jobs.js driveRetryable: 5xx, 429, a 403 rate limit); any other 4xx stops the poll,
+// with Drive's answer in the message.
 const resultFiles = async (text) => {
   const q = encodeURIComponent("name contains '" + text.replace(/'/g, "\\'") + "' and trashed = false");
   let last = '';
   for (let attempt = 1; attempt <= 6; attempt++) {
+    let final = null;
     try {
       await refresh();
       const r = await fetch('https://www.googleapis.com/drive/v3/files?pageSize=200&orderBy=createdTime desc&fields=files(name,description,createdTime)&q=' + q, { headers: { authorization: 'Bearer ' + token } });
       if (r.ok) return (await r.json()).files || [];
-      last = 'Drive answered ' + r.status;
-      if (r.status < 500 && r.status !== 429) throw new Error(last);
+      const body = await r.text().catch(() => '');
+      last = 'Drive answered ' + r.status + ' ' + body.replace(/\s+/g, ' ').slice(0, 300);
+      if (!J.driveRetryable(r.status, body)) final = new Error(last);
     } catch (e) {
       last = e.message;
-      if (/Drive answered 4\d\d/.test(last) && !/429/.test(last)) throw e;
     }
+    if (final) throw final;
     await sleep(attempt * 10000);
   }
   throw new Error(last + ' (6 attempts)');

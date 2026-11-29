@@ -263,3 +263,7 @@ Run 7 explained the time of the update: a one-off identity check on a copy witho
   - Any difference from s5 stops the run before anything is written: inspect itself only reads, and the plan stops at its first failure.
   - It is then reported; nothing is repaired without a decision.
 - **What it measures for the first time.** phase-b changes a Status, so the summary is rewritten by an update: the cost of the DocumentApp write path.
+- **The wait survives a Drive rate limit (2026-11-27).** The first start of this run stopped while waiting for the runner: after about six hours of polling, one Drive answer was HTTP 403, and every 4xx but 429 ended the wait. Nothing had run in the copy; it stayed at the base stage, with no runner.
+  - The poll now retries 5xx, 429 and a 403 that Drive marks as a rate limit (`rateLimitExceeded`, `userRateLimitExceeded`): `driveRetryable` in `issue28-jobs.js`, tested in `tests/issue28-jobs.test.js`.
+  - Any other 4xx still stops the wait, now with Drive's answer in the message.
+  - The harness (`Issue28Check.js`) and the stage pins are unchanged.

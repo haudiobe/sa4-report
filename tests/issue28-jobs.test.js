@@ -108,5 +108,16 @@ check('no part: null', J.assemble('main-x-1', []), null);
   check('inspect: identical to s5 passes; any difference fails (the plan stops before anything is written)', [J.evaluate(job, result(true)), J.evaluate(job, result(false)).length], [[], 1]);
 }
 
+// After the final run (2026-11-27): one Drive 403 stopped the wait after hours of polling. A rate limit is retried;
+// any other 4xx still stops the poll.
+{
+  const body = (...reasons) => JSON.stringify({ error: { code: 403, errors: reasons.map((r) => ({ domain: 'usageLimits', reason: r })) } });
+  check('the poll retries 5xx, 429 and a 403 rate limit; a 403 for a permission, 401, 404 or an unreadable 403 stays final',
+    [J.driveRetryable(500, ''), J.driveRetryable(503, ''), J.driveRetryable(429, ''), J.driveRetryable(403, body('userRateLimitExceeded')), J.driveRetryable(403, body('rateLimitExceeded')),
+      J.driveRetryable(403, body('insufficientPermissions')), J.driveRetryable(403, body('rateLimitExceeded', 'forbidden')), J.driveRetryable(403, body()), J.driveRetryable(403, 'not json'), J.driveRetryable(403, ''),
+      J.driveRetryable(401, body('userRateLimitExceeded')), J.driveRetryable(404, '')],
+    [true, true, true, true, true, false, false, false, false, false, false, false]);
+}
+
 if (failures) { console.log(`\n${failures} check(s) FAILED`); process.exit(1); }
 console.log('\nAll checks passed.');
