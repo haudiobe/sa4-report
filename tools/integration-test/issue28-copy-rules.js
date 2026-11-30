@@ -90,8 +90,8 @@ const CODE_PATHS = { Code: 'Code.js', HyperLink: 'HyperLink.js', ReportCreator: 
 const RELEASE_T33_SHA = '550bb7c5017613e30c8f5f02c59bf6fcbf425f7e7e7512403ac10006828e321b';
 const STAGES = ['base', 't33', 'A', 'B', 'C', 'original'];
 // The pinned Issue28Check.js (re-pinned deliberately 2026-11-25: fingerprint v2 -- Docs REST read with a field mask, canonical,
-// compared by TDoc number and row, snapshots in Drive and verified; review fixes; all tabs; the runner; fixed steps and cleanup; the update result read; no retry loops, status; Run 7: each update's whole timeline as its own record, the journal of a stopped step too). Before: e8ae8a45..., ef08027f..., 799c1c56..., 9389a540..., a6fe0b9d..., 7a5d4932..., 01016ee9..., 1b5e45cf..., 26f9a482... A different harness is refused.
-const CHECK_SHA = '446710d42d85baddada2c35d4ed6c79f567b531fd459e8fb3a2fac985d6c2e74';
+// compared by TDoc number and row, snapshots in Drive and verified; review fixes; all tabs; the runner; fixed steps and cleanup; the update result read; no retry loops, status; Run 7: each update's whole timeline as its own record, the journal of a stopped step too; 2026-11-30: the tdocListAnchor step -- the TDoc-list anchor of a production main report, by the report's own check). Before: 446710d4..., e8ae8a45..., ef08027f..., 799c1c56..., 9389a540..., a6fe0b9d..., 7a5d4932..., 01016ee9..., 1b5e45cf..., 26f9a482... A different harness is refused.
+const CHECK_SHA = '822309cf7b82bced1f35c763f361207e33dad9155672b30b91fbcb776b3a2703';
 
 /** Every reason why this script/document may not be written as `target` ([] when it may). Pure. */
 function identityRefusals(target, scriptId, project, file) {

@@ -270,3 +270,24 @@ Run 7 explained the time of the update: a one-off identity check on a copy witho
 - **A result read before Drive has its description (2026-11-29).** The restarted run stopped after configure-main had finished in the copy: Drive listed the result file 0.75 s before its description was set, and reading the empty part threw.
   - `assemble` now treats a part without a description, or parts that are not yet JSON, as incomplete; the next poll reads them again (`tests/issue28-jobs.test.js`).
   - The run went on with `--from 4` after the configure-main result had been read again and checked (`--wait`); the harness and the stage pins are unchanged.
+
+## A production-equivalent baseline: the TDoc-list anchor (prepared 2026-11-30, after the final run of 2026-11-29)
+
+- **The finding.** A main report without an agenda TDoc (main meetings have an agenda document) proves that a downloaded TDoc list is its meeting's by `TDOC_LIST_ANCHOR` (TDOC LIST IDENTITY in `Code.js`, `docs/TDOC_LIST_IDENTITY.md`).
+  - An update writes the anchor once: the first update after T-2026.10.16, after every TDoc table of the report was found in the list. Later updates check only that the list still has the anchor's row.
+  - A copy of a report has no document properties, and the runner's cleanup removes every test setting, so each run started without an anchor. Each first update then read all 140 TDoc tables through DocumentApp to establish one: 166 s in Run 7, about 305 s on 2026-11-29, where it ran into the 6-minute limit before any of Phase A's time limits applied.
+  - Production main reports have their anchor from earlier updates; they do not pay this.
+- **The adjustment (test setup only).** One job before Phase A, `tdoc-list-anchor` (`PLAN.main2`: after configure-main, at the base stage, i.e. the T-2026.10.33 code the copy runs):
+  1. `tdocListAnchor`: the configured list is downloaded as the update reads it, and the report's own `assertTdocListIdentity_(..., 'update')` decides. No value is given, hardcoded or restored: the anchor is stored only when every TDoc table of the report is in the list of meeting 60780; otherwise the step fails, nothing is stored and the plan stops.
+     - Then checked: stored for this meeting ID and TDoc list URL; a second check takes it (`via: 'anchor'`); the real list without the anchor's row is refused.
+     - Timed: the download, the first identity check (the measurement asked for), the anchored check.
+     - The first step of an execution; ended at the limit, run again once (it only reads the document).
+  2. `snap`, `compare s5`: the document is still identical to s5.
+  3. `props`: the settings as they are.
+  - The anchor is a document property of the copy: the uninstall removes it with every other test setting (tested).
+  - The identity code is the same in T-2026.10.33 and in A, B and C (byte for byte), so the anchor is the one each stage would find.
+- **The unanchored case stays covered** by the deterministic tests (`tests/tdoc-list-identity.test.js`): without an anchor, a list that does not account for every TDoc table of the report is refused and the document and its properties stay as they were; an anchor of another meeting ID or list URL is no anchor; a report without a TDoc table is refused. The harness step is tested against the same real functions (`tests/issue28-integration-check.test.js`).
+- **A separate improvement candidate, not part of this work.** The first identity check of a report without an anchor reads every TDoc table through DocumentApp, with no time limit (166-305 s measured on 140 tables). It could take the TDoc numbers from the update's Docs API read instead (as the Disposition Summary does since `416875b`). Not approved; no production code changed for the test setup.
+- **Harness.** `CHECK_SHA` re-pinned deliberately to `822309cf` (was `446710d4`); the stage pins are unchanged.
+- **Readiness and list format as the update.** The step first runs the update's own readiness check (`assertMeetingReadyToBuild_`: not the template, the meeting configured, the main-meeting number against its folder) and refuses a list without its `TDoc` or `Agenda item` column, as `downloadAndGroupTdocs_` does -- in both cases nothing is stored (independent review, 2026-11-30).
+- **Resuming.** `PLAN.main2` has one more job: a-validate is now job 5. A stopped run cleans up, and the cleanup removes the anchor, so a resumed run must start at job 4 (`--from 4`) or earlier, never at a-validate. `PLAN['main2:diagnosis']` (Run 7, kept) has no anchor job.

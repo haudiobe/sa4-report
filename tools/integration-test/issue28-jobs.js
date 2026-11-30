@@ -6,7 +6,7 @@
  * Steps (a fixed list; Issue28Check.js runs nothing else): probe | props | snap | compare {from} | update |
  *   configureMeeting {meetingId, expectType, reportType, overrides} | saveSessions {rows} | setProps {props} |
  *   candidates | expectRevision {decision} | resolveRevision {outcome, reason} | closeReportCheck | meetingControl |
- *   sessionRulePreview | sessionRuleSet {rule} | carryPreview | carrySet {on} | uninstall
+ *   sessionRulePreview | sessionRuleSet {rule} | carryPreview | carrySet {on} | tdocListAnchor | uninstall
  */
 
 // Rows typed by hand in a TDoc table: an update or a code change must never change them.
@@ -119,6 +119,13 @@ const JOBS = {
   // the copy's own Status entries are; then Meeting Control twice (each the first step of its execution).
   'mc-benchmark': () => ({ steps: [{ do: 'configure', config: Object.assign({}, AHG_CONFIG) }, { do: 'saveSessions', rows: AHG_SESSIONS.map((s) => Object.assign({}, s)) },
     { do: 'markStatusDropdowns' }, { do: 'props' }, { do: 'meetingControl' }, { do: 'meetingControl' }], expect: ok(0, 1, 2, 3, 4, 5) }),
+  // After the final run of 2026-11-29: the TDoc-list anchor a production main report has (an update writes it once, after
+  // every TDoc table of the report was found in the meeting's list; a copy has none -- its document properties do not
+  // come along -- so its first update read all 140 tables through DocumentApp, 166-305 s, and ran into the limit).
+  // Established by the report's own identity check at the release the copy runs (no value given), timed, verified;
+  // the document unchanged (still s5). Removed by the uninstall like every test setting.
+  'tdoc-list-anchor': () => ({ steps: [{ do: 'tdocListAnchor', retryOnLimit: 1 }, { do: 'snap' }, { do: 'compare', from: SETTLED_REFERENCE.main2, all: true }, { do: 'props' }],
+    expect: ok(0, 1, 3).concat([{ step: 0, rule: 'anchorEstablished', meetingId: String(MAIN_MEETING.meetingId) }, { step: 2, rule: 'identical' }]) }),
   // Read-only: the header rows of the tables that are not TDoc tables (why Meeting Control finds no registration).
   'table-headers': () => ({ steps: [{ do: 'tableHeaders' }], expect: ok(0) }),
   // Phase C, main meeting: Meeting Control's data (plenary agenda and schedule sources) is read without errors.
@@ -201,6 +208,12 @@ function evaluate(job, result) {
     if (e.rule === 'closeBlocks' && !r.tdocBlocking) failures.push(at + ': the unresolved expected revision of ' + r.tdoc + ' does not block Close Report');
     if (e.rule === 'closeInformation' && (r.tdocBlocking || !r.tdocInformation)) failures.push(at + ': the closed record of ' + r.tdoc + ' is ' + (r.tdocBlocking ? 'still blocking' : 'not listed as information'));
     if (e.rule === 'clean' && !r.clean) failures.push(at + ': cleanup incomplete');
+    if (e.rule === 'anchorEstablished') {
+      const a = r.anchor || {};
+      if (!a.tdoc || a.meetingId !== e.meetingId || !a.sameListUrl) failures.push(at + ': no anchor of meeting ' + e.meetingId + ' and its TDoc list stored (' + JSON.stringify(a) + ')');
+      if (r.anchoredVia !== 'anchor') failures.push(at + ': the second identity check did not take the anchor (' + r.anchoredVia + ')');
+      if (!r.listWithoutAnchorRefused) failures.push(at + ': a list without the anchor row was not refused');
+    }
   });
   return failures;
 }
@@ -229,7 +242,7 @@ function assemble(id, files) {
 /** The agreed sequence for each copy: the stage pushed with each job. After the last job the original script goes back. */
 const PLAN = {
   // The clean copy of 2026-11-25 (the first main copy was changed by the killed updates and is kept as evidence).
-  main2: [['base', 'inventory'], ['base', 'inspect'], ['base', 'configure-main'],
+  main2: [['base', 'inventory'], ['base', 'inspect'], ['base', 'configure-main'], ['base', 'tdoc-list-anchor'],
     ['A', 'a-validate'], ['A', 'headings'], ['B', 'stage'], ['B', 'phase-b'], ['C', 'stage'], ['C', 'meeting-control'],
     ['t33', 'rollback'], ['t33', 'uninstall']],
   main: [['base', 'inventory'], ['base', 'determinism'], ['base', 'configure-main'], ['base', 'stage'],

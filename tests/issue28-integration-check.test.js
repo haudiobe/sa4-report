@@ -592,6 +592,67 @@ console.log('the runner: jobs pushed with a stage run by themselves in the copy 
     S.Logger.getLog = realLog;
     delete S.PERF_STAGES_; delete S.PERF_TIMINGS_; delete S.PERF_COUNTERS_;
   }
+  {
+    // After the final run (2026-11-29): the TDoc-list anchor of a production main report, established by the report's own
+    // identity check (the real functions of Code.js here; only the list download and the document are stand-ins).
+    const keep = { getReportConfig_: S.getReportConfig_, downloadTdocListXlsx_: S.downloadTdocListXlsx_, DriveApp: S.DriveApp, SpreadsheetApp: S.SpreadsheetApp, detectTdocTablesInDocument_: S.detectTdocTablesInDocument_, getReportBody_: S.getReportBody_, assertMeetingReadyToBuild_: S.assertMeetingReadyToBuild_ };
+    const cfg = { MEETING_ID: '60780', TDOC_LIST_URL: 'https://example.invalid/list-60780.xlsx', AGENDA_TDOC: '' };
+    let listRows = ['S4-261001', 'S4-261002', 'S4-261003'];
+    let reportTdocs = ['S4-261001', 'S4-261002'];
+    let trashed = 0;
+    let scans = 0;
+    let notReady = '';
+    let header = ['TDoc', 'Title', 'Agenda item', 'Uploaded'];
+    S.assertMeetingReadyToBuild_ = () => { if (notReady) throw new Error(notReady); };
+    S.getReportConfig_ = () => Object.assign({}, cfg);
+    S.downloadTdocListXlsx_ = () => ({ blob: { setName: () => {} } });
+    S.DriveApp = { createFile: () => ({ setTrashed: () => { trashed++; } }) };
+    S.SpreadsheetApp = { open: () => ({ getSheets: () => [{ getDataRange: () => ({ getValues: () => [header].concat(listRows.map((n) => [n, 'T ' + n, '7.1', '2026-11-10'])) }) }] }) };
+    S.getReportBody_ = () => ({});
+    S.detectTdocTablesInDocument_ = () => { scans++; return reportTdocs.map((n) => ({ tdoc: n })); };
+    const tj = J.makeJob('main2', 'tdoc-list-anchor', 'ta1');
+    const run1 = (id, steps) => { S.IT28_JOB_ = { id: id, steps: steps }; tickUntilDone(); return results[results.length - 1].r; };
+    delete store.TDOC_LIST_ANCHOR;
+    const a = run1('main2-anchor-ta1', [tj.steps[0]]).steps[0];
+    const anchorStored = store.TDOC_LIST_ANCHOR ? JSON.parse(store.TDOC_LIST_ANCHOR) : null;
+    check('tdocListAnchor: no anchor yet -- the report accounts for the list: established by the report\'s own check (via report, the report read once), stored for this meeting and list, the second check takes it, the list without it refused; the temporary file trashed',
+      [a.ok, a.before, a.via, scans, anchorStored && anchorStored.tdoc, anchorStored && anchorStored.meetingId, a.anchor.sameListUrl, a.anchoredVia, a.listWithoutAnchorRefused, trashed, typeof a.identityMs, a.listRows],
+      [true, 'none', 'report', 1, 'S4-261001', '60780', true, 'anchor', true, 1, 'number', 3]);
+    check('... the job rule passes on it', J.evaluate({ steps: [tj.steps[0]], expect: [{ step: 0, rule: 'anchorEstablished', meetingId: '60780' }] }, { steps: [a] }), []);
+    const b = run1('main2-anchor-ta2', [tj.steps[0]]).steps[0];
+    check('... again: the anchor of this meeting is taken (no scan of the report), not rewritten', [b.ok, b.before, b.via, scans, JSON.parse(store.TDOC_LIST_ANCHOR).acceptedAt === anchorStored.acceptedAt], [true, 'this meeting', 'anchor', 1, true]);
+    delete store.TDOC_LIST_ANCHOR;
+    listRows = ['S4-262101', 'S4-262102'];
+    const w = run1('main2-anchor-ta3', [tj.steps[0], { do: 'snap' }]);
+    check('the list of another meeting (the report\'s TDocs not in it): refused, no anchor stored, the job stops before anything else', [w.steps[0].ok, /could not be shown to be the list of this meeting/.test(w.steps[0].error), 'TDOC_LIST_ANCHOR' in store, w.stoppedAt, w.steps.length], [false, true, false, 1, 1]);
+    store.TDOC_LIST_ANCHOR = JSON.stringify({ tdoc: 'S4-261001', meetingId: '86178', tdocListUrl: 'https://example.invalid/list-86178.xlsx' });
+    listRows = ['S4-261001', 'S4-261002', 'S4-261003'];
+    const o = run1('main2-anchor-ta4', [tj.steps[0]]).steps[0];
+    check('an anchor of another meeting: not used -- established again from the report, for this meeting', [o.ok, o.before, o.via, JSON.parse(store.TDOC_LIST_ANCHOR).meetingId], [true, 'another meeting or list', 'report', '60780']);
+    delete store.TDOC_LIST_ANCHOR;
+    cfg.AGENDA_TDOC = 'S4-261003';
+    const g = run1('main2-anchor-ta5', [tj.steps[0]]).steps[0];
+    check('a report with an agenda TDoc: refused (no anchor is used), nothing stored', [g.ok, /agenda TDoc/.test(g.error), 'TDOC_LIST_ANCHOR' in store], [false, true, false]);
+    cfg.AGENDA_TDOC = '';
+    notReady = 'Cannot build report yet.';
+    const nr = run1('main2-anchor-ta7', [tj.steps[0]]).steps[0];
+    check('a meeting the update would refuse (its readiness check): refused before the list is read, nothing stored', [nr.ok, /Cannot build report yet/.test(nr.error), 'TDOC_LIST_ANCHOR' in store, nr.downloadMs], [false, true, false, undefined]);
+    notReady = '';
+    header = ['TDoc', 'Title', 'Uploaded'];
+    const nc = run1('main2-anchor-ta8', [tj.steps[0]]).steps[0];
+    check('a list without its Agenda item column (as the update): not used, nothing stored', [nc.ok, /Could not find TDoc or Agenda item columns/.test(nc.error), 'TDOC_LIST_ANCHOR' in store], [false, true, false]);
+    header = ['TDoc', 'Title', 'Agenda item', 'Uploaded'];
+    // ended at the time limit inside the check: run again once (retryOnLimit), as an update
+    const kj = { id: 'main2-anchor-ta6', steps: [tj.steps[0], { do: 'props' }] };
+    S.IT28_JOB_ = kj;
+    const sk = JSON.parse(store.IT28_RUNNER); sk.current = { id: kj.id, next: 0, results: [], startedAt: 'x', release: 'y', inProgress: 0, inProgressAt: Date.now() - 360000 }; store.IT28_RUNNER = JSON.stringify(sk);
+    tickUntilDone();
+    const kr = results[results.length - 1].r;
+    check('tdocListAnchor ended at the limit: run again once, the result says so', [kr.ok, kr.steps[0].endedAtLimitBefore, status.some((x) => /\(tdocListAnchor\) ended at the time limit; run again \(1 of 1\)/.test(x))], [true, 1, true]);
+    Object.assign(S, keep);
+    // The anchor stays for the uninstall below, which must remove it with every other test setting.
+    check('the anchor is a document property of the copy until the uninstall', 'TDOC_LIST_ANCHOR' in store, true);
+  }
   // uninstall: every trigger, every document property but the snapshot index, every script property -- proven
   triggers.push({ getHandlerFunction: () => 'continuousUpdate', minutes: 60 });
   sprops.REVIEWER_API_TOKEN = 'x';

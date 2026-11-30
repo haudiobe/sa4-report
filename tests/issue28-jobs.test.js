@@ -24,7 +24,7 @@ check('the AHG sessions: the two calls in the meeting agendas (22 Sep; 26-28 Oct
 check('Run 7 (diagnosis only): inspect against s5, the configuration, the same a-validate as Run 6 at stage A, then the uninstall -- no B, no C, no rollback, no Meeting Control',
   [J.PLAN['main2:diagnosis'].map(([s, n]) => s + ':' + n), J.makeJob('main2', 'a-validate', 's').steps.filter((s) => s.do === 'update').length, J.makeJob('main2', 'inspect', 's').steps.map((s) => s.do + (s.from ? ' ' + s.from : ''))],
   [['base:inventory', 'base:inspect', 'base:configure-main', 'A:a-validate', 'A:uninstall'], 3, ['snap', 'compare s5']]);
-check('the main copies: the clean one (main2) is planned; its configuration marks Status dropdowns as the report has them', [J.PLAN.main2.length, J.makeJob('main2', 'configure-main', 's').steps.map((s) => s.do)], [11, ['configureMeeting', 'markStatusDropdowns', 'props']]);
+check('the main copies: the clean one (main2) is planned; its configuration marks Status dropdowns as the report has them', [J.PLAN.main2.length, J.makeJob('main2', 'configure-main', 's').steps.map((s) => s.do)], [12, ['configureMeeting', 'markStatusDropdowns', 'props']]);
 check('the Meeting Control benchmark: no Portal -- the AHG settings saved as resolved (86178, ad-hoc, 6G, agenda S4aP260149), the sessions, the Status mark as the copy is, then Meeting Control twice', (() => { const st = J.makeJob('ahg', 'mc-benchmark', 's').steps; return [st.map((s) => s.do), st[0].config.meetingId, st[0].config.meetingType, st[0].config.reportType, st[0].config.agendaTdoc, st[1].rows.length, st.some((s) => s.do === 'configureMeeting')]; })(), [['configure', 'saveSessions', 'markStatusDropdowns', 'props', 'meetingControl', 'meetingControl'], '86178', 'adhoc', '6G', 'S4aP260149', 2, false]);
 check('the steps that write settings stop the job when they fail (configure, markStatusDropdowns among them)', (() => { const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'tools', 'integration-test', 'Issue28Check.js'), 'utf8'); const l = src.match(/var IT28_CHANGING_STEPS_ = (\[[^\]]*\])/)[1]; return ['configure', 'configureMeeting', 'markStatusDropdowns', 'setProps', 'saveSessions'].every((s) => l.includes("'" + s + "'")); })(), true);
 check('settled-check (kept): the settled T-2026.10.33 snapshot of run 1 (s5) checked unchanged, then marked; the rollback retries a killed update once', [J.makeJob('main2', 'settled-check', 's').steps.map((s) => s.do + (s.from ? ' ' + s.from : '')), J.PLAN.main2[J.PLAN.main2.length - 2]], [['snap', 'compare s5', 'markSettled'], ['t33', 'rollback']]);
@@ -54,7 +54,7 @@ check('the plans settle the release the copy runs first; the stages compare with
 {
   const plan = J.PLAN.main2.map(([s, n]) => s + ':' + n);
   check('main2: inspect (read only) before anything; Phase A validated before B and C; the rollback and the cleanup at the end', plan,
-    ['base:inventory', 'base:inspect', 'base:configure-main', 'A:a-validate', 'A:headings', 'B:stage', 'B:phase-b', 'C:stage', 'C:meeting-control', 't33:rollback', 't33:uninstall']);
+    ['base:inventory', 'base:inspect', 'base:configure-main', 'base:tdoc-list-anchor', 'A:a-validate', 'A:headings', 'B:stage', 'B:phase-b', 'C:stage', 'C:meeting-control', 't33:rollback', 't33:uninstall']);
   const iv = J.makeJob('main2', 'inspect', 's');
   check('inspect: a snapshot and every line against s5; nothing written', [iv.steps.map((s) => s.do + (s.from ? ' ' + s.from : '') + (s.all ? ' all' : ''))], [['snap', 'compare s5 all']]);
   const av = J.makeJob('main2', 'a-validate', 's');
@@ -71,7 +71,7 @@ check('the plans settle the release the copy runs first; the stages compare with
   check('a-validate: over 300 s, the stopped update not found, not s5 again: each fails; the third in part (deferred safely) passes', [J.evaluate(av, slow).length, J.evaluate(av, lost).length, J.evaluate(av, diff).length, J.evaluate(av, part).length], [1, 1, 1, 0]);
 }
 check('the static AHG settings are never SA4#138 (no meeting folder or number)', [J.AHG_CONFIG.meetingFolder, J.AHG_CONFIG.meetingNumber], ['', '']);
-check('the configure jobs use exactly those meetings; every job step is of the fixed list', [J.makeJob('main', 'configure-main', 's').steps[0].meetingId, J.makeJob('ahg', 'configure-ahg', 's').steps[0].meetingId, J.makeJob('ahg', 'configure-ahg', 's').steps[1].rows.length, Object.keys(J.JOBS).every((n) => J.makeJob('x', n, 's').steps.every((st) => ['probe','props','tableHeaders','markSettled','snap','compare','update','configure','configureMeeting','markStatusDropdowns','saveSessions','setProps','candidates','expectRevision','resolveRevision','closeReportCheck','meetingControl','sessionRulePreview','sessionRuleSet','carryPreview','carrySet','uninstall'].includes(st.do)))], [60780, 86178, 2, true]);
+check('the configure jobs use exactly those meetings; every job step is of the fixed list', [J.makeJob('main', 'configure-main', 's').steps[0].meetingId, J.makeJob('ahg', 'configure-ahg', 's').steps[0].meetingId, J.makeJob('ahg', 'configure-ahg', 's').steps[1].rows.length, Object.keys(J.JOBS).every((n) => J.makeJob('x', n, 's').steps.every((st) => ['probe','props','tableHeaders','markSettled','snap','compare','update','configure','configureMeeting','markStatusDropdowns','saveSessions','setProps','candidates','expectRevision','resolveRevision','closeReportCheck','meetingControl','sessionRulePreview','sessionRuleSet','carryPreview','carrySet','tdocListAnchor','uninstall'].includes(st.do)))], [60780, 86178, 2, true]);
 
 console.log('checking a result');
 const ok = (o) => Object.assign({ ok: true }, o);
@@ -122,6 +122,25 @@ check('a part listed before its description is set, or a part cut short: not yet
       J.driveRetryable(403, body('insufficientPermissions')), J.driveRetryable(403, body('rateLimitExceeded', 'forbidden')), J.driveRetryable(403, body()), J.driveRetryable(403, 'not json'), J.driveRetryable(403, ''),
       J.driveRetryable(401, body('userRateLimitExceeded')), J.driveRetryable(404, '')],
     [true, true, true, true, true, false, false, false, false, false, false, false]);
+}
+
+// After the final run (2026-11-29): the TDoc-list anchor a production main report has, established by the report's own
+// identity check before Phase A (no value given), then the copy still s5.
+{
+  const tj = J.makeJob('main2', 'tdoc-list-anchor', 's');
+  check('tdoc-list-anchor: the identity check (fresh, retried once at the limit), the copy still identical to s5, the settings; at the base stage after configure-main, before Phase A',
+    [tj.steps.map((s) => s.do + (s.from ? ' ' + s.from : '')), tj.steps[0].retryOnLimit, J.PLAN.main2.findIndex(([s, n]) => n === 'tdoc-list-anchor') === J.PLAN.main2.findIndex(([s, n]) => n === 'configure-main') + 1, J.PLAN.main2[3][0]],
+    [['tdocListAnchor', 'snap', 'compare s5', 'props'], 1, true, 'base']);
+  const good = { tdoc: 'S4-261990', meetingId: '60780', sameListUrl: true, acceptedAt: 'x' };
+  const res = (step0) => ({ steps: [Object.assign({ do: 'tdocListAnchor', ok: true }, step0), { do: 'snap', ok: true }, { do: 'compare', ok: true, identical: true, lines: 1 }, { do: 'props', ok: true }] });
+  check('anchorEstablished: an anchor of meeting 60780 and its list URL, taken by the second check, the list without it refused -> passes; any of them missing -> fails',
+    [J.evaluate(tj, res({ anchor: good, anchoredVia: 'anchor', listWithoutAnchorRefused: true })),
+      J.evaluate(tj, res({ anchor: Object.assign({}, good, { meetingId: '86178' }), anchoredVia: 'anchor', listWithoutAnchorRefused: true })).length,
+      J.evaluate(tj, res({ anchor: Object.assign({}, good, { sameListUrl: false }), anchoredVia: 'anchor', listWithoutAnchorRefused: true })).length,
+      J.evaluate(tj, res({ anchor: good, anchoredVia: 'report', listWithoutAnchorRefused: true })).length,
+      J.evaluate(tj, res({ anchor: good, anchoredVia: 'anchor', listWithoutAnchorRefused: false })).length,
+      J.evaluate(tj, res({ anchoredVia: 'anchor', listWithoutAnchorRefused: true })).length],
+    [[], 1, 1, 1, 1, 1]);
 }
 
 if (failures) { console.log(`\n${failures} check(s) FAILED`); process.exit(1); }

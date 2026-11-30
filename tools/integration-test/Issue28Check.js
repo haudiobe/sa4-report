@@ -853,7 +853,9 @@ var IT28_RUNNER_HOURS_ = 72;
 var IT28_RUNNER_TICK_MS_ = 4 * 60 * 1000;
 var IT28_RESULT_CHUNK_ = 3000;
 /** Steps that need a whole execution (the report's update has its own time budget from the start of the execution). */
-var IT28_FRESH_STEPS_ = ['update', 'meetingControl'];
+var IT28_FRESH_STEPS_ = ['update', 'meetingControl', 'tdocListAnchor'];
+/** Steps that may be run again when an execution ended inside them (retryOnLimit on the step). */
+var IT28_RETRY_STEPS_ = ['update', 'tdocListAnchor'];
 var IT28_STATUS_KEY_ = 'IT28_SNAP_STATUS_FILE';
 
 function it28RunnerTriggers_() {
@@ -917,7 +919,7 @@ function it28CompareResult_(a, b, d) {
 }
 
 /** Steps that change something: when one fails, the rest of the job is not run. */
-var IT28_CHANGING_STEPS_ = ['update', 'markSettled', 'configure', 'configureMeeting', 'markStatusDropdowns', 'saveSessions', 'setProps', 'expectRevision', 'resolveRevision', 'sessionRuleSet', 'carrySet', 'uninstall'];
+var IT28_CHANGING_STEPS_ = ['update', 'tdocListAnchor', 'markSettled','configure', 'configureMeeting', 'markStatusDropdowns', 'saveSessions', 'setProps', 'expectRevision', 'resolveRevision', 'sessionRuleSet', 'carrySet', 'uninstall'];
 
 /**
  * Removes what the tests left in this copy: every trigger of the project, every document property but the snapshot
@@ -1222,6 +1224,58 @@ function it28RunStep_(step, state) {
     } else if (step.do === 'carrySet') {
       if (step.on && !state.carryPreviewOk) { out.skipped = 'the preview refused carry-forward: not switched'; }
       else out.message = setAdhocCarryForward(!!step.on);
+    } else if (step.do === 'tdocListAnchor') {
+      // After the final run of 2026-11-29: the TDoc-list anchor a production main report has (TDOC LIST IDENTITY in
+      // Code.js), established as the report establishes it -- the update's own download of the configured list and its
+      // own assertTdocListIdentity_(..., 'update'): every TDoc table of the report must be in the list, else refused and
+      // nothing stored. No anchor value is given or restored here. Then checked: stored for this meeting ID and list
+      // URL, a second check takes the anchor, and the real list without the anchor's row is refused. The document is
+      // only read; the anchor is a document property, removed by the uninstall like every test setting.
+      it28Document_();
+      const lock = LockService.getDocumentLock();
+      if (!lock.tryLock(30000)) throw new Error('another update holds the document lock: not run');
+      try {
+        // As continuousUpdateCore_ before it downloads anything: the configuration and the meeting checked (reads only).
+        const cfg = getReportConfig_();
+        assertMeetingReadyToBuild_();
+        if (parseExactSA4DocumentId_(String(cfg.AGENDA_TDOC || '').trim()).isValid) throw new Error('this report has an agenda TDoc: its TDoc list is checked against it, no anchor is used');
+        const before = props.getProperty(TDOC_LIST_ANCHOR_KEY_);
+        out.before = !before ? 'none' : (tdocListAnchorFor_(before, cfg) ? 'this meeting' : 'another meeting or list');
+        let t = Date.now();
+        // As downloadAndGroupTdocs_ reads it: the XLSX, a temporary Sheet, its values; the temporary file trashed.
+        const blob = downloadTdocListXlsx_(cfg.TDOC_LIST_URL).blob;
+        blob.setName('TDoc_List_Temp.xlsx');
+        const tempFile = DriveApp.createFile(blob);
+        let data;
+        try { data = SpreadsheetApp.open(tempFile).getSheets()[0].getDataRange().getValues(); } finally { try { tempFile.setTrashed(true); } catch (e) { /* as the update */ } }
+        out.downloadMs = Date.now() - t;
+        out.listRows = Math.max(0, data.length - 1);
+        // As downloadAndGroupTdocs_: a list without these columns is not used (before the identity check).
+        if (!data.length || data[0].indexOf('TDoc') === -1 || data[0].indexOf('Agenda item') === -1) throw new Error('Could not find TDoc or Agenda item columns in TDOC list');
+        t = Date.now();
+        const first = assertTdocListIdentity_(data, cfg, undefined, 'update');
+        out.identityMs = Date.now() - t;
+        out.via = first.via;
+        const saved = props.getProperty(TDOC_LIST_ANCHOR_KEY_);
+        const anchor = tdocListAnchorFor_(saved, cfg);
+        if (!anchor) throw new Error('no anchor of this meeting stored after the identity check (' + first.via + ')');
+        out.anchor = { tdoc: anchor.tdoc, meetingId: String(anchor.meetingId), sameListUrl: String(anchor.tdocListUrl) === String(cfg.TDOC_LIST_URL), acceptedAt: anchor.acceptedAt || '' };
+        t = Date.now();
+        const again = assertTdocListIdentity_(data, cfg, undefined, 'read');
+        out.anchoredIdentityMs = Date.now() - t;
+        out.anchoredVia = again.via;
+        const tdocCol = data[0].indexOf('TDoc');
+        const withoutAnchor = data.filter(function (r, i) {
+          if (!i) return true;
+          const p = parseExactSA4DocumentId_(String(r[tdocCol] === null || r[tdocCol] === undefined ? '' : r[tdocCol]).trim());
+          return !(p.isValid && p.raw === anchor.tdoc);
+        });
+        out.listWithoutAnchorRefused = !evaluateTdocListIdentity_(withoutAnchor, cfg, saved, [], 'read').ok;
+        if (again.via !== 'anchor') throw new Error('the second check did not take the anchor (' + again.via + ')');
+        if (!out.listWithoutAnchorRefused) throw new Error('a list without the anchor\'s row was not refused');
+      } finally {
+        lock.releaseLock();
+      }
     } else if (step.do === 'uninstall') {
       // The update journal before it is removed: the evidence of an update that was stopped (2026-11-26 it was lost).
       out.journal = it28JournalEvidence_();
@@ -1270,12 +1324,12 @@ function it28RunnerTick() {
     // time budget; its update of the 6G copy took 187-316 s and once more than 360 s, 2026-11-26).
     const killed = state.current.killed || (state.current.killed = {});
     const lostAt = state.current.next;
-    if (state.current.inProgress !== undefined && state.current.inProgress === lostAt && job.steps[lostAt].do === 'update' &&
+    if (state.current.inProgress !== undefined && state.current.inProgress === lostAt && IT28_RETRY_STEPS_.indexOf(job.steps[lostAt].do) !== -1 &&
         (killed[lostAt] || 0) < Number(job.steps[lostAt].retryOnLimit || 0)) {
       killed[lostAt] = (killed[lostAt] || 0) + 1;
       delete state.current.inProgress;
       props.setProperty(IT28_RUNNER_KEY_, JSON.stringify(state));
-      it28Status_('job ' + job.id + ': step ' + (lostAt + 1) + ' (update) ended at the time limit; run again (' + killed[lostAt] + ' of ' + job.steps[lostAt].retryOnLimit + ')');
+      it28Status_('job ' + job.id + ': step ' + (lostAt + 1) + ' (' + job.steps[lostAt].do + ') ended at the time limit; run again (' + killed[lostAt] + ' of ' + job.steps[lostAt].retryOnLimit + ')');
     }
     if (state.current.inProgress !== undefined && state.current.inProgress === state.current.next) {
       const lost = job.steps[state.current.next];
