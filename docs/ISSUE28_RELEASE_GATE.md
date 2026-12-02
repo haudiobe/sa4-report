@@ -51,6 +51,7 @@ did not reach the candidate for reasons outside its code.
 |---|---|---|
 | Unit and fixture tests | PASSED | `i28b-provisional-revisions` 68 checks |
 | Focused tests on the real SA4#138 list (6G, MBS, Liaison reports; real pairs) | PASSED | `i28b-focused-60780` 56 checks: waiting; transfer exactly once; conflicts (decided before the transfer; two real revisions of S4-262144); cancel and undo; several pairs and a chain with Goes to Plenary; never registered → information in Close Report; rollback to phase A and T-2026.10.33 (records ignored, nothing damaged) |
+| Who recorded or closed a record | best effort | without the `userinfo.email` scope it is normally `dialog` in production; the tests stub an e-mail |
 | Two misleading messages | FIXED (wording only; outcomes were safe) | a revision under another agenda item was "not registered yet"; a revision decided before the transfer was "decided by hand" (docs/ISSUE28_PHASE_B.md, last section) |
 | No record: nothing more read or written | PASSED | test G |
 | Real document | EXTERNAL/BASELINE BLOCKED | the real-document runs never reached stage B (runs 3–5: list change, a kit defect, network errors) |
@@ -79,7 +80,7 @@ did not reach the candidate for reasons outside its code.
 
 1. Merge #29, then #30, then #31 (in this order; each PR's base is the one before).
 2. Build the release bundle from the clean merged commit; dry run against each target's last read-back, as
-   docs/ROLLOUT_T-2026.10.34.md. Allowed files: `Code.js`, `Release.js`, `template/ReportCreator.js` (phases A and C each
+   docs/ROLLOUT_T-2026.10.34.md. Allowed files: `Code.js`, `Release.js`, `template/ReportCreator.js` (phases A, B and C each
    add a menu item); each report's `appsscript.json` stays.
 3. Pilot on one disposable copy, then one report (Video, as before), then the others one at a time with a named version
    "before T-2026.10.3x" and "nobody editing". The master template is a separate gate.
@@ -91,10 +92,13 @@ did not reach the candidate for reasons outside its code.
 
 - **Code:** push the report's T-2026.10.33 read-back (`--rollback` of the deploy script), byte for byte.
 - **Precondition, phase A:** in a report where Heading 2 class lines were switched on, first remove
-  `DISPOSITION_CLASS_HEADINGS` and run one update with the new release; only then push the older code. Without it the
+  `DISPOSITION_CLASS_HEADINGS` and run updates with the new release (or *Update Disposition Summary*) until the three
+  class lines show as bold Normal -- one update can defer the summary under its time budget; only then push the older code. Without it the
   summary is duplicated (reproduced on the real list, focused test 5).
 - **Phase B:** records (`PROVREV_*`) are ignored by older code; decisions already transferred stay (they are ordinary
-  Status values). Nothing to prepare.
+  Status values). **First list the records that are pending, in conflict or waiting for an undo** (Revision Expected…):
+  older code neither transfers them nor blocks Close Report on them, and never carries out a pending undo; set those
+  revisions by hand.
 - **Phase C:** the session and carry-forward settings are ignored by older code; the Session cells revert to the upload
   rule on the next older update. Nothing to prepare.
 

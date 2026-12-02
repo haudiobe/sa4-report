@@ -424,9 +424,9 @@ const REV9 = AGENDA_DIR + 'SA4%23138%20Tdoc%20allocation%20rev9.docx';
 console.log('E. code rollback over the C-updated document (q: carry-forward on, reservation rule, typed Minutes)');
 {
   const git = (spec) => { try { return execFileSync('git', ['show', spec], { cwd: ROOT, maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8'); } catch (e) { return null; } };
-  const B = git('6e77a47fcef0aee03c33bc034746a79c253b8936:Code.js');
+  const B = git('e12c7f7a8d59766b232458d448675696279876d1:Code.js');
   const PROD = git('b7299c12d12befe089070379ba5f50541d5dd929:Code.js');
-  if (!B || !PROD) { console.log('  note: the older code is not in this repository; E is skipped.'); }
+  if (!B || !PROD) { failures++; console.log('  FAIL the older code (e12c7f7, b7299c1) is not in this repository: the rollback (E) is not tested'); }
   else {
     const PC = props(q);
     // What the C document is without the C settings: the upload rule, no carry shown -- Q0 (before carry-forward).
