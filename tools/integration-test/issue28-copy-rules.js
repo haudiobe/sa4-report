@@ -80,10 +80,10 @@ const REFUSED_SCRIPT_DIGESTS = {
 // The code of each stage, by commit: a branch that moved is not pushed (its code must equal the pinned commit's).
 const STAGE_PINS = {
   t33: { commit: 'b7299c12d12befe089070379ba5f50541d5dd929', branch: null, label: 'T-2026.10.33 (production)' },
-  // After the final run (2026-11-27): all three moved deliberately -- A 416875b (the Disposition Summary from the update's Docs API read), B 6e77a47 and C 9f90e23 (A merged).
+  // After the final run (2026-11-27): all three moved deliberately -- A 416875b (the Disposition Summary from the update's Docs API read), B 6e77a47 and C 9f90e23 (A merged). 2026-12-02 (owner directive, focused tests): B e12c7f7 and C c27b072 -- two messages of phase B reworded, nothing else in the code.
   A: { commit: '416875b55d49e57fe4fae1b2eced2e224dfb1bb4', branch: 'feature/i28-a-titles-headings-perf', label: 'phase A' },
-  B: { commit: '6e77a47fcef0aee03c33bc034746a79c253b8936', branch: 'feature/i28-b-provisional-revisions', label: 'phases A+B' },
-  C: { commit: '9f90e23a19acb24e688137eb54b86de16c3b889c', branch: 'feature/i28-c-ahg-sessions-agenda', label: 'phases A+B+C' }
+  B: { commit: 'e12c7f7a8d59766b232458d448675696279876d1', branch: 'feature/i28-b-provisional-revisions', label: 'phases A+B' },
+  C: { commit: 'c27b072ccc4069f8cab3dd95e3c119b66f51abdc', branch: 'feature/i28-c-ahg-sessions-agenda', label: 'phases A+B+C' }
 };
 const CODE_PATHS = { Code: 'Code.js', HyperLink: 'HyperLink.js', ReportCreator: 'template/ReportCreator.js' };
 // Release.js of T-2026.10.33 as the five production reports read it back on 2026-11-20 (= the main copy's original).
