@@ -718,13 +718,42 @@ console.log('the runner: jobs pushed with a stage run by themselves in the copy 
       dlUrl = 'https://example.invalid/alternative.xlsx';
       delete store.IT28_LIST_REF;
       const alt = run1('main2-src-r6', [{ do: 'sourceList', record: true }]).steps[0];
-      check('sourceList record: the configured list not readable (an alternative URL used) -- no reference list recorded', [alt.ok, alt.fromConfiguredUrl, 'IT28_LIST_REF' in store], [false, false, false]);
+      check('sourceList record: downloaded from an address that is not one of the configured list -- refused, no reference list recorded', [alt.ok, /not an address of the configured list/.test(alt.error), 'IT28_LIST_REF' in store], [false, true, false]);
       dlUrl = cfg.TDOC_LIST_URL;
       run1('main2-src-r6b', [{ do: 'sourceList', record: true }]);
       dlUrl = 'https://example.invalid/alternative.xlsx';
       const altVerify = run1('main2-src-r6c', [{ do: 'sourceList' }]).steps[0];
-      check('sourceList: the same content from an alternative URL instead of the configured one -- not the list of the reference', [altVerify.ok, altVerify.sameAsReference], [false, false]);
+      check('sourceList: the same content from an unrelated address -- refused (never the list of the reference)', [altVerify.ok, /not an address of the configured list/.test(altVerify.error), altVerify.sameAsReference], [false, true, undefined]);
       dlUrl = cfg.TDOC_LIST_URL;
+      {
+        // Final run 4 (2026-12-02): the configured list on ftp.3gpp.org, which the report itself fetches from its
+        // www.3gpp.org/ftp/ twin (tdocListDownloadCandidates_, the real function of Code.js here).
+        const keepUrl = cfg.TDOC_LIST_URL, keepAnchor = store.TDOC_LIST_ANCHOR, keepRef = store.IT28_LIST_REF;
+        const ftpUrl = 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/TSGS4_138_Calgary/Docs/TDoc_List_Meeting_SA4%23138.xlsx';
+        const wwwUrl = 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/TSGS4_138_Calgary/Docs/TDoc_List_Meeting_SA4%23138.xlsx';
+        cfg.TDOC_LIST_URL = ftpUrl;
+        store.TDOC_LIST_ANCHOR = JSON.stringify({ tdoc: 'S4-261001', meetingId: '60780', tdocListUrl: ftpUrl, acceptedAt: 'x' });
+        delete store.IT28_LIST_REF;
+        dlUrl = wwwUrl;
+        const fr = run1('main2-src-f1', [{ do: 'sourceList', record: true }]).steps[0];
+        const fref = JSON.parse(store.IT28_LIST_REF || 'null');
+        check('sourceList record: the configured ftp.3gpp.org list fetched by the report from its www.3gpp.org/ftp/ twin -- accepted; the configured and the actual address recorded',
+          [fr.ok, fr.fromConfiguredUrl, fr.downloadUrl, fref && fref.url, fref && fref.downloadUrl, fr.identityVia], [true, false, wwwUrl, ftpUrl, wwwUrl, 'anchor']);
+        const fv = run1('main2-src-f2', [{ do: 'sourceList' }]).steps[0];
+        check('... checked again the same way: the list of the reference', [fv.ok, fv.sameAsReference], [true, true]);
+        dlUrl = ftpUrl;
+        const fd = run1('main2-src-f3', [{ do: 'sourceList' }]).steps[0];
+        check('... the same content, now from the configured address itself (another address than recorded): not the list of the reference -- stopped', [fd.ok, fd.sameAsReference, /changed since the reference/.test(fd.error)], [false, false, true]);
+        dlUrl = 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/TSGS4_139_Elsewhere/Docs/TDoc_List_Meeting_SA4%23139.xlsx';
+        const fo = run1('main2-src-f4', [{ do: 'sourceList' }]).steps[0];
+        check('... a www.3gpp.org/ftp/ address of another list: not a candidate of the configured one -- refused', [fo.ok, /not an address of the configured list/.test(fo.error)], [false, true]);
+        dlUrl = 'https://mirror.example/ftp/tsg_sa/WG4_CODEC/TSGS4_138_Calgary/Docs/TDoc_List_Meeting_SA4%23138.xlsx';
+        delete store.IT28_LIST_REF;
+        const fm = run1('main2-src-f5', [{ do: 'sourceList', record: true }]).steps[0];
+        check('... an unrelated host with the same path: refused, nothing recorded', [fm.ok, /not an address of the configured list/.test(fm.error), 'IT28_LIST_REF' in store], [false, true, false]);
+        cfg.TDOC_LIST_URL = keepUrl; store.TDOC_LIST_ANCHOR = keepAnchor; if (keepRef) store.IT28_LIST_REF = keepRef; else delete store.IT28_LIST_REF;
+        dlUrl = cfg.TDOC_LIST_URL;
+      }
       delete store.IT28_LIST_REF;
       const noRef = run1('main2-src-r7', [{ do: 'sourceList' }]).steps[0];
       check('sourceList: no list of the reference recorded (a resumed plan after the uninstall) -- refused', [noRef.ok, /run the reference job first/.test(noRef.error)], [false, true]);

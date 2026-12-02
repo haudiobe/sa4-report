@@ -1134,7 +1134,12 @@ function it28RunStep_(step, state) {
       let data;
       try { data = SpreadsheetApp.open(tempFile).getSheets()[0].getDataRange().getValues(); } finally { try { tempFile.setTrashed(true); } catch (e) { /* as the update */ } }
       out.downloadMs = Date.now() - t;
-      out.fromConfiguredUrl = String(dl.url) === String(cfg.TDOC_LIST_URL);
+      // Final run 4 (2026-12-02): the report itself falls back from a configured ftp.3gpp.org address to its
+      // www.3gpp.org/ftp/ twin (the same file), as every update of this copy does. Its own candidates are accepted --
+      // tdocListDownloadCandidates_, byte-identical in T-2026.10.33, A, B and C -- and nothing else.
+      out.downloadUrl = String(dl.url);
+      out.fromConfiguredUrl = out.downloadUrl === String(cfg.TDOC_LIST_URL);
+      if (tdocListDownloadCandidates_(cfg.TDOC_LIST_URL).indexOf(out.downloadUrl) === -1) throw new Error('downloaded from ' + out.downloadUrl + ', not an address of the configured list: not used');
       out.bytes = bytes.length;
       out.bytesSha = it28BytesDigest_(bytes);
       out.listRows = Math.max(0, data.length - 1);
@@ -1145,16 +1150,15 @@ function it28RunStep_(step, state) {
       out.identityVia = identity.via || '';
       if (!identity.ok) throw new Error('not the TDoc list of this meeting: ' + identity.error);
       if (step.record) {
-        if (!out.fromConfiguredUrl) throw new Error('the configured list could not be read (an alternative was used): no reference made from it');
-        props.setProperty(IT28_LIST_REF_KEY_, JSON.stringify({ contentSha: out.contentSha, bytesSha: out.bytesSha, bytes: out.bytes, listRows: out.listRows, meetingId: out.meetingId, url: String(cfg.TDOC_LIST_URL), at: new Date().toISOString() }));
+        props.setProperty(IT28_LIST_REF_KEY_, JSON.stringify({ contentSha: out.contentSha, bytesSha: out.bytesSha, bytes: out.bytes, listRows: out.listRows, meetingId: out.meetingId, url: String(cfg.TDOC_LIST_URL), downloadUrl: out.downloadUrl, at: new Date().toISOString() }));
         out.recorded = true;
       } else {
         let ref = null;
         try { ref = JSON.parse(props.getProperty(IT28_LIST_REF_KEY_) || 'null'); } catch (e) { ref = null; }
         if (!ref || !ref.contentSha) throw new Error('no TDoc list of the reference recorded: run the reference job first (the uninstall removes it)');
         out.referenceSha = ref.contentSha;
-        out.sameAsReference = out.fromConfiguredUrl && ref.contentSha === out.contentSha && ref.meetingId === out.meetingId && ref.url === String(cfg.TDOC_LIST_URL);
-        if (!out.sameAsReference) throw new Error('the TDoc list changed since the reference (' + String(ref.contentSha).slice(0, 16) + ', ' + ref.listRows + ' rows -> ' + out.contentSha.slice(0, 16) + ', ' + out.listRows + ' rows): stopped, no new reference taken');
+        out.sameAsReference = ref.downloadUrl === out.downloadUrl && ref.contentSha === out.contentSha && ref.meetingId === out.meetingId && ref.url === String(cfg.TDOC_LIST_URL);
+        if (!out.sameAsReference) throw new Error('the TDoc list changed since the reference (' + String(ref.contentSha).slice(0, 16) + ', ' + ref.listRows + ' rows, ' + ref.downloadUrl + ' -> ' + out.contentSha.slice(0, 16) + ', ' + out.listRows + ' rows, ' + out.downloadUrl + '): stopped, no new reference taken');
       }
     } else if (step.do === 'markReference') {
       // The last snapshot of this job, after T-2026.10.33's updates of the recorded list (the job checks the rest):
