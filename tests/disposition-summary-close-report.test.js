@@ -67,6 +67,8 @@ const OPTIONS = ['available', 'noted', 'agreed', 'revised', 'parked', 'merged', 
 const id = (n) => 'S4aA2691' + String(n).padStart(2, '0');
 const t = (n, agenda, status, extra) => Object.assign({ id: id(n), agenda: agenda, status: status || 'available', uploaded: true }, extra || {});
 const isHeading = (c) => c.getType() === 'PARAGRAPH' && c.getHeading() !== 'NORMAL';
+// Issue #28 A: the class lines of the summary are Heading 2; the summary ends at a heading that is not one.
+const endsSummary = (c) => isHeading(c) && !/ \(\d+\)$/.test(c.getText());
 const isEmpty = (c) => c.getType() === 'PARAGRAPH' && c.getHeading() === 'NORMAL' && c.getText() === '';
 const isTdocTable = (c) => c.getType() === 'TABLE' && c.getNumRows() > 0 && c.getRow(0).getNumCells() === 2 && c.getRow(0).getCell(0).getText() === 'TDoc';
 const isSummaryTable = (c) => c.getType() === 'TABLE' && c.getNumRows() > 0 && c.getRow(0).getNumCells() === 4 && c.getRow(0).getCell(1).getText() === 'Title' && c.getRow(0).getCell(3).getText() === 'Status';
@@ -89,13 +91,13 @@ const outsideSummary = (r) => {
   return JSON.stringify(all);
 };
 /** Headings and TDoc numbers, in order; a summary table as '[summary n]'. */
-const outline = (body) => body._children.map((c) => (isTdocTable(c) ? c.getRow(0).getCell(1).getText() : isSummaryTable(c) ? '[summary ' + (c.getNumRows() - 1) + ']' : isHeading(c) ? '# ' + c.getText() : null)).filter(Boolean);
+const outline = (body) => body._children.map((c) => (isTdocTable(c) ? c.getRow(0).getCell(1).getText() : isSummaryTable(c) ? '[summary ' + (c.getNumRows() - 1) + ']' : endsSummary(c) ? '# ' + c.getText() : null)).filter(Boolean);
 /** The summary as it reads: [title line, [[tdoc, title, source, status, link]] | 'None.'] per class. */
 function summaryOf(body) {
   const at = body._children.findIndex((c) => isHeading(c) && c.getText() === SUMMARY);
   if (at === -1) return null;
   const out = [];
-  for (let i = at + 1; i < body._children.length && !isHeading(body._children[i]); i++) {
+  for (let i = at + 1; i < body._children.length && !endsSummary(body._children[i]); i++) {
     const c = body._children[i];
     if (c.getType() === 'PARAGRAPH' && /\(\d+\)$/.test(c.getText())) out.push([c.getText()]);
     else if (c.getType() === 'PARAGRAPH' && c.getText() === 'None.') out[out.length - 1].push('None.');
@@ -108,7 +110,7 @@ const empties = (body) => body._children.filter(isEmpty).length;
 /** Everything after the summary heading that is not the summary: agenda headings, TDoc tables, the Attendance heading. */
 const afterSummary = (body) => {
   const at = body._children.findIndex((c) => isHeading(c) && c.getText() === SUMMARY);
-  return at === -1 ? ['(no summary)'] : body._children.slice(at + 1).map((c) => (isTdocTable(c) ? c.getRow(0).getCell(1).getText() : isHeading(c) ? '# ' + c.getText() : null)).filter(Boolean);
+  return at === -1 ? ['(no summary)'] : body._children.slice(at + 1).map((c) => (isTdocTable(c) ? c.getRow(0).getCell(1).getText() : endsSummary(c) ? '# ' + c.getText() : null)).filter(Boolean);
 };
 
 /**
@@ -202,8 +204,9 @@ console.log('B. the summary: every TDoc once, counts, order, links, title, sourc
   const at = r.body._children.findIndex((c) => isHeading(c) && c.getText() === SUMMARY);
   const heading = r.body._children[at];
   const lines = r.body._children.slice(at + 1).filter((c) => c.getType() === 'PARAGRAPH' && c.getText());
-  check('the heading is a level-one heading; the class lines are bold, the note is not', [heading.getHeading(), lines.map((p) => [p.getText().slice(0, 18), !!p._bold])],
-    ['H1', [['Written from the S', false], [TITLES[0].slice(0, 18), true], [TITLES[1].slice(0, 18), true], [TITLES[2].slice(0, 18), true]]]);
+  // Issue #28 A: by default the class lines stay bold Normal text (Heading 2 is the opt-in DISPOSITION_CLASS_HEADINGS=heading2).
+  check('the heading is a level-one heading; the class lines are bold Normal text, the note is not bold', [heading.getHeading(), lines.map((p) => [p.getText().slice(0, 18), p.getHeading(), !!p._bold])],
+    ['H1', [['Written from the S', 'NORMAL', false], [TITLES[0].slice(0, 18), 'NORMAL', true], [TITLES[1].slice(0, 18), 'NORMAL', true], [TITLES[2].slice(0, 18), 'NORMAL', true]]]);
   const table = r.body._children.filter(isSummaryTable)[0];
   check('a summary table: header row bold and shaded, the rows not bold (although the line before it is bold)',
     [[0, 1, 2, 3].map((k) => table.getRow(0).getCell(k)._bold), [0, 1, 2, 3].map((k) => table.getRow(1).getCell(k)._bold), table.getRow(0).getCell(0)._background], [[true, true, true, true], [false, false, false, false], '#D9EAF7']);
@@ -321,11 +324,14 @@ console.log('D. Close Report: what blocks it, what it lists, and that it changes
   const several = built([t(1, '4.3'), t(2, '4.3'), t(3, '4.4'), t(4, '4.4'), t(5, '4.5')], { 1: 'available', 2: 'Plenary', 3: 'agreed', 4: 'other', 5: 'reserved' });
   const res = closeReport(several);
   const text = lastAlert(several)[1];
-  check('several not yet disposed: every one is listed, in the order of the report', [res.ready, res.unresolved.map((e) => e.tdoc), text.split('\n').filter((l) => /^• /.test(l)).map((l) => l.split(' | ')[0].slice(2))],
-    [false, [id(1), id(2), id(4), id(5)], [id(1), id(2), id(4), id(5)]]);
-  check('the dialog says NOT READY TO CLOSE, the counts, and what to do', [text.split('\n')[0], text.split('\n').slice(2, 9), /NOT YET DISPOSED \(4\) -- TDoc \| Title \| Source \| Current Status:/.test(text),
+  // T-2026.10.33: the Status "Plenary" is the TDoc's routing to the plenary -- information, not a blocking issue; the others block.
+  check('several not yet disposed: every blocking one is listed, in the order of the report; the one with Status "Plenary" under Information', [res.ready, res.unresolved.map((e) => e.tdoc), text.split('\n').filter((l) => /^• /.test(l)).map((l) => l.split(' | ')[0].slice(2)),
+    res.plenaryRouted.map((p) => [p.tdoc, p.routing, p.undisposed])],
+    [false, [id(1), id(4), id(5)], [id(1), id(4), id(5), id(2)], [[id(2), 'Status "Plenary"', false]]]);
+  check('the dialog says NOT READY TO CLOSE, the counts, and what to do', [text.split('\n')[0], text.split('\n').slice(2, 9), /NOT YET DISPOSED \(3\) -- TDoc \| Title \| Source \| Current Status:/.test(text),
     text.split('\n').slice(-1)[0]],
-    ['Report NOT READY TO CLOSE.', ['5 TDocs checked.', '1 agreed/endorsed/approved.', '0 other disposed.', '4 not yet disposed.', 'Revision not reserved in 3GU: 0.', 'Revision reserved but not uploaded in 3GU: 0.',
+    ['Report NOT READY TO CLOSE.', ['5 TDocs checked.', '1 agreed/endorsed/approved.', '0 other disposed.',
+      '4 not yet disposed in the Disposition Summary: 3 blocking, 1 handed to the plenary (1 with Status "Plenary"): information, not blocking.', 'Revision not reserved in 3GU: 0.', 'Revision reserved but not uploaded in 3GU: 0.',
       'Revision state could not be verified in 3GU: 0.'], true,
       'Nothing was changed but the Disposition Summary. Correct the TDocs above and run Close Report again.']);
 
@@ -435,7 +441,8 @@ console.log('E. revised in the report: not reserved, reserved but not uploaded, 
   check('D. its "Revised to" is not in the TDoc list (another meeting, or removed): not verified', closeReport(lost).revisions.map((x) => [x.revision, x.kind, x.reason]),
     [[id(2), 'revision-not-verified', 'the revision ' + id(2) + ' is not in the TDoc list']]);
   check('D. the dialog: its own list, with the reason', lastAlert(lost)[1].split('\n').filter((l) => /^(REVISION |   → )/.test(l)),
-    ['REVISION STATE COULD NOT BE VERIFIED IN 3GU (1) -- Original TDoc | Revision | Source | Report state | 3GU state:', '   → ' + VERIFY + ' (The revision ' + id(2) + ' is not in the TDoc list.)']);
+    ['REVISION STATE COULD NOT BE VERIFIED IN 3GU (1) -- Original TDoc | Revision | Source | Report state | 3GU state:', '   → ' + VERIFY + ' (The revision ' + id(2) + ' is not in the TDoc list.)' +
+      ' It may be on the Plenary agenda instead -- Close Report did not check the Plenary agenda.']);
 
   // Several, of every state, and one the TDoc list does not have at all: each in its own list, in the order of the report.
   const multi = built([t(1, '4.3'), t(2, '4.3'), t(3, '4.4', 'revised', { revisedTo: id(5) }), t(4, '4.4'), t(5, '4.4', 'reserved', { uploaded: false }), t(6, '4.5')],
@@ -506,7 +513,11 @@ console.log('F. where the summary stands; the agenda, the close and the Attendan
     ['# 5 Close of the meeting', id(3), '# ' + ATTENDANCE, '# ' + SUMMARY, '[summary 1]', '[summary 2]']);
   // New TDocs: of the closing item, of an item the report has no heading for, of an item before.
   r.tdocs.push(t(4, '5'), t(5, '4.6'), t(6, '4.3'));
-  check('an update with three new TDocs completes and rewrites the summary', r.update(), { success: true, error: null, dispositionSummary: 'replaced' });
+  // Issue #28 A (2026-11-27): the update's summary is read from the report as the update started (its Docs API read), so
+  // the TDocs this update adds are in the summary from the next update on (as in Undisposed Documents).
+  check('an update with three new TDocs completes; its summary is the one of the report as it started (unchanged)', r.update(), { success: true, error: null, dispositionSummary: 'unchanged' });
+  check('... the new TDocs are not in it yet', summaryOf(r.body).map((c) => c[0]), [TITLES[0] + ' (1)', TITLES[1] + ' (2)', TITLES[2] + ' (0)']);
+  check('the next update completes and rewrites the summary', r.update(), { success: true, error: null, dispositionSummary: 'replaced' });
   check('the TDoc of the closing item is before the Attendance; the new item 4.6 before the close; nothing after the summary but the summary', [tail(r.body), afterSummary(r.body)],
     [['# 5 Close of the meeting', id(3), id(4), '# ' + ATTENDANCE, '# ' + SUMMARY, '[summary 1]', '[summary 2]', '[summary 3]'], []]);
   check('4.6 got its heading in the order of the agenda', outline(r.body).filter((x) => /^# 4\./.test(x)), ['# 4.3 Performance requirements', '# 4.4 Design constraints', '# 4.5 Other topics', '# 4.6 Synthetic item']);
@@ -525,6 +536,7 @@ console.log('F. where the summary stands; the agenda, the close and the Attendan
     [['# 5 Close of the meeting', id(2), '# ' + ATTENDANCE, '# ' + SUMMARY, '[summary 1]', '[summary 1]'], []]);
   n.tdocs.push(t(3, '5'));
   n.update();
+  n.update(); // the summary has the new TDoc from the next update on
   check('... and a new TDoc of the closing item before both', [tail(n.body), afterSummary(n.body)], [['# 5 Close of the meeting', id(2), id(3), '# ' + ATTENDANCE, '# ' + SUMMARY, '[summary 1]', '[summary 1]', '[summary 1]'], []]);
 
   // A report without a close and without Attendance: the summary ends the agenda part. (A build always writes the close
@@ -536,6 +548,7 @@ console.log('F. where the summary stands; the agenda, the close and the Attendan
   check('no close, no Attendance: the summary at the end', outline(nc.body).slice(-5), ['# 4.5 Other topics', id(2), '# ' + SUMMARY, '[summary 1]', '[summary 1]']);
   nc.tdocs.push(t(3, '4.5'), t(4, '4.6'), t(5, '7'));
   nc.update();
+  nc.update(); // the summary has the new TDocs from the next update on
   check('new TDocs of the last item, of a new item and of a later item all go before the summary', [outline(nc.body).slice(outline(nc.body).indexOf('# 4.5 Other topics')), afterSummary(nc.body)],
     [['# 4.5 Other topics', id(2), id(3), '# 4.6 Synthetic item', id(4), '# 7 Synthetic item', id(5), '# ' + SUMMARY, '[summary 1]', '[summary 1]', '[summary 3]'], []]);
   nc.exec(() => nc.s.renderAdhocAttendanceSection_(nc.body, [{ statistics: [['Meeting', 'M']], attendees: [{ name: 'Kim Doe', company: 'ExampleCorp', email: 'kim.doe@example.com' }] }]));
@@ -718,7 +731,7 @@ console.log('H. backward safety: a report without a summary is never given one; 
   check('a rebuild of a report that had none says nothing about it', /Disposition Summary/.test(plain.phases[0].detail), false);
   // The update path keeps a summary only where there is no background context (pinned by the ledger in I as well).
   // After T-2026.10.29: read without Goes to Plenary, which adds its own step before it (tests/goes-to-plenary.test.js).
-  const src = require('./helpers/before-structure-fix.js').codeWithoutGoesToPlenary(fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '')).code;
+  const src = require('./helpers/before-structure-fix.js').codeWithoutGoesToPlenary(require('./helpers/before-structure-fix.js').codeWithoutUndisposedDocuments(fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '')).code).code;
   check('the update keeps a summary only in a run with the document open (not in a background run), for the TDocs the report has registered', /\n    if \(!context\) \{\n      const summary = syncDispositionSummaryOnUpdate_\(body\);/.test(src), true);
 }
 
@@ -853,10 +866,12 @@ console.log('K. Close Report shows its result at once, in full, and the executio
   check('Close Report waits on no alert: its result is one modal HTML dialog, shown after the lock is released', [r.ui.alerts.filter((a) => a[2] !== 'dialog').length - alertsBefore, r.ui.dialogs.length, title],
     [0, 1, 'Report NOT ready to close']);
   check('the counts of the real shape: not yet disposed, and each revision state', [res.unresolved.length, res.counts['revision-not-reserved'], res.counts['revision-not-uploaded'], res.counts['revision-not-verified']],
-    [17, 1, 2, 1]);
-  const rowsOf = (heading) => { const at = html.indexOf('<h3>' + heading); if (at === -1) return null; const tableEnd = html.indexOf('</table>', at); return (html.slice(at, tableEnd).match(/<tr>/g) || []).length - 1; };
-  check('the dialog lists every TDoc of every list in full -- no cap', [rowsOf('Not yet disposed (17)'), rowsOf('Revision not reserved in 3GU (1)'), rowsOf('Revision reserved but not uploaded in 3GU (2)'),
-    rowsOf('Revision state could not be verified in 3GU (1)')], [17, 1, 2, 1]);
+    [16, 1, 2, 1]);
+  // T-2026.10.33: 15 (Status "Plenary") is under Information; each list under its kind (blocking issues, warnings, information).
+  const rowsOf = (heading) => { const at = html.indexOf('<h4>' + heading); if (at === -1) return null; const tableEnd = html.indexOf('</table>', at); return (html.slice(at, tableEnd).match(/<tr>/g) || []).length - 1; };
+  check('the dialog lists every TDoc of every list in full -- no cap', [rowsOf('Not yet disposed (16)'), rowsOf('Revision not reserved in 3GU (1)'), rowsOf('Revision reserved but not uploaded in 3GU (2)'),
+    rowsOf('Revision state could not be verified in 3GU (1)'), rowsOf('Handed to Plenary (1)')], [16, 1, 2, 1, 1]);
+  check('the three kinds, in this order, each with its count', [html.indexOf('Blocking issues (17)'), html.indexOf('Warnings (3)'), html.indexOf('Information (1)')].every((at, i, all) => at !== -1 && (i === 0 || at > all[i - 1])), true);
   check('every finding is in it, with its action and reason', [res.unresolved.every((e) => html.indexOf('<td>' + e.tdoc + '</td>') !== -1), res.revisions.every((x) => html.indexOf(x.action) !== -1),
     html.indexOf('(The revision ' + id(29) + ' is not in the TDoc list.)') !== -1], [true, true, true]);
   // 29 is not in the meeting's TDoc list any more, but the report registered it (after T-2026.10.17 it is the report's): 30 TDocs
@@ -1039,7 +1054,11 @@ console.log('M. the TDocs the report has registered (after T-2026.10.17): a cont
   // report registered it.
   r.tdocs.push(t(10, '4.5'));
   r.tdocs = r.tdocs.filter((x) => x.id !== id(3));
-  check('the next update: 10 registered and added; 03 kept', [r.update().dispositionSummary, summaryOf(r.body).reduce((a, c) => a.concat(c[1] === 'None.' ? [] : c[1].map((x) => x[0])), []).sort()],
+  const listedNow = () => summaryOf(r.body).reduce((a, c) => a.concat(c[1] === 'None.' ? [] : c[1].map((x) => x[0])), []).sort();
+  // Issue #28 A (2026-11-27): registered by this update, in the summary from the next update on (its read of the report as it started).
+  check('the next update registers 10; its summary is the one of the report as it started (10 not in it yet, 03 kept)', [r.update().dispositionSummary, listedNow()],
+    ['unchanged', [1, 2, 3, 4, 5, 6, 7, 8, 21, 22, 23, 24, 25, 26].map(id)]);
+  check('the update after it: 10 added; 03 kept', [r.update().dispositionSummary, listedNow()],
     ['replaced', [1, 2, 3, 4, 5, 6, 7, 8, 10, 21, 22, 23, 24, 25, 26].map(id)]);
 
   // The TDoc list cannot be read, or has no TDoc: the summary is the report's all the same; Close Report is not ready.
@@ -1184,6 +1203,564 @@ console.log('I. what changed in Code.js and template/ReportCreator.js');
     check('against T-2026.10.16: outside the section and continuousUpdateCore_, Code.js is byte for byte the release',
       CODE.replace(section, '').replace(functionSource(CODE, 'continuousUpdateCore_'), '') === released16.replace(section16, '').replace(functionSource(released16, 'continuousUpdateCore_'), ''), true);
   }
+}
+
+// ====================================================================== V
+console.log('V. T-2026.10.33: blocking issues, warnings and information (docs/CLOSE_REPORT_VALIDATION.md)');
+{
+  const ledger = require('./helpers/before-structure-fix.js');
+  // Issue #28 A came after: this part is about T-2026.10.33 and .34, so it reads the Code.js of T-2026.10.34 (the newer layer taken out).
+  const FULL = ledger.codeWithoutIssue28A(fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '')).code;
+  const PREVIOUS = ledger.codeWithoutCloseReportValidation(FULL).code;
+  const dialog = (r) => r.ui.dialogs[r.ui.dialogs.length - 1] || ['', ''];
+  // The lines of one part of the dialog's text: from its heading to the next part (or the closing note).
+  const part = (text, name) => { const lines = text.split('\n'); const at = lines.findIndex((l) => l.indexOf(name + ' (') === 0); if (at === -1) return null;
+    const end = lines.findIndex((l, i) => i > at && /^(BLOCKING ISSUES|WARNINGS|INFORMATION) \(|^Nothing was changed/.test(l)); return lines.slice(at, end === -1 ? lines.length : end); };
+  const tdocsIn = (lines) => (lines || []).filter((l) => /^• /.test(l)).map((l) => l.split(' | ')[0].slice(2));
+  const NOTE_READY = 'Nothing was changed but the Disposition Summary. The report can be closed: the warnings above need no correction in the report; follow them up in 3GU.';
+  const NOTE_NOT_READY = 'Nothing was changed but the Disposition Summary. Correct the TDocs above and run Close Report again.';
+  // The scenarios, each on its own report (code: another Code.js, to compare with T-2026.10.32).
+  const undisposed = (code) => built([t(1, '4.3'), t(2, '4.3')], { 1: 'agreed', 2: 'available' }, code ? { code: code } : {});
+  const notUploaded = (code) => built([t(1, '4.3', 'revised', { revisedTo: id(2) }), t(2, '4.3', 'reserved', { uploaded: false })], { 1: 'revised', 2: 'noted' }, code ? { code: code } : {});
+  const notVerified = (code) => { const r = built([t(1, '4.3', 'revised', { revisedTo: id(2) }), t(2, '4.3')], { 1: 'revised', 2: 'agreed' }, code ? { code: code } : {}); r.tdocs = r.tdocs.filter((x) => x.id !== id(2)); return r; };
+  const plenary = (code) => built([t(1, '4.3'), t(2, '4.3')], { 1: 'agreed', 2: 'Plenary' }, code ? { code: code } : {});
+  const mixed = (code) => {
+    const r = built([t(1, '4.3'), t(2, '4.3', 'revised', { revisedTo: id(3) }), t(3, '4.3', 'reserved', { uploaded: false }), t(4, '4.4'), t(5, '4.4', 'revised', { revisedTo: id(6) }), t(6, '4.4')],
+      { 1: 'available', 2: 'revised', 3: 'noted', 4: 'Plenary', 5: 'revised', 6: 'agreed' }, code ? { code: code } : {});
+    r.tdocs = r.tdocs.filter((x) => x.id !== id(6));
+    return r;
+  };
+
+  // 1. A TDoc not yet disposed blocks.
+  const u = undisposed();
+  const ur = closeReport(u);
+  const ut = lastAlert(u)[1];
+  check('a TDoc not yet disposed blocks: NOT ready, one blocking issue, listed under Blocking issues, no warnings',
+    [ur.ready, dialog(u)[0], ur.blocking, ur.warnings, ur.information, tdocsIn(part(ut, 'BLOCKING ISSUES')), part(ut, 'WARNINGS'), ut.split('\n').slice(-1)[0]],
+    [false, 'Report NOT ready to close', 1, 0, 0, [id(2)], null, NOTE_NOT_READY]);
+
+  // 2. A reserved revision not uploaded alone does not block.
+  const nu = notUploaded();
+  const nur = closeReport(nu);
+  const nut = lastAlert(nu)[1];
+  check('a reserved revision not yet uploaded alone: ready, a warning, nothing blocking', [nur.ready, dialog(nu)[0], nur.blocking, nur.warnings, nur.warningRevisions.map((x) => [x.tdoc, x.revision, x.kind])],
+    [true, 'Report ready to close', 0, 1, [[id(1), id(2), 'revision-not-uploaded']]]);
+  check('the warning keeps its table: the TDoc, its revision, the 3GU state and the action', [part(nut, 'WARNINGS')[0], part(nut, 'WARNINGS').filter((l) => /^(REVISION|• |   → )/.test(l)),
+    nut.split('\n').slice(-1)[0]],
+    ['WARNINGS (1) -- they do not keep the report from closing:', ['REVISION RESERVED BUT NOT UPLOADED IN 3GU (1) -- Original TDoc | Revision | Source | Report state | 3GU state:',
+      '• ' + id(1) + ' | ' + id(2) + ' | ExampleCorp | revised | revised, revised to ' + id(2) + ' (reserved, not uploaded)', '   → Author needs to upload the reserved revision in 3GU.'], NOTE_READY]);
+  check('(before T-2026.10.33 the same report was NOT ready)', closeReport(notUploaded(PREVIOUS)).ready, false);
+
+  // 3. A revision not verified alone does not block; the Plenary agenda is named, never claimed as checked.
+  const nv = notVerified();
+  const nvr = closeReport(nv);
+  const nvt = lastAlert(nv)[1];
+  const nvh = dialog(nv)[1];
+  check('a revision that cannot be verified alone: ready, a warning, nothing blocking', [nvr.ready, nvr.blocking, nvr.warnings, nvr.warningRevisions.map((x) => [x.tdoc, x.revision, x.kind])],
+    [true, 0, 1, [[id(1), id(2), 'revision-not-verified']]]);
+  check('it says the revision may be on the Plenary agenda and that the agenda was not checked -- never that it was verified there',
+    [/It may be on the Plenary agenda instead -- Close Report did not check the Plenary agenda\./.test(nvt), /It may be on the Plenary agenda instead -- Close Report did not check the Plenary agenda\./.test(nvh),
+      /(verified|found|confirmed) (on|in) the Plenary agenda/i.test(nvt + nvh)], [true, true, false]);
+  check('(before T-2026.10.33 the same report was NOT ready)', closeReport(notVerified(PREVIOUS)).ready, false);
+
+  // 4. Routing to the plenary alone does not block.
+  const p = plenary();
+  const pr = closeReport(p);
+  const pt = lastAlert(p)[1];
+  check('a TDoc routed to the plenary (Status "Plenary") alone: ready, information, nothing blocking', [pr.ready, dialog(p)[0], pr.blocking, pr.information, pr.plenaryRouted.map((x) => [x.tdoc, x.status, x.routing, x.undisposed])],
+    [true, 'Report ready to close', 0, 1, [[id(2), 'Plenary', 'Status "Plenary"', false]]]);
+  check('listed under Information, with title, source and status', part(pt, 'INFORMATION').filter((l) => /^(HANDED|• )/.test(l)),
+    ['HANDED TO PLENARY (1) -- TDoc | Title | Source | Status | Routing:', '• ' + id(2) + ' | Synthetic title of ' + id(2) + ' | ExampleCorp | Plenary | Status "Plenary"']);
+  check('the Disposition Summary is as before: it still lists it under "Documents Not Yet Disposed"; its status is not changed', [summaryOf(p.body)[2][0], p.shown(id(2))], [TITLES[2] + ' (1)', 'dropdown:Plenary']);
+  check('(before T-2026.10.33 the same report was NOT ready)', closeReport(plenary(PREVIOUS)).ready, false);
+
+  // 5. Mixed: each finding in its own part, and only the blocking one decides.
+  const m = mixed();
+  const mr = closeReport(m);
+  const mt = lastAlert(m)[1];
+  const mh = dialog(m)[1];
+  check('mixed: NOT ready; 1 blocking, 2 warnings, 1 information', [mr.ready, mr.blocking, mr.warnings, mr.information, mt.split('\n').filter((l) => /^Blocking issues: /.test(l))],
+    [false, 1, 2, 1, ['Blocking issues: 1. Warnings: 2. Information: 1.']]);
+  check('each TDoc in its own part only: blocking ' + id(1) + ', warnings ' + id(2) + ' and ' + id(5) + ', information ' + id(4),
+    [tdocsIn(part(mt, 'BLOCKING ISSUES')), tdocsIn(part(mt, 'WARNINGS')), tdocsIn(part(mt, 'INFORMATION'))], [[id(1)], [id(2), id(5)], [id(4)]]);
+  check('the page: Blocking issues, Warnings, Information, in this order, each with its count', ['Blocking issues (1)', 'Warnings (2)', 'Information (1)'].map((x) => mh.indexOf(x))
+    .every((at, i, all) => at !== -1 && (i === 0 || at > all[i - 1])), true);
+  check('"NOT ready to close" only with a blocking issue: title and first line', [dialog(m)[0], mt.split('\n')[0], dialog(nv)[0], nvt.split('\n')[0]],
+    ['Report NOT ready to close', 'Report NOT READY TO CLOSE.', 'Report ready to close', 'Report ready to close.']);
+
+  // 5b. The counts: the Disposition Summary's "not yet disposed" against what blocks.
+  const countLine = (text) => text.split('\n').find((l) => / not yet disposed/.test(l) && !/^NOT YET/.test(l));
+  check('counts, mixed: the summary\'s 2 not yet disposed, of which 1 blocks and 1 has Status "Plenary"; the result says both',
+    [countLine(mt), mr.counts.UNRESOLVED, mr.undisposedTotal, mr.unresolved.length, mr.undisposedPlenaryStatus, summaryOf(m.body)[2][0]],
+    ['2 not yet disposed in the Disposition Summary: 1 blocking, 1 handed to the plenary (1 with Status "Plenary"): information, not blocking.', 2, 2, 1, 1, TITLES[2] + ' (2)']);
+  check('counts, the same line on the page', mh.indexOf('<li>2 not yet disposed in the Disposition Summary: 1 blocking, 1 handed to the plenary (1 with Status &quot;Plenary&quot;): information, not blocking.</li>') !== -1, true);
+  check('counts, Status "Plenary" only: the summary\'s 1 not yet disposed, 0 blocking -- and ready', [countLine(pt), pr.ready, summaryOf(p.body)[2][0]],
+    ['1 not yet disposed in the Disposition Summary: 0 blocking, 1 handed to the plenary (1 with Status "Plenary"): information, not blocking.', true, TITLES[2] + ' (1)']);
+  check('counts, no Status "Plenary": the line reads as before (every one of them blocks)', [countLine(ut), ur.undisposedTotal, ur.unresolved.length, ur.undisposedPlenaryStatus], ['1 not yet disposed.', 1, 1, 0]);
+  {
+    const { sandbox: s } = loadCode();
+    const e = (n, status) => ({ tdoc: id(n), title: 'T' + n, source: 'ExampleCorp', status: status, label: status.toLowerCase(), conflict: false, known: true });
+    const yesUndisposed = s.classifyCloseReportFindings_({ ready: false, checked: 1, counts: { UNRESOLVED: 1 }, unresolved: [e(1, 'available')], revisions: [], problems: [], summaryState: 'unchanged', externalVerified: true },
+      { read: { entries: [e(1, 'available')] } }, { enabled: true, ok: true, yes: { [id(1)]: true } });
+    check('counts, Plenary "☑ Yes" and not disposed: it blocks and is counted as blocking (routing is not subtracted)',
+      [s.formatCloseReportResult_(yesUndisposed).split('\n').find((l) => / not yet disposed/.test(l)), yesUndisposed.undisposedPlenaryStatus, yesUndisposed.ready], ['1 not yet disposed.', 0, false]);
+  }
+
+  // 6. Closing with warnings: they stay, and nothing in the report needs correcting.
+  const w = notVerified();
+  const w1 = closeReport(w);
+  const docAfter1 = snapshot(w.body);
+  const shown1 = shownAll(w);
+  const w2 = closeReport(w);
+  check('closing with warnings: the second run gives the same result, the warnings kept in it and in the dialog, the document unchanged',
+    [w2.ready, JSON.stringify(w2.warningRevisions) === JSON.stringify(w1.warningRevisions), dialog(w)[1].indexOf('<td>' + id(1) + '</td>') !== -1, snapshot(w.body) === docAfter1, shownAll(w).join() === shown1.join()],
+    [true, true, true, true, true]);
+  check('the closing note says the warnings need no correction in the report', lastAlert(w)[1].split('\n').slice(-1)[0], NOTE_READY);
+
+  // 7. Everything else as before: the summary, the statuses, the document, the counts, the findings themselves, the log.
+  const now = mixed(FULL); // Issue #28 A: the T-2026.10.34 code (this part is about T-2026.10.33 and .34)
+  const before = mixed(PREVIOUS);
+  const rn = closeReport(now);
+  const rb = closeReport(before);
+  check('the same report, with T-2026.10.32: the same Disposition Summary, document, statuses, counts and findings -- only blocking/warning/information is new',
+    [JSON.stringify(summaryOf(now.body)) === JSON.stringify(summaryOf(before.body)), snapshot(now.body) === snapshot(before.body), shownAll(now).join() === shownAll(before).join(),
+      JSON.stringify(rn.counts) === JSON.stringify(rb.counts), JSON.stringify(rn.revisions) === JSON.stringify(rb.revisions), rn.summaryState === rb.summaryState, rn.externalVerified === rb.externalVerified],
+    [true, true, true, true, true, true, true]);
+  // The log line keeps its text: its count of TDocs not yet disposed is the summary's (2 here), as with T-2026.10.32.
+  const logLine = (r) => r.logs.filter((l) => /^Close Report: /.test(l)).slice(-1)[0] || '';
+  check('the log line of Close Report: the same text as with T-2026.10.32 (the summary\'s 2 not yet disposed)',
+    [/^Close Report: NOT ready to close -- 6 TDocs, 2 not yet disposed, /.test(logLine(now)), logLine(now) === logLine(before)], [true, true]);
+  const noList = undisposed();
+  noList.tdocs = [];
+  const nl = closeReport(noList);
+  check('a check that could not be made still blocks: the TDoc list not read -- NOT ready, under Blocking issues', [nl.ready, nl.externalVerified, /^⚠️ External verification could not be completed/m.test(part(lastAlert(noList)[1], 'BLOCKING ISSUES').join('\n'))],
+    [false, false, true]);
+
+  // 8. Goes to Plenary: "☑ Yes" is information; a TDoc with it and no disposition blocks for that alone.
+  {
+    const { sandbox: s } = loadCode();
+    const e = (n, status, label) => ({ tdoc: id(n), title: 'T' + n, source: 'ExampleCorp', status: status, label: label || status.toLowerCase(), conflict: false, known: true });
+    const base = () => ({ ready: false, checked: 3, counts: {}, unresolved: [e(2, 'available')], revisions: [], problems: [], summaryState: 'unchanged', otherMeetings: 0, externalVerified: true });
+    // The summary's read of a report with Goes to Plenary has each TDoc's choice (plenary: true for "☑ Yes").
+    const yes = (x) => Object.assign(x, { plenary: true });
+    const summary = { read: { entries: [yes(e(1, 'agreed')), yes(e(2, 'available')), e(3, 'noted')] } };
+    const c1 = s.classifyCloseReportFindings_(base(), summary);
+    check('Goes to Plenary "☑ Yes": information for both; the one not yet disposed blocks for its status alone',
+      [c1.ready, c1.unresolved.map((x) => x.tdoc), c1.plenaryRouted.map((x) => [x.tdoc, x.routing, x.undisposed])],
+      [false, [id(2)], [[id(1), 'Goes to Plenary: ☑ Yes', false], [id(2), 'Goes to Plenary: ☑ Yes', true]]]);
+    const c2 = s.classifyCloseReportFindings_(Object.assign(base(), { unresolved: [] }), { read: { entries: [yes(e(1, 'agreed')), e(3, 'noted')] } });
+    check('routed by "☑ Yes" and disposed: ready', [c2.ready, c2.blocking, c2.information], [true, 0, 1]);
+    const both = Object.assign(e(4, 'Plenary'), { plenary: true });
+    const c3 = s.classifyCloseReportFindings_(Object.assign(base(), { unresolved: [both] }), { read: { entries: [both] } });
+    check('Status "Plenary" and "☑ Yes" on one TDoc: listed once, with both routings, not blocking', [c3.ready, c3.plenaryRouted.map((x) => [x.tdoc, x.routing, x.undisposed])],
+      [true, [[id(4), 'Status "Plenary"; Goes to Plenary: ☑ Yes', false]]]);
+    let reads = 0;
+    s.plenarySnapshot_ = () => { reads++; return null; };
+    s.statusDocsGet_ = () => { reads++; return null; };
+    s.classifyCloseReportFindings_(base(), summary);
+    check('no read of its own: the choices come from the summary\'s read only', reads, 0);
+    // A result classified only for its dialog (no summary): a TDoc with Status "Plenary" is still shown, under Information.
+    const view = s.formatCloseReportResult_({ ready: true, checked: 1, counts: { UNRESOLVED: 1 }, unresolved: [e(5, 'Plenary')], revisions: [], problems: [], summaryState: 'unchanged', externalVerified: true });
+    check('a result without its summary: the TDoc with Status "Plenary" is under Information, not lost', [/^HANDED TO PLENARY \(1\)/m.test(view), view.indexOf('• ' + id(5) + ' |') !== -1], [true, true]);
+  }
+
+  // 8b. Revision findings at the level of the TDoc list; escaping in the new parts.
+  {
+    const { sandbox: s } = loadCode();
+    const rev = (n, kind, reason, extra) => Object.assign({ tdoc: id(n), title: 'T' + n, source: 'ExampleCorp', revision: id(n + 50), reportStatus: 'revised', kind: kind,
+      label: kind, action: 'Check the TDoc and its revision in 3GU.', state3gu: 'x', reason: reason }, extra || {});
+    const base = (revisions, extra) => Object.assign({ ready: false, checked: 2, counts: {}, unresolved: [], revisions: revisions, problems: [], summaryState: 'unchanged', externalVerified: true }, extra || {});
+    const noColumn = s.classifyCloseReportFindings_(base([rev(1, 'revision-not-verified', 'the TDoc list has no "Revised to" column')]), null);
+    const noColumnText = s.formatCloseReportResult_(noColumn);
+    check('a TDoc list without "Revised to": a blocking issue (no revision could be checked), the revision listed under Warnings, without the Plenary agenda note',
+      [noColumn.ready, noColumn.blocking, /^⚠️ External verification incomplete: the TDoc list of this meeting has no "Revised to" column/m.test(noColumnText),
+        /1 of these revisions was not checked at all, because of the TDoc list itself \(see Blocking issues\)\./.test(noColumnText), /Plenary agenda/.test(noColumnText)], [false, 1, true, true, false]);
+    // End to end: the real 3GU check on a list without "Revised to" (its reason text and the classification stay in step).
+    const listRow = (n, status) => ({ row: [id(n), status, ''], tdocCol: 0, statusCol: 1, revisedToCol: -1 });
+    const realFindings = s.checkRevisionsIn3gu_([{ tdoc: id(1), title: 'T1', source: 'ExampleCorp', status: 'revised', label: 'revised', conflict: false, revisionIds: [] }], [listRow(1, 'available')], '');
+    const real = s.classifyCloseReportFindings_(base(realFindings), null);
+    check('end to end: checkRevisionsIn3gu_ on a list without "Revised to", then the classification: NOT ready, the list problem blocking',
+      [realFindings.map((x) => [x.kind, x.reason]), real.ready, real.blocking, real.problems.length], [[['revision-not-verified', 'the TDoc list has no "Revised to" column']], false, 1, 1]);
+    const links = s.classifyCloseReportFindings_(base([rev(1, 'revision-not-verified', 'the links of the TDoc list could not be read')]), null);
+    const linksText = s.formatCloseReportResult_(links);
+    check('links of the list not readable (reserved, upload unknown): a warning, ready; no "not checked at all", no Blocking issues, no Plenary agenda note',
+      [links.ready, links.blocking, /not checked at all|see Blocking issues/.test(linksText), /^BLOCKING ISSUES/m.test(linksText), /Plenary agenda/.test(linksText), /The links of the TDoc list could not be read\./.test(linksText)],
+      [true, 0, false, false, false, true]);
+    const notRead = s.classifyCloseReportFindings_(base([rev(1, 'revision-not-verified', 'the TDoc list could not be read')], { externalVerified: false, problems: ['External verification could not be completed: x.'] }), null);
+    check('the TDoc list not read: blocking; its revisions "not checked at all", no Plenary agenda note', [notRead.ready, /not checked at all/.test(s.formatCloseReportResult_(notRead)), /Plenary agenda/.test(s.formatCloseReportResult_(notRead))], [false, true, false]);
+    const one = s.classifyCloseReportFindings_(base([rev(1, 'revision-not-verified', 'the revision ' + id(51) + ' is not in the TDoc list')]), null);
+    check('one revision not in the list (the list itself fine): a warning with the Plenary agenda note, ready', [one.ready, /It may be on the Plenary agenda instead/.test(s.formatCloseReportResult_(one)), /not checked at all/.test(s.formatCloseReportResult_(one))], [true, true, false]);
+    const reserved = s.classifyCloseReportFindings_(base([rev(2, 'revision-not-reserved', '')]), null);
+    const reservedText = s.formatCloseReportResult_(reserved);
+    check('a revision not reserved: under Blocking issues, NOT ready', [reserved.ready, reserved.blocking, reservedText.indexOf('BLOCKING ISSUES (1)') !== -1 && reservedText.indexOf('BLOCKING ISSUES (1)') < reservedText.indexOf('• ' + id(2) + ' |'), /^WARNINGS/m.test(reservedText)],
+      [false, 1, true, false]);
+    const hostile = '<script>alert(1)</script>';
+    const page = s.closeReportResultHtml_(s.classifyCloseReportFindings_(base([rev(3, 'revision-not-uploaded', hostile, { source: hostile })], { unresolved: [] }),
+      { read: { entries: [{ tdoc: id(4), title: hostile, source: hostile, status: 'Plenary', label: 'plenary', conflict: false, known: true }] } }));
+    check('text of the report is escaped in the Warnings and Information tables', [page.indexOf(hostile) === -1, page.indexOf('&lt;script&gt;alert(1)&lt;/script&gt;') !== -1], [true, true]);
+  }
+
+  // 9. What changed in Code.js, and nothing else.
+  const view = ledger.codeWithoutCloseReportValidation(FULL);
+  check('every change is in Code.js exactly once', view.problems, []);
+  const names = (src) => (src.match(/^function ([A-Za-z0-9_$]+)\(/gm) || []).map((l) => l.slice(9, -1));
+  const bodyOf = (src, name) => { const at = src.indexOf('\nfunction ' + name + '('); return at === -1 ? null : src.slice(at, src.indexOf('\n}\n', at)); };
+  // T-2026.10.34 came after: the section as T-2026.10.33 had it.
+  const L33 = ledger.codeWithoutHandedToPlenary(FULL).code;
+  const sectionText = L33.slice(L33.indexOf(ledger.CLOSE_VALIDATION_SECTION_START), L33.indexOf(ledger.CLOSE_VALIDATION_SECTION_END) + ledger.CLOSE_VALIDATION_SECTION_END.length);
+  check('the section: these functions, in this order', names(sectionText), ledger.CLOSE_VALIDATION_SECTION_FUNCTIONS);
+  check('the released functions it changed: closeReportCore_ (one line) and the two formatters (delegating)', names(view.code).filter((n) => bodyOf(FULL, n) !== bodyOf(view.code, n)).sort(), ledger.CLOSE_VALIDATION_CHANGED_FUNCTIONS.slice().sort());
+  check('closeReport() itself -- the lock, the summary, the landscape step, the log, the dialog -- is unchanged', bodyOf(FULL, 'closeReport'), bodyOf(view.code, 'closeReport'));
+  let released = null;
+  try { released = execFileSync('git', ['show', '144b6f8:Code.js'], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').replace(/\r/g, ''); } catch (err) { released = null; }
+  if (released === null) console.log('  note: commit 144b6f8 (T-2026.10.32) is not available; the byte-for-byte comparison is skipped.');
+  else check('without it, Code.js is that of T-2026.10.32 (144b6f8), byte for byte', view.code === released, true);
+}
+
+// ====================================================================== W
+console.log('W. T-2026.10.34: a TDoc handed to the plenary by "☑ Yes" does not block (docs/CLOSE_REPORT_VALIDATION.md)');
+{
+  const { sandbox: s } = loadCode();
+  // Entries as the summary's read of a report with Goes to Plenary gives them (plenary: true for "☑ Yes", false for "☐ No").
+  const e = (n, status, plenary, extra) => Object.assign({ tdoc: id(n), title: 'T' + n, source: 'ExampleCorp', status: status, label: s.classifyTdocDisposition_(status).label,
+    conflict: false, known: s.classifyTdocDisposition_(status).known, disposition: s.classifyTdocDisposition_(status).disposition, plenary: plenary }, extra || {});
+  const run = (entries) => {
+    const unresolved = entries.filter((x) => x.conflict || x.disposition === 'UNRESOLVED');
+    const result = { ready: false, checked: entries.length, counts: { UNRESOLVED: unresolved.length }, unresolved: unresolved.slice(), revisions: [], problems: [], summaryState: 'unchanged', otherMeetings: 0, externalVerified: true };
+    const before = JSON.stringify(entries);
+    const c = s.classifyCloseReportFindings_(result, { read: { entries: entries } });
+    c.entriesUnchanged = JSON.stringify(entries) === before;
+    return c;
+  };
+  const handed = (c) => c.plenaryRouted.map((p) => [p.tdoc, p.routing, p.undisposed]);
+
+  // Routed Available, Parked and Reserved: Information (Handed to Plenary), not blocking.
+  ['available', 'parked', 'reserved'].forEach((status, k) => {
+    const c = run([e(1, 'agreed', false), e(2 + k, status, true)]);
+    check('"☑ Yes" and Status ' + status + ': not blocking, handed to the plenary, ready', [c.ready, c.blocking, c.unresolved.length, handed(c), c.undisposedHanded, c.undisposedPlenaryYes],
+      [true, 0, 0, [[id(2 + k), 'Goes to Plenary: ☑ Yes', false]], 1, 1]);
+  });
+  // "☑ Yes" with another open status still blocks, for that status.
+  [['postponed', {}], ['other', {}], ['agreed, see minutes', {}], ['available', { conflict: true, label: '', status: 'available / agreed' }]].forEach(([status, extra], k) => {
+    const c = run([e(10 + k, status, true, extra)]);
+    check('"☑ Yes" and Status ' + (extra.conflict ? 'that the tables disagree on' : status) + ': still blocking (for its status), and listed under Handed to Plenary as also not yet disposed',
+      [c.ready, c.unresolved.map((x) => x.tdoc), handed(c)], [false, [id(10 + k)], [[id(10 + k), 'Goes to Plenary: ☑ Yes', true]]]);
+  });
+  // Not routed: blocking, whatever the report.
+  ['available', 'parked', 'reserved'].forEach((status) => {
+    const c = run([e(20, status, false)]);
+    check('"☐ No" and Status ' + status + ': blocking', [c.ready, c.unresolved.map((x) => x.tdoc), c.plenaryRouted.length], [false, [id(20)], 0]);
+  });
+  // Mixed: the count line, the three kinds, nothing changed.
+  const mixedEntries = [e(30, 'agreed', true), e(31, 'available', true), e(32, 'parked', true), e(33, 'Plenary', false), e(34, 'reserved', false), e(35, 'postponed', true), e(36, 'noted', false)];
+  const m = run(mixedEntries);
+  const mt = s.formatCloseReportResult_(m);
+  check('mixed: blocking only the unrouted Reserved and the routed Postponed; five handed to the plenary (one also not yet disposed: Postponed)',
+    [m.ready, m.unresolved.map((x) => x.tdoc), handed(m).map((x) => x[0]), handed(m).filter((x) => x[2]).map((x) => x[0]), m.undisposedTotal, m.undisposedHanded, m.undisposedPlenaryStatus, m.undisposedPlenaryYes],
+    [false, [id(34), id(35)], [id(30), id(31), id(32), id(33), id(35)], [id(35)], 5, 3, 1, 2]);
+  check('mixed: the count line says how many block and how the others were handed',
+    mt.split('\n').find((l) => / not yet disposed/.test(l) && !/^NOT YET/.test(l)),
+    '5 not yet disposed in the Disposition Summary: 2 blocking, 3 handed to the plenary (1 with Status "Plenary", 2 with Goes to Plenary "☑ Yes"): information, not blocking.');
+  check('mixed: the parts -- NOT YET DISPOSED lists only the blocking ones; HANDED TO PLENARY under Information', [/^NOT YET DISPOSED \(2\)/m.test(mt), /^HANDED TO PLENARY \(5\)/m.test(mt), mt.split('\n')[0]],
+    [true, true, 'Report NOT READY TO CLOSE.']);
+  check('never changes what it reads: the entries (statuses, Plenary choices) are as they were', m.entriesUnchanged, true);
+  const page = s.closeReportResultHtml_(m);
+  check('the page: "Handed to Plenary (5)" under Information', page.indexOf('<h4>Handed to Plenary (5)</h4>') > page.indexOf('Information ('), true);
+
+  // A legacy report (no Goes to Plenary): its entries have no Plenary choice -- Available blocks, Status "Plenary" is information.
+  const legacy = run([e(40, 'available', undefined), e(41, 'Plenary', undefined)]);
+  check('a report without Goes to Plenary: Available blocks; Status "Plenary" handed', [legacy.ready, legacy.unresolved.map((x) => x.tdoc), handed(legacy)], [false, [id(40)], [[id(41), 'Status "Plenary"', false]]]);
+  const real = built([t(1, '4.3'), t(2, '4.3'), t(3, '4.3')], { 1: 'available', 2: 'parked', 3: 'reserved' });
+  const rr = closeReport(real);
+  check('the same with a real report without Goes to Plenary: Available, Parked and Reserved all block (there is no "☑ Yes")', [rr.ready, rr.unresolved.map((x) => x.tdoc), rr.plenaryRouted.length], [false, [id(1), id(2), id(3)], 0]);
+
+  // The Undisposed Documents section keeps its own rule: Plenary No or blank only (a TDoc with "☑ Yes" is not in it), unchanged.
+  check('the Undisposed Documents section is unchanged: "☑ Yes" and Available is not in it, "☐ No" and Available is', [s.isUndisposedEntry_(e(50, 'available', true)), s.isUndisposedEntry_(e(51, 'available', false))], [false, true]);
+
+  // The ledger: what T-2026.10.34 changed, and nothing else.
+  const ledger = require('./helpers/before-structure-fix.js');
+  // Issue #28 A came after: this part is about T-2026.10.34, so it reads its Code.js (the newer layer taken out).
+  const FULL = ledger.codeWithoutIssue28A(fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '')).code;
+  const view = ledger.codeWithoutHandedToPlenary(FULL);
+  const names = (src) => (src.match(/^function ([A-Za-z0-9_$]+)\(/gm) || []).map((l) => l.slice(9, -1));
+  const bodyOf = (src, name) => { const at = src.indexOf('\nfunction ' + name + '('); return at === -1 ? null : src.slice(at, src.indexOf('\n}\n', at)); };
+  check('every change is in Code.js exactly once', view.problems, []);
+  check('the functions it added and changed: all in the Close Report validation section', [names(FULL).filter((n) => names(view.code).indexOf(n) === -1).sort(), names(view.code).filter((n) => bodyOf(FULL, n) !== bodyOf(view.code, n)).sort()],
+    [ledger.HANDED_TO_PLENARY_NEW_FUNCTIONS.slice().sort(), ledger.HANDED_TO_PLENARY_CHANGED_FUNCTIONS.slice().sort()]);
+  let released = null;
+  try { released = execFileSync('git', ['show', 'b7299c1:Code.js'], { cwd: ROOT, maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }).toString('utf8').replace(/\r/g, ''); } catch (err) { released = null; }
+  if (released === null) console.log('  note: commit b7299c1 (T-2026.10.33) is not available; the byte-for-byte comparison is skipped.');
+  else check('without it, Code.js is that of T-2026.10.33 (b7299c1), byte for byte', view.code === released, true);
+}
+
+// ====================================================================== X
+console.log('X. issue #28 A, after the seventh real-document run (2026-11-27): the summary within the update\'s time');
+{
+  const tdocs = [t(1, '4.3'), t(2, '4.3'), t(3, '4.4'), t(4, '4.5'), t(5, '5')];
+  const r = built(tdocs, { 1: 'agreed', 2: 'noted', 3: 'parked', 5: 'endorsed' });
+  // Typed by hand: Minutes and a Disposition in a TDoc table.
+  r.user(() => {
+    const table = r.table(id(2));
+    for (let i = 0; i < table.getNumRows(); i++) {
+      if (table.getRow(i).getCell(0).getText() === 'Minutes') table.getRow(i).getCell(1).setText('Presented by ExampleCorp; noted.');
+      if (table.getRow(i).getCell(0).getText() === 'Disposition') table.getRow(i).getCell(1).setText('Discussed on Tuesday');
+    }
+  });
+  updateSummary(r);
+  // The update's clock (updateBudgetNow_): 0 at its start; after the collector (the last stage before the late ones) it is `at`.
+  let clock = 0;
+  let at = 0;
+  r.s.updateBudgetNow_ = () => clock;
+  const realCollector = r.s.collectorUpdate_;
+  r.s.collectorUpdate_ = function () { const out = realCollector.apply(this, arguments); clock = at; return out; };
+  let reads = 0;
+  const realRead = r.s.readReportDispositions_;
+  r.s.readReportDispositions_ = function () { reads++; return realRead.apply(this, arguments); };
+  const updateAt = (ms) => { clock = 0; at = ms; reads = 0; return r.update(); };
+  const typedOf = () => [r.field(id(2), 'Minutes'), r.field(id(2), 'Disposition')];
+  const typed = typedOf();
+  const tdocLinks = () => JSON.parse(snapshot(r.body)).filter((e) => e[0] === 'T' && e[1][0].length === 2 && e[1][0][0][0] === 'TDoc').map((e) => e[1].map((row) => row.map((cell) => cell[2])));
+  const linksBefore = tdocLinks();
+  check('(the report has links in its TDoc tables)', linksBefore.length === 5 && linksBefore.every((rows) => rows.some((row) => row.some((l) => l !== ''))), true);
+
+  // A decision changes; the next update has run past 170 s when it reaches the summary.
+  decide(r, { 3: 'agreed' });
+  const before = snapshot(r.body);
+  const summaryBefore = JSON.stringify(summaryOf(r.body));
+  const statuses = shownAll(r);
+  const late = updateAt(170001);
+  check('170.001 s into the update: the summary is left to the next update; the update says it is in part, not failed',
+    [late.success, late.dispositionSummary, late.incomplete], [true, 'deferred', ['Disposition Summary']]);
+  check('... nothing of the report changed: the summary as it was (03 still parked in it), the document identical element for element, no read of the TDoc tables for it',
+    [JSON.stringify(summaryOf(r.body)) === summaryBefore, snapshot(r.body) === before, reads], [true, true, 0]);
+  check('... logged as left to the next update', r.logs.some((l) => /^\[PERF\] left to the next update: Disposition Summary \(the update has run \d+ s\)\.$/.test(String(l))), true);
+
+  // The next update, within the time: the summary is written, for the decision made before the late update.
+  const next = updateAt(100000);
+  check('the next update (100 s at the summary, as in Run 7): the summary written, the update complete', [next.success, next.dispositionSummary, next.incomplete], [true, 'replaced', undefined]);
+  check('... 03 now in the agreed table', summaryOf(r.body).map((c) => c[0]), [TITLES[0] + ' (3)', TITLES[1] + ' (1)', TITLES[2] + ' (1)']);
+  const settled = snapshot(r.body);
+  updateSummary(r);
+  check('... it is what Update Disposition Summary writes ("already up to date", identical)', [lastAlert(r)[1].split('\n')[0], snapshot(r.body) === settled], ['Disposition Summary was already up to date.', true]);
+
+  // The limit itself: at 170 s the summary still runs.
+  check('exactly 170 s into the update: the summary runs (unchanged), the update complete', [updateAt(170000)].map((x) => [x.dispositionSummary, x.incomplete]), [['unchanged', undefined]]);
+
+  // Repeated updates: stable and idempotent; under normal times (62 s, 100 s, 169 s) never left to the next update.
+  const results = [62000, 100000, 169000, 62000, 100000].map((ms) => updateAt(ms));
+  check('five more updates under normal times: complete, the summary unchanged, never left to the next update', results.map((x) => [x.success, x.dispositionSummary, x.incomplete]),
+    Array(5).fill([true, 'unchanged', undefined]));
+  check('... the document identical after all of them', snapshot(r.body) === settled, true);
+
+  // Late again and again (no starvation under normal times): each late update leaves it, the first one in time writes it.
+  decide(r, { 4: 'noted' });
+  const lateTwice = [updateAt(200000), updateAt(250000)].map((x) => [x.dispositionSummary, x.incomplete]);
+  const recovered = updateAt(80000);
+  check('two late updates in a row leave it; the next one in time writes it, complete', [lateTwice, recovered.dispositionSummary, recovered.incomplete],
+    [[['deferred', ['Disposition Summary']], ['deferred', ['Disposition Summary']]], 'replaced', undefined]);
+  check('... 04 in the other disposed table', summaryOf(r.body).map((c) => c[0]), [TITLES[0] + ' (3)', TITLES[1] + ' (2)', TITLES[2] + ' (0)']);
+
+  // Typed text, Status and links: untouched by all of it.
+  check('typed Minutes and Disposition kept through all of it', typedOf(), typed);
+  check('no Status changed by any of it (only the picks of the test)', shownAll(r), statuses.map((x) => x.replace(id(4) + '=dropdown:available', id(4) + '=dropdown:noted')));
+  check('the links of the TDoc tables as they were', tdocLinks(), linksBefore);
+  check('... every TDoc of the summary linked', summaryOf(r.body).every((c) => c[1] === 'None.' || c[1].every((row) => row[4] !== '')), true);
+
+  // Past 255 s the earlier limit leaves all the late stages (unchanged): the summary is not named twice.
+  const veryLate = updateAt(256000);
+  check('256 s: the earlier limit of the late stages as before; the summary not named a second time', [veryLate.dispositionSummary, veryLate.incomplete],
+    [undefined, ['the Goes to Plenary data, the Disposition Summary and Undisposed Documents']]);
+  r.s.updateBudgetNow_ = () => Date.now();
+  r.s.collectorUpdate_ = realCollector;
+  r.s.readReportDispositions_ = realRead;
+}
+{
+  // A report with Goes to Plenary: its summary is written at the end of the update, with its own limit -- the new limit
+  // does not touch it. Outside an update nothing is left, however long the execution has run.
+  const r = built([t(1, '4.3'), t(2, '4.4')], { 1: 'agreed' });
+  let clock = 0;
+  r.s.updateBudgetNow_ = () => clock;
+  const out = r.exec(() => {
+    const s = r.s;
+    clock = 10 * 60 * 1000;
+    const outside = s.dispositionSummaryLeftForTime_();
+    clock = 0;
+    s.markReportUpdateStart_(); s.updateJournalStart_(null);
+    clock = 200000;
+    const realPlenary = s.plenarySelectionEnabled_;
+    s.plenarySelectionEnabled_ = () => true;
+    const plenary = s.syncDispositionSummaryOnUpdate_(r.body);
+    const deferredPlenary = s.reportUpdateDeferred_().slice();
+    s.plenarySelectionEnabled_ = realPlenary;
+    const plain = s.syncDispositionSummaryOnUpdate_(r.body);
+    const deferredPlain = s.reportUpdateDeferred_().slice();
+    s.updateJournalEnd_({ success: true }); s.endReportUpdate_();
+    return { outside: outside, plenary: plenary, deferredPlenary: deferredPlenary, plain: plain, deferredPlain: deferredPlain };
+  });
+  check('outside an update (the clock 10 minutes on): never left to the next update', out.outside, false);
+  check('Goes to Plenary, 200 s into the update: returns before the new limit, as before ("deferred" to its own place at the end), nothing left', [out.plenary, out.deferredPlenary], [{ state: 'deferred' }, []]);
+  check('... the same report without Goes to Plenary has no summary: "absent", nothing left either', [out.plain, out.deferredPlain], [{ state: 'absent' }, []]);
+  r.s.updateBudgetNow_ = () => Date.now();
+}
+
+// ====================================================================== Y
+console.log('Y. issue #28 A, after the final real-document run (2026-11-27): the summary from the update\'s Docs API read, against DocumentApp');
+{
+  // Twins: the same report twice; `slow` reads through DocumentApp as before (no use of the update's read), `fast` as now.
+  const twins = (tdocs, picks, options) => {
+    const fast = built(tdocs, picks, options);
+    const slow = built(tdocs, picks, options);
+    slow.s.dispositionSummaryRunRead_ = () => null;
+    return [fast, slow];
+  };
+  // The heading of each class line of the summary ('H2' or 'NORMAL').
+  const summaryHeadingsOf = (r) => r.body._children.filter((c) => c.getType() === 'PARAGRAPH' && TITLES.some((x) => c.getText().indexOf(x + ' (') === 0)).map((c) => c.getHeading());
+{
+  // What the summary of an update reads through DocumentApp (counted only while the summary runs).
+  const spy = (r) => {
+    const counts = { tables: 0, scope: 0, section: 0, content: 0 };
+    let inside = false;
+    const wrap = (name, key) => { const real = r.s[name]; r.s[name] = function () { if (inside) counts[key]++; return real.apply(this, arguments); }; };
+    wrap('detectTdocTablesInDocument_', 'tables'); wrap('reportTdocScope_', 'scope'); wrap('findDispositionSummarySection_', 'section'); wrap('readDispositionSummaryContent_', 'content');
+    const real = r.s.syncDispositionSummaryOnUpdate_;
+    r.s.syncDispositionSummaryOnUpdate_ = function () { inside = true; try { return real.apply(this, arguments); } finally { inside = false; } };
+    return () => { const out = Object.assign({}, counts); Object.keys(counts).forEach((k) => { counts[k] = 0; }); return out; };
+  };
+  const both = (pair, fn) => pair.map((r) => fn(r));
+  const same = (pair) => snapshot(pair[0].body) === snapshot(pair[1].body);
+  const tdocs = [t(1, '4.3'), t(2, '4.3'), t(3, '4.4'), t(4, '4.5'), t(5, '5')];
+  const pair = twins(tdocs, { 1: 'agreed', 2: 'noted', 3: 'parked', 5: 'endorsed' });
+  const [fast, slow] = pair;
+  both(pair, (r) => r.user(() => { const tb = r.table(id(2)); for (let i = 0; i < tb.getNumRows(); i++) if (tb.getRow(i).getCell(0).getText() === 'Minutes') tb.getRow(i).getCell(1).setText('Typed minutes, kept.'); }));
+  both(pair, updateSummary);
+  const reads = spy(fast);
+  const states = () => both(pair, (r) => r.update().dispositionSummary);
+
+  check('unchanged: both "unchanged", the same document', [states(), same(pair)], [['unchanged', 'unchanged'], true]);
+  check('... the update\'s read only: no TDoc table, no scope, no section and no summary content read through DocumentApp', reads(), { tables: 0, scope: 0, section: 0, content: 0 });
+  check('... a second update the same', [states(), same(pair), reads()], [['unchanged', 'unchanged'], true, { tables: 0, scope: 0, section: 0, content: 0 }]);
+  const docsReads = () => fast.api.calls.filter((c) => c.call === 'get').length;
+  const before = docsReads();
+  fast.update();
+  check('the read is made again by every update (never kept from an execution to the next); outside an update there is none',
+    [docsReads() > before, fast.exec(() => fast.s.reportRunSnapshot_())], [true, null]);
+  reads();
+
+  // A decision changed by hand before the update: both write it, the same summary (DocumentApp writes, as before).
+  both(pair, (r) => decide(r, { 3: 'agreed' }));
+  check('a changed decision: both "replaced", the same document', [states(), same(pair)], [['replaced', 'replaced'], true]);
+  check('... written by DocumentApp: the section found in the body, nothing of the TDoc tables read', (({ tables, scope, section }) => [tables, scope, section > 0])(reads()), [0, 0, true]);
+  check('... then idempotent', [states(), same(pair)], [['unchanged', 'unchanged'], true]);
+  check('typed Minutes kept', both(pair, (r) => r.field(id(2), 'Minutes')), ['Typed minutes, kept.', 'Typed minutes, kept.']);
+
+  // Text typed into the summary: both refuse, nothing written; text kept.
+  both(pair, (r) => r.user(() => { const at = r.body._children.findIndex((c) => isHeading(c) && c.getText() === SUMMARY); r.body.insertParagraph(at + 2, 'Note of the chair.'); }));
+  both(pair, (r) => decide(r, { 4: 'noted' }));
+  check('text typed into the summary: both "refused", the same document, the text kept', [states(), same(pair), fast.body._children.some((c) => c.getText && c.getText() === 'Note of the chair.')], [['refused', 'refused'], true, true]);
+  both(pair, (r) => r.user(() => { const p = r.body._children.filter((c) => c.getType() === 'PARAGRAPH' && c.getText() === 'Note of the chair.')[0]; p.removeFromParent(); }));
+  check('... moved out: both write it again', [states(), same(pair)], [['replaced', 'replaced'], true]);
+
+  // Heading 2 on and off: both restyle the class lines only, the same document.
+  both(pair, (r) => r.user(() => r.docProps.setProperty('DISPOSITION_CLASS_HEADINGS', 'heading2')));
+  reads();
+  check('Heading 2 on: both "unchanged" (the class lines restyled), the same document, class lines Heading 2', [states(), same(pair), summaryHeadingsOf(fast)], [['unchanged', 'unchanged'], true, ['H2', 'H2', 'H2']]);
+  check('... the section found in the body only because the read shows the class lines need it', reads().section > 0, true);
+  check('... then nothing more: no DocumentApp read at all', [states(), reads()], [['unchanged', 'unchanged'], { tables: 0, scope: 0, section: 0, content: 0 }]);
+  both(pair, (r) => r.user(() => r.docProps.deleteProperty('DISPOSITION_CLASS_HEADINGS')));
+  check('Heading 2 off again: both restyle back, the same document', [states(), same(pair), summaryHeadingsOf(fast)], [['unchanged', 'unchanged'], true, ['NORMAL', 'NORMAL', 'NORMAL']]);
+
+  // The scope: a TDoc reallocated to Removed and a pasted table of another meeting are left out by both.
+  both(pair, (r) => r.user(() => { r.body.insertParagraph(r.body.getChildIndex(r.body._children.find((c) => isHeading(c) && c.getText() === SUMMARY)), 'Document Reallocations'); }));
+  both(pair, (r) => r.user(() => {
+    const at = r.body.getChildIndex(r.body._children.find((c) => c.getType() === 'PARAGRAPH' && c.getText() === 'Document Reallocations')) + 1;
+    r.body.insertTable(at, [['TDoc', 'Original Agenda', 'New Agenda', 'Reason'], [id(4), '4.5', 'Removed', 'Synthetic: removed for the test']]);
+    const copy = r.table(id(1)).copy(); copy.getRow(0).getCell(1).setText(id(31)); r.body.insertTable(at + 1, copy);
+  }));
+  check('a TDoc reallocated to Removed and a pasted table of another meeting: both leave them out, the same document', [states(), same(pair), summaryOf(fast.body).reduce((a, c) => a.concat(c[1] === 'None.' ? [] : c[1].map((x) => x[0])), []).sort()],
+    [['replaced', 'replaced'], true, [1, 2, 3, 5].map(id)]);
+
+  // The one-update delay (decision of 2026-11-27): a TDoc this update adds is in the summary from the next update on.
+  both(pair, (r) => r.tdocs.push(t(6, '4.4')));
+  check('a TDoc added by the update: DocumentApp has it at once ("replaced"), the update\'s read from the next update on ("unchanged")', states(), ['unchanged', 'replaced']);
+  check('the next update catches up: "replaced" and "unchanged", the same document', [states(), same(pair)], [['replaced', 'unchanged'], true]);
+  check('... then idempotent', [states(), same(pair)], [['unchanged', 'unchanged'], true]);
+
+  // A decision by hand and a new TDoc table inserted BEFORE the summary in the same update: the summary is written where
+  // it is in the body (found there), not at a position of the read; one summary, the TDoc tables before it.
+  both(pair, (r) => decide(r, { 6: 'agreed' }));
+  both(pair, (r) => r.tdocs.push(t(7, '4.3')));
+  const moved = states();
+  check('a decision and a new table before the summary in one update: both write the summary', moved, ['replaced', 'replaced']);
+  check('... one summary, at the end, every TDoc table before it, nothing after it but the summary', [summaryHeadings(fast.body), afterSummary(fast.body), fast.order().indexOf(id(7)) !== -1], [1, [], true]);
+  check('... the next update catches up (07 in the summary): the same document as DocumentApp\'s, then idempotent', [states(), same(pair), states(), same(pair)], [['replaced', 'unchanged'], true, ['unchanged', 'unchanged'], true]);
+  check('no Status changed by any of it (only the picks of the test)', shownAll(fast), shownAll(slow));
+
+  // The menu item does not use the update's read.
+  let menuReads = 0;
+  const realRun = fast.s.dispositionSummaryRunRead_;
+  fast.s.dispositionSummaryRunRead_ = function () { menuReads++; return realRun.apply(this, arguments); };
+  updateSummary(fast);
+  check('Update Disposition Summary (the menu) as before: not from the update\'s read', menuReads, 0);
+  fast.s.dispositionSummaryRunRead_ = realRun;
+}
+{
+  // A TDoc in two tables whose Status dropdowns differ: a conflict (decision of 2026-11-27), never one value silently.
+  const pair = twins([t(1, '4.3'), t(2, '4.3'), t(3, '4.4')], { 1: 'agreed', 3: 'noted' });
+  pair.forEach((r) => r.user(() => { const tb = r.table(id(3)); r.body.insertTable(r.body.getChildIndex(tb) + 1, tb.copy()); }));
+  // The first table's dropdown changed by hand; the copy keeps "noted".
+  pair.forEach((r) => decide(r, { 3: 'agreed' }));
+  pair.forEach(updateSummary);
+  pair.forEach((r) => r.update());
+  const row = (r) => summaryOf(r.body).reduce((a, c) => a.concat(c[1] === 'None.' ? [] : c[1]), []).filter((x) => x[0] === id(3)).map((x) => x[3]);
+  check('a TDoc in two tables, its dropdowns "agreed" and "noted": the update\'s read lists it once, as conflicting', row(pair[0]), ['conflicting: agreed / noted']);
+  check('... (DocumentApp cannot read the second dropdown and gave both tables the first value)', row(pair[1]), ['agreed']);
+}
+{
+  // Cells as DocumentApp reads them (the review of 2026-11-27): a Title of two paragraphs, a Status typed over two
+  // paragraphs in a row labelled "Status:", the link of a "X (revision of Y)" cell -- the same summary both ways.
+  const pair = twins([t(1, '4.3'), t(2, '4.3'), t(3, '4.4')], { 1: 'agreed', 3: 'noted' });
+  const setRow = (r, n, label, text, newLabel) => r.user(() => { const tb = r.table(id(n)); for (let i = 0; i < tb.getNumRows(); i++) if (tb.getRow(i).getCell(0).getText() === label) { tb.getRow(i).getCell(1).setText(text); if (newLabel) tb.getRow(i).getCell(0).setText(newLabel); } });
+  pair.forEach((r) => {
+    setRow(r, 1, 'Title', 'First line of the title\nSecond line');
+    setRow(r, 2, 'Status', 'agreed\n(with changes)', 'Status:');
+  });
+  pair.forEach(updateSummary);
+  const states = pair.map((r) => r.update().dispositionSummary);
+  check('a Title of two paragraphs, a Status typed over two paragraphs under "Status:": both "unchanged" after the menu wrote it, the same document',
+    [states, snapshot(pair[0].body) === snapshot(pair[1].body)], [['unchanged', 'unchanged'], true]);
+  const cells = summaryOf(pair[0].body).reduce((a, c) => a.concat(c[1] === 'None.' ? [] : c[1]), []);
+  check('... read as getText() reads them (line ends, then one line in the summary)', [cells.filter((x) => x[0] === id(1)).map((x) => x[1]), cells.filter((x) => x[0] === id(2)).map((x) => x[3])],
+    [['First line of the title Second line'], ['agreed (with changes) (not a known status)']]);
+}
+{
+  // Without the update's read -- text statuses, no Docs API -- the summary is read through DocumentApp as before.
+  const r = withDialogs(templateReport({ tdocs: [t(1, '4.3'), t(2, '4.3'), t(3, '4.4')], tableSeparators: true, release: false, docs: false }));
+  r.build(); r.update();
+  updateSummary(r);
+  const count = (() => { let n = 0; const real = r.s.detectTdocTablesInDocument_; r.s.detectTdocTablesInDocument_ = function () { n++; return real.apply(this, arguments); }; return () => n; })();
+  const res = r.update();
+  check('no Docs API (text statuses): no read of the update, the summary through DocumentApp as before ("unchanged")', [r.exec(() => r.s.dispositionSummaryRunRead_()), res.dispositionSummary, count() > 0], [null, 'unchanged', true]);
+}
+{
+  // The pure parts: the Status and the link as DocumentApp reads them.
+  const { sandbox: s } = loadCode();
+  const run = (text, url) => ({ textRun: { content: text, textStyle: url ? { link: { url: url } } : {} } });
+  const cell = (...els) => ({ content: [{ paragraph: { elements: els.concat([{ textRun: { content: '\n' } }]) } }] });
+  check('the link on the TDoc number, not the first link of the cell ("X (revision of Y)" links Y only)', [
+    s.docsCellLinkAtText_(cell(run('S4aA269107'), run(' (revision of '), run('S4aA269106', 'https://example.org/106'), run(')')), 'S4aA269107'),
+    s.docsCellLinkAtText_(cell(run('S4aA269107', 'https://example.org/107'), run(' (revision of '), run('S4aA269106', 'https://example.org/106'), run(')')), 'S4aA269107'),
+    s.docsCellLinkAtText_(cell(run('S4AA269107', 'https://example.org/x')), 'S4aA269107')], ['', 'https://example.org/107', 'https://example.org/x']);
+  const table = (statusEntry, statusText) => ({ number: id(1), rows: [{ tableCells: [cell(run('TDoc')), cell(run(id(1)))] }, { tableCells: [cell(run('Status')), cell(run(statusText || ''))] }], values: {}, statusEntry: statusEntry, link: 'first-link' });
+  const status = (t0) => s.dispositionSummaryTablesOfRead_([t0])[0].statusEntry;
+  check('the Status: text typed in the cell first, else the dropdown\'s value, else nothing (readTdocStatus_())', [
+    status(table({ kind: 'dropdown', displayValue: 'available', text: 'partially agreed' }, 'partially agreed')),
+    status(table({ kind: 'dropdown', displayValue: 'agreed', text: '' }, '')),
+    status(table({ kind: 'text', text: 'noted' }, 'noted')),
+    status(table(null, ''))], [{ kind: 'text', text: 'partially agreed' }, { kind: 'text', text: 'agreed' }, { kind: 'text', text: 'noted' }, { kind: 'text', text: '' }]);
+  const original = table({ kind: 'dropdown', displayValue: 'agreed', text: '' }, '');
+  s.dispositionSummaryTablesOfRead_([original]);
+  check('... copies: the read itself is not changed (Undisposed Documents and Goes to Plenary read it as before)', [original.statusEntry.kind, original.link], ['dropdown', 'first-link']);
+}
 }
 
 console.log(failures ? `\n${failures} check(s) FAILED` : '\nAll disposition-summary and close-report checks passed.');

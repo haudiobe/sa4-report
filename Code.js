@@ -1,6 +1,6 @@
 /*******************************
  * SA4 Report Generator + Email/Revisions Collector
- * Version: 2.26.14 (2026-11-18)
+ * Version: 2.28.0 (2026-11-23)
  * - NO global name collisions
  * - RSS/A1 + Revisions restored
  * - Agenda Item rows preserved/merged
@@ -8,6 +8,110 @@
  *   scheduler, document context/state abstraction, live-verified
  *
  * CHANGELOG
+ * 2.28.0 (2026-11-23)
+ *   (Issue #28 phase A, candidate on T-2026.10.34 / 2.27.2.)
+ *   - Titles: a title changed in the TDoc list after the reservation is
+ *     written into the TDoc table and the Registration of Documents table
+ *     where the report still shows the title before; a title typed by hand,
+ *     a list going back to an older title or an unknown difference is listed
+ *     for Report > Review Title Changes… and never written. Audit log kept.
+ *   - Disposition Summary: class lines in Heading 2 (in the outline) are
+ *     read as part of the summary. They are written only with the report
+ *     setting DISPOSITION_CLASS_HEADINGS=heading2; by default the class
+ *     lines stay bold Normal text, as before (a rollback to older code
+ *     needs no preparation). A summary written before is restyled to the
+ *     look of the setting at the next update, unrewritten.
+ *   - Update costs: one read of each table in the existing-TDoc scan, the
+ *     Status row found with fewer calls, no walk of the body for a summary
+ *     the report does not have. Same results.
+ *   - An update stopped from outside (the 6-minute limit) is no longer
+ *     silent: the update keeps a journal (UPDATE_RUN: start and stage); the
+ *     next update finds it, records UPDATE_INTERRUPTED, removes a TDoc table
+ *     left twice with identical content (a killed move) and names any with
+ *     different content; the record is closed by an update that completes.
+ *     The TDoc loop may take 100 s and the revision moves 60 s: the rest is
+ *     left to the next update ("updated only in part"), not killed; the
+ *     next TDoc loop goes on where the last one stopped (UPDATE_TDOC_CURSOR).
+ *     An update that repaired the report says it is in part; the next one
+ *     completes it.
+ *   - One clock for the whole update (after the second real-document run,
+ *     2026-11-26): no network request starts later than 195 s into the
+ *     update (a request may take up to a minute; 45 s are kept for the
+ *     end), and a refused one leaves its collector to the next update
+ *     before it writes anything. The TDoc loop starts no TDoc after 170 s,
+ *     the moves no move after 200 s; the Goes to Plenary data, the
+ *     Disposition Summary and Undisposed Documents start no later than
+ *     255 s. The revisions go on where the last update stopped them
+ *     (UPDATE_REVISIONS_CURSOR). The journal keeps the time of its last
+ *     stages, so an update that is stopped shows where.
+ *   - The revision pairs (after Run 5): the time is checked before every
+ *     pair and before its move, not only before the move; past it the
+ *     update stops at the next unprocessed pair (UPDATE_PAIRS_CURSOR) and
+ *     the next update goes on there. Whether a revision already sits below
+ *     its original comes from the update's Docs API read while that read
+ *     still shows the report's structure; else from the document.
+ *   - Diagnostics (after the sixth real-document run): every significant
+ *     stage of an update is timed; one [PERF] line sums up the timeline
+ *     (time in timed stages, time outside them, the slowest stages), and
+ *     the update journal keeps the end of each stage (40 stages). Nothing
+ *     the update does, its budgets or the report change.
+ *   - The Disposition Summary within the time (after the seventh
+ *     real-document run): an update that has run more than 170 s
+ *     before the summary leaves it to the next update and says it is
+ *     updated in part; the summary is not changed. A report with Goes
+ *     to Plenary writes its summary as before.
+ *   - The Disposition Summary of an update from the update's own Docs
+ *     API read of the report (after the final real-document run): no
+ *     TDoc table is read through DocumentApp; a summary that already
+ *     says this is not touched, one that changes is written as before.
+ *     What the update itself wrote (new TDocs, statuses and titles from
+ *     the list) is in the summary from the next update on, as in
+ *     Undisposed Documents. A TDoc in two tables whose Status dropdowns
+ *     differ is listed as conflicting. Reports without that read, the
+ *     menu item and Goes to Plenary: as before.
+ * 2.27.2 (2026-11-20)
+ *   (T-2026.10.34, on T-2026.10.33 / 2.27.1.)
+ *   - Close Report: a TDoc handed to the plenary by "Yes" in the Plenary
+ *     dropdown of a report with Goes to Plenary no longer blocks because its
+ *     Status is still Available, Parked or Reserved: Information, Handed to
+ *     Plenary. A report may close when every TDoc is disposed or handed to
+ *     the plenary. Nothing else changes; no Status, Plenary choice or content
+ *     is changed.
+ * 2.27.1 (2026-11-20)
+ *   (T-2026.10.33, on T-2026.10.32 / 2.27.0.)
+ *   - Close Report: findings in blocking issues, warnings and information.
+ *     Only a blocking issue keeps the report from closing: a TDoc not yet
+ *     disposed, a revision not reserved in 3GU, a check that could not be
+ *     made. A reserved revision not uploaded and a revision not verified in
+ *     3GU are warnings; a TDoc routed to the plenary (Status "Plenary" or
+ *     Plenary "Yes") is information. The count of TDocs not yet
+ *     disposed says how many of them block. Nothing else changes.
+ * 2.27.0 (2026-11-19)
+ *   (T-2026.10.32, on T-2026.10.31 / 2.26.15.)
+ *   - New: the Undisposed Documents section at the end of the opening
+ *     item (X.1.4 in a standard report, 11.0.5 in 6G Media; the next free
+ *     number, no heading renamed): every TDoc with Status Available,
+ *     Parked or Reserved whose Plenary is No or blank. Written by every
+ *     update, only when it changes; text typed below its table is kept.
+ *   - New: the local listing agent also lists the Docs folder of the
+ *     meeting-room server; a TDoc the list still has as reserved whose
+ *     file is there (exact TDoc number) moves from Reserved to Available.
+ *     Final dispositions and Minutes are never changed; a missing or
+ *     stale listing changes and reverts nothing.
+ * 2.26.15 (2026-11-18)
+ *   (T-2026.10.31, a hotfix on T-2026.10.30 / 2.26.14.)
+ *   - Fixed: Set Up Goes to Plenary (and an update of a report that has
+ *     it) stopped with "The required revision ID ... does not match the
+ *     latest revision" when somebody else edited the report while the
+ *     compact Status rows were written (the Audio report, 2026-11-18).
+ *     The rows are now planned again from a new read of the document,
+ *     at most four times; a row done is not done twice; nothing is
+ *     written at a position of an older read. The summary formatting and
+ *     the landscape section do the same.
+ *   - Fixed: a set-up or update that stopped after reading the document
+ *     reported the Disposition Summary as "unreadable"; it is "not
+ *     reached". The set-up says "set up" only when every step is done,
+ *     and names the steps that are not.
  * 2.26.14 (2026-11-18)
  *   (T-2026.10.30; on T-2026.10.29 / 2.26.13.)
  *   - Added: Goes to Plenary. Report > Set Up Goes to Plenary... gives
@@ -1220,11 +1324,16 @@ function perfCounterValue_(label) {
  */
 function perfTimed_(label, fn) {
   const start = Date.now();
+  // After issue 28 A: the stage of a running update, for its journal (ISSUE 28 A section).
+  updateJournalStage_(label);
+  // After issue 28 A: the stage on the update's timeline, a nested stage marked as such (ISSUE 28 A section).
+  const depth = perfStageEnter_();
   try {
     return fn();
   } finally {
     const ms = Date.now() - start;
     perfAddTime_(label, ms);
+    perfStageLeave_(label, start, ms, depth);
     Logger.log('[PERF] ' + label + ': ' + ms + ' ms');
   }
 }
@@ -1355,8 +1464,11 @@ function continuousUpdateCore_(context) {
   const perfTotalStart = Date.now();
   // After T-2026.10.29: what can wait is left to the next update when this one runs long (GOES TO PLENARY section).
   markReportUpdateStart_();
+  // After issue 28 A: the journal of this update; one that did not end before is found and recorded (ISSUE 28 A section).
+  updateJournalStart_(context);
   const cfg = perfTimed_('configuration/context (getReportConfig_)', () => getReportConfig_(context));
-  const body = getReportBody_(context);
+  // After issue 28 A: every significant stage of the update timed, for its timeline (ISSUE 28 A section).
+  const body = perfTimed_('report body (getReportBody_)', () => getReportBody_(context));
   perfCount_('DocumentApp.getActiveDocument().getBody() calls (total)');
   perfCount_('getActiveDocument().getBody() call site: continuousUpdate:initial');
 
@@ -1394,6 +1506,10 @@ function continuousUpdateCore_(context) {
       result.notUpdated = true;
       throw e;
     }
+    // After T-2026.10.31: a TDoc the meeting-room server has is no longer taken as reserved (UNDISPOSED DOCUMENTS section).
+    perfTimed_('meeting-room availability (applyLocalDocsAvailabilitySafely_)', () => applyLocalDocsAvailabilitySafely_(tdocGroups, context));
+    // After issue 28 A: what an interrupted update may have left, before the report is scanned (ISSUE 28 A section).
+    perfTimed_('interrupted-update check (repairAfterInterruptedUpdate_)', () => repairAfterInterruptedUpdate_(body, context));
     const allTdocs = [];
     Object.keys(tdocGroups).forEach(key => {
       tdocGroups[key].tdocs.forEach(td => allTdocs.push({ ...td, agendaItem: key }));
@@ -1411,7 +1527,9 @@ function continuousUpdateCore_(context) {
     let structure = { sectionsMoved: 0, emptyParagraphsRemoved: 0 };
     try {
       // After T-2026.10.29: from the report snapshot; the repair runs only when it shows something to repair (GOES TO PLENARY section).
-      structure = repairReportStructureIfNeeded_(body, agendaTitleOf);
+      structure = perfTimed_('structure check (repairReportStructureIfNeeded_)', () => repairReportStructureIfNeeded_(body, agendaTitleOf));
+      // After issue 28 A: sections moved -- the positions of the update's read are no longer those of the report (ISSUE 28 A section).
+      if (structure && (structure.sectionsMoved || structure.emptyParagraphsRemoved)) updateStructureChanged_();
     } catch (e) {
       Logger.log('Structure: the structure of the report could not be checked: ' + e.message);
     }
@@ -1431,12 +1549,8 @@ function continuousUpdateCore_(context) {
         return;
       }
       const tables = getTablesCounted_(body, 'continuousUpdate:existingTdocScan');
-      tables.forEach(t => {
-        if (!isTDocTable_(t)) return;
-        const tdoc = safeCellText_(t, 0, 1).trim();
-        if (tdoc) existingTdocs.add(tdoc);
-      });
-      tdocTableIndex = buildTdocTableIndex_(tables);
+      // After T-2026.10.34: the numbers and the index from one read of each table (ISSUE 28 A section).
+      tdocTableIndex = existingTdocScanOfTables_(tables, existingTdocs);
     });
 
     Logger.log(`Found ${existingTdocs.size} existing TDOCs`);
@@ -1452,10 +1566,13 @@ function continuousUpdateCore_(context) {
     // upload; the abstract sweep below does not ask for them again.
     const abstractAskedThisRun = {};
 
-    allTdocs.forEach(tdocData => {
+    // After issue 28 A: the loop goes on where the last update left it (its time budget); the rest of the update keeps the list order (ISSUE 28 A section).
+    perfTimed_('TDoc loop (new TDoc tables, statuses, upload completion)', () => tdocLoopOrder_(allTdocs).forEach(tdocData => {
       const row = tdocData.row;
       const tdocNumber = String(row[tdocData.tdocCol] || '').trim();
       perfCount_('TDocs processed (loop iterations)');
+      // After issue 28 A: the TDoc tables within the time budget; the rest in the next update (ISSUE 28 A section).
+      if (tdocLoopOverBudget_(tdocNumber)) return;
 
       if (!existingTdocs.has(tdocNumber)) {
         // The title of its agenda item, for a heading the report does not have yet.
@@ -1489,27 +1606,32 @@ function continuousUpdateCore_(context) {
           abstractAskedThisRun[tdocNumber] = true;
         }
       }
-    });
+    }));
 
     Logger.log(`Added ${newTdocsAdded} new, updated ${statusUpdated} statuses`);
     // After T-2026.10.29: only when the report snapshot shows a row without its link (GOES TO PLENARY section).
-    const registrationLinksAdded = refreshRegistrationTableLinksIfNeeded_(body, allTdocs);
+    const registrationLinksAdded = perfTimed_('registration-table links (refreshRegistrationTableLinksIfNeeded_)', () => refreshRegistrationTableLinksIfNeeded_(body, allTdocs));
     Logger.log(`Upload completion: ${linksAdded} TDoc link(s) added, ${uploadAbstractAttempts} abstract attempt(s), ${registrationLinksAdded} registration-table link(s) added`);
 
     // Update summary table
     // Ad-hoc sessions (stage B): null unless this is an ad-hoc report with
     // sessions. With it, a report that HAS the Session column gets the
     // column brought up to date; a four-column report stays four-column.
-    const tdocSessions = makeAdhocTdocSessionResolverSafely_(context);
+    const tdocSessions = perfTimed_('ad-hoc sessions (makeAdhocTdocSessionResolverSafely_)', () => makeAdhocTdocSessionResolverSafely_(context));
     if (newTdocsAdded > 0) {
       perfTimed_('registered-documents summary (updateRegisteredDocumentsTable_)', () => updateRegisteredDocumentsTable_(body, allTdocs, tdocGroups, tdocSessions));
     }
-    const sessionColumnFailure = refreshRegistrationSessionColumnSafely_(body, allTdocs, tdocSessions);
+    const sessionColumnFailure = perfTimed_('registration Session column (refreshRegistrationSessionColumnSafely_)', () => refreshRegistrationSessionColumnSafely_(body, allTdocs, tdocSessions));
+    // After T-2026.10.34: a title changed in the TDoc list after the reservation (ISSUE 28 A section).
+    const titles = perfTimed_('title sync (syncTdocTitlesOnUpdate_)', () => syncTdocTitlesOnUpdate_(body, allTdocs, tdocTableIndex, context));
+    if (titles.applied) result.titles = titles.summary;
 
     // Revision placement: new TDOCs are appended at the end of their agenda
     // section, so move every revision back under the document it revises and
     // fill the revised document's Disposition. Reuses the TDOC list already
     // downloaded above, so this costs no extra fetch.
+    // After issue 28 A: tables inserted earlier in this update -- the positions of the update's read are stale (ISSUE 28 A section).
+    if (newTdocsAdded || perfCounterValue_('structural: new revision-linked tables inserted (insertRevisedDocTablesAfter_)')) updateStructureChanged_();
     const rev = perfTimed_('revision ordering/rearrangement (rearrangeRevisionTables_)', () => rearrangeRevisionTables_(cfg, tdocGroups, tdocTableIndex, context));
     Logger.log(`Revisions: ${rev.moved} moved, ${rev.dispositions} disposition(s) filled`);
 
@@ -1544,13 +1666,16 @@ function continuousUpdateCore_(context) {
     // (no status dropdowns can be read there). Never fails the update.
     // After T-2026.10.17: for the TDocs the report has registered -- the
     // TDocs of the list read above among them.
-    if (!context) {
+    // After issue 28 A: not started late in the update; the next update does them (ISSUE 28 A section).
+    if (!context && updateLateStagesMayStart_()) {
       // After T-2026.10.29: the revision relationships (every report), and the Goes to Plenary data (GOES TO PLENARY section).
-      syncTdocRevisionsOnUpdate_(allTdocs, tdocTableIndex);
-      const plenary = syncPlenarySelectionOnUpdate_(body, allTdocs, tdocTableIndex);
+      perfTimed_('revision relationships (syncTdocRevisionsOnUpdate_)', () => syncTdocRevisionsOnUpdate_(allTdocs, tdocTableIndex));
+      const plenary = perfTimed_('Goes to Plenary (syncPlenarySelectionOnUpdate_)', () => syncPlenarySelectionOnUpdate_(body, allTdocs, tdocTableIndex));
       if (plenary.state !== 'off') result.goesToPlenary = plenary.state;
-      const summary = syncDispositionSummaryOnUpdate_(body);
+      const summary = perfTimed_('summary of the dispositions (syncDispositionSummaryOnUpdate_)', () => syncDispositionSummaryOnUpdate_(body));
       if (summary.state !== 'absent') result.dispositionSummary = summary.state;
+      // After T-2026.10.31: the Undisposed Documents section of a main report (UNDISPOSED DOCUMENTS section).
+      perfTimed_('Undisposed Documents (syncUndisposedDocumentsOnUpdate_)', () => syncUndisposedDocumentsOnUpdate_(body));
     }
 
     // PERF-003 (Part B) / PERF-003B (Part 3): the unconditional,
@@ -1589,7 +1714,7 @@ function continuousUpdateCore_(context) {
     // dropdowns the status sync moved on. Not in a background run: it has no active document to save.
     if (!context) {
       const unmapped = statusDropdownRun_().unmapped.slice();
-      const finalized = finalizeStatusDropdowns_('update');
+      const finalized = perfTimed_('status dropdowns (finalizeStatusDropdowns_)', () => finalizeStatusDropdowns_('update'));
       // After T-2026.10.29: the summary of a report with Goes to Plenary is written there (GOES TO PLENARY section).
       if (finalized && finalized.plenary && finalized.plenary.summary) result.dispositionSummary = finalized.plenary.summary;
       if (unmapped.length) result.statusNotes = unmapped;
@@ -1619,7 +1744,11 @@ function continuousUpdateCore_(context) {
     // this end-of-run summary -- for a genuine timeout, those per-stage
     // lines (as far as they got) are the only available evidence.
     perfAddTime_('TOTAL continuousUpdate', Date.now() - perfTotalStart);
+    // After issue 28 A: the timeline of this update, summed up in one line (ISSUE 28 A section).
+    perfStageTimelineLog_();
     // After T-2026.10.29: what follows in this execution is no update (GOES TO PLENARY section).
+    // After issue 28 A: the journal of this update ends (ISSUE 28 A section).
+    updateJournalEnd_(result);
     endReportUpdate_();
     perfLogSummary_();
   }
@@ -5668,16 +5797,8 @@ function findStatusInSheet_(sheet) {
 }
 
 function findStatusInDocTable_(table) {
-  for (var r = 0; r < table.getNumRows(); r++) {
-    var row = table.getRow(r);
-    if (row.getNumCells() < 2) continue;
-    var k = row.getCell(0).getText().trim().toLowerCase();
-    if (k === 'tdoc status' || k === 'status') {
-      // After T-2026.10.29: the status part of a compact Status row (GOES TO PLENARY section).
-      return { cell: row.getCell(1), value: statusPartOfCellText_(row.getCell(1).getText()).trim() };
-    }
-  }
-  return null;
+  // After T-2026.10.34: the same row, with fewer DocumentApp calls (ISSUE 28 A section).
+  return findStatusRowOfTable_(table);
 }
 
 function normalizeStatus_(s) {
@@ -5699,8 +5820,9 @@ function collectorUpdate_(context) {
   // other one; it is now also returned, so that a caller which wants to
   // (Update Report Now in a template report) can report it.
   const failures = [];
-  try { perfTimed_('  collector: RSS/mail (checkRSSFeed_)', () => checkRSSFeed_(cfg, context)); } catch (e) { warn_(cfg, 'checkRSSFeed_ failed: ' + e.message); failures.push({ step: 'e-mail discussions', error: e.message }); }
-  try { perfTimed_('  collector: revisions (updateRevisions_)', () => updateRevisions_(cfg, context)); } catch (e) { warn_(cfg, 'updateRevisions_ failed: ' + e.message); failures.push({ step: 'TDoc revisions', error: e.message }); }
+  // After issue 28 A: a collector stopped for the time is left to the next update, not a failure (ISSUE 28 A section).
+  try { perfTimed_('  collector: RSS/mail (checkRSSFeed_)', () => checkRSSFeed_(cfg, context)); } catch (e) { if (!updateDeferralCaught_(e, 'e-mail discussions')) { warn_(cfg, 'checkRSSFeed_ failed: ' + e.message); failures.push({ step: 'e-mail discussions', error: e.message }); } }
+  try { perfTimed_('  collector: revisions (updateRevisions_)', () => updateRevisions_(cfg, context)); } catch (e) { if (!updateDeferralCaught_(e, 'TDoc revisions')) { warn_(cfg, 'updateRevisions_ failed: ' + e.message); failures.push({ step: 'TDoc revisions', error: e.message }); } }
 
   log_(cfg, '=== COLLECTOR END ===');
   return { failures: failures };
@@ -7616,19 +7738,24 @@ function rearrangeRevisionTables_(cfg, groups, index, context) {
     missingParent: 0
   };
 
-  orderRevisionChains_(map).forEach(parent => {
+  // After issue 28 A: every pair within the time; the rest from the next unprocessed pair in the next update (ISSUE 28 A section).
+  for (const parent of revisionPairsOrder_(orderRevisionChains_(map), map)) {
+    if (revisionPairsStop_(parent)) break;
     const child = map[parent];
 
     const parentTable = perfTimedAccum_('  rearrangeRevisionTables_: findTdocTable_ (accumulated)', () => findTdocTable_(body, parent, index));
-    if (!parentTable) { stats.missingParent++; return; }
+    if (!parentTable) { stats.missingParent++; continue; }
 
     if (setDispositionRevisedTo_(parentTable, child)) stats.dispositions++;
 
     const childTable = perfTimedAccum_('  rearrangeRevisionTables_: findTdocTable_ (accumulated)', () => findTdocTable_(body, child, index));
-    if (!childTable) { stats.missingChild++; return; }
+    if (!childTable) { stats.missingChild++; continue; }
 
+    if (revisionPairsStop_(parent)) break;
+    if (revisionPairInPlaceBySnapshot_(body, parent, child)) { stats.alreadyInPlace++; continue; }
     const movedTable = perfTimedAccum_('  rearrangeRevisionTables_: moveTableAfter_ (accumulated)', () => moveTableAfter_(body, childTable, parentTable));
     if (movedTable) {
+      revisionPairMoved_();
       if (index) {
         const parsedChild = parseExactSA4DocumentId_(child);
         if (parsedChild.isValid) index.set(parsedChild.raw, movedTable);
@@ -7638,7 +7765,8 @@ function rearrangeRevisionTables_(cfg, groups, index, context) {
     } else {
       stats.alreadyInPlace++;
     }
-  });
+  }
+  revisionPairsPassEnd_();
 
   Logger.log(`Revision re-arrangement: ${JSON.stringify(stats)}`);
   return stats;
@@ -7649,6 +7777,8 @@ function rearrangeRevisionTables_(cfg, groups, index, context) {
 // =========================================================
 
 function safeFetch_(cfg, url, opt, label) {
+  // After issue 28 A: no request an update could not finish in time; its collector waits (ISSUE 28 A section).
+  updateNetworkGuard_(label);
   try {
     // PERF-001: safeFetch_() is the shared choke point for RSS, A1
     // archive, and Revisions-folder fetches -- one counter/timer here
@@ -10491,6 +10621,9 @@ function testAllConnections() {
   if (localRevisionsStatus) results.push('   ' + localRevisionsStatus);
   // After T-2026.10.27: the local listing agent (LOCAL LISTING AGENT section).
   if (localRevisions) results.push('   ' + describeLocalListingAgentStatus_(getReportStateStore_().getProperty(LOCAL_LISTING_STATE_KEY_), localListingFolderIdOf_(getReportStateStore_().getProperty(LOCAL_LISTING_FOLDER_KEY_)), new Date()).split('\n').join('\n   '));
+  // After T-2026.10.31: the Docs folder of the meeting-room server, through the agent (UNDISPOSED DOCUMENTS section).
+  const localDocsStatus = localRevisions ? describeLocalDocsStatus_(getReportStateStore_().getProperty(LOCAL_DOCS_STATE_KEY_)) : '';
+  if (localDocsStatus) results.push('   ' + localDocsStatus);
 
   results.push('\n\n✅ Connection test complete!');
   
@@ -12820,6 +12953,8 @@ function buildSkeletonWithTdocTables(options) {
 
   // After T-2026.10.16: refused here, before the document is cleared, when it is not the meeting's list.
   const tdocGroups = downloadAndGroupTdocs_(cfg, undefined, savedReallocations, 'build');
+  // After T-2026.10.31: a TDoc the meeting-room server has is no longer taken as reserved (UNDISPOSED DOCUMENTS section).
+  applyLocalDocsAvailabilitySafely_(tdocGroups);
 
   // Ad-hoc attendance (stage D): the Company cells typed into the attendee
   // tables are kept before the document is cleared. null, and nothing read
@@ -23454,8 +23589,9 @@ function findDispositionSummarySection_(body) {
     if (child.getType() === TABLE) return isDispositionSummaryTable_(child.asTable()) ? 'table' : '';
     if (child.getType() !== PARAGRAPH) return '';
     const p = child.asParagraph();
-    if (p.getHeading() !== NORMAL) return 'heading';
     const text = p.getText();
+    // After T-2026.10.34: a class line is Heading 2 and part of the summary (ISSUE 28 A section).
+    if (p.getHeading() !== NORMAL && !isDispositionClassLineText_(text)) return 'heading';
     if (text === DISPOSITION_SUMMARY_NONE_) return 'none';
     if (isLastDispositionClassLine_(text)) return 'last';
     return isDispositionSummaryParagraphText_(text) ? 'part' : '';
@@ -23552,7 +23688,8 @@ function renderDispositionSummary_(body, model) {
   const wanted = dispositionSummaryContent_(model);
   const section = findDispositionSummarySection_(body);
   if (section && section.foreign.length) return { state: 'refused', foreign: section.foreign };
-  if (section && JSON.stringify(readDispositionSummaryContent_(body, section)) === JSON.stringify(wanted)) return { state: 'unchanged' };
+  // After T-2026.10.34: the same content; only the look of its class lines, where it is not that of now (ISSUE 28 A section).
+  if (section && JSON.stringify(readDispositionSummaryContent_(body, section)) === JSON.stringify(wanted)) return { state: 'unchanged', restyled: restyleDispositionClassLines_(body, section) };
 
   let at;
   if (section) {
@@ -23565,9 +23702,8 @@ function renderDispositionSummary_(body, model) {
   wanted.forEach(function (item, k) {
     if (item[0] === 'p') {
       const p = at >= body.getNumChildren() ? body.appendParagraph(item[1]) : body.insertParagraph(at, item[1]);
-      p.setHeading(NORMAL);
-      // The line of a class is bold; the note and "None." are not.
-      p.editAsText().setBold(k > 0 && item[1] !== DISPOSITION_SUMMARY_NONE_);
+      // After T-2026.10.34: the line of a class is Heading 2 (ISSUE 28 A section).
+      setDispositionSummaryParagraphLook_(p, item[1], k);
       at++;
       return;
     }
@@ -23603,6 +23739,8 @@ function writeDispositionSummary_(body, options) {
       model: buildDispositionSummaryModel_([]), foreign: [] };
   }
   const read = readReportDispositions_(body, options);
+  // After T-2026.10.31: the same read gives the Undisposed Documents section of this update (UNDISPOSED DOCUMENTS section).
+  rememberDispositionReadForUndisposed_(scope, read);
   // A scope that has none of the TDocs of the report's TDoc tables does not
   // describe this report (6G smoke copy, 2026-10-30: the Portal list of the
   // meeting ID gave 36 TDocs of another call, the report had 114 others):
@@ -23628,8 +23766,13 @@ function syncDispositionSummaryOnUpdate_(body) {
   try {
     // After T-2026.10.29: in a report with Goes to Plenary the summary is written at the very end, from the saved document (GOES TO PLENARY section).
     if (plenarySelectionEnabled_()) return { state: 'deferred' };
-    if (!findDispositionSummarySection_(body)) return { state: 'absent' };
-    const done = writeDispositionSummary_(body, { scope: reportTdocScope_(body) });
+    // After T-2026.10.34: a report without the text of the summary heading has none, without a walk of the body (ISSUE 28 A section).
+    // After issue 28 A: from the update's Docs API read when it has one -- no DocumentApp walk of the body (ISSUE 28 A section).
+    const run = dispositionSummaryRunRead_();
+    if (dispositionSummaryAbsentInBody_(body) || (run ? !run.section : !findDispositionSummarySection_(body))) return { state: 'absent' };
+    // After issue 28 A: not started once the update has run long; the next update writes it (ISSUE 28 A section).
+    if (dispositionSummaryLeftForTime_()) return { state: 'deferred' };
+    const done = run ? writeDispositionSummaryFromRunRead_(body, run) : writeDispositionSummary_(body, { scope: reportTdocScope_(body) });
     if (done.state === 'no-scope') Logger.log('Disposition Summary: not updated -- ' + done.error + '.');
     else if (done.state === 'unreadable') Logger.log('Disposition Summary: not updated -- the Status of ' + done.read.unreadable.join(', ') + ' could not be read.');
     else if (done.state === 'refused') Logger.log('Disposition Summary: not updated -- text was typed into it, above a part of it: ' + done.foreign.join(' | '));
@@ -23778,8 +23921,9 @@ function closeReportCore_() {
   result.revisions = checkRevisionsIn3gu_(summary.read.entries, list.ok ? list.allTdocs : null, list.error);
   REVISION_CHECK_STATES_.forEach(function (s) { result.counts[s.kind] = result.revisions.filter(function (r) { return r.kind === s.kind; }).length; });
 
-  result.ready = result.externalVerified && summary.state !== 'unreadable' && summary.state !== 'no-scope' && result.problems.length === 0 && result.unresolved.length === 0 && result.revisions.length === 0;
-  Logger.log('Close Report: ' + (result.ready ? 'ready to close' : 'NOT ready to close') + ' -- ' + result.checked + ' TDocs, ' + result.unresolved.length + ' not yet disposed, ' +
+  // After T-2026.10.32: blocking issues, warnings and information; only a blocking issue keeps the report from closing (CLOSE REPORT VALIDATION section).
+  classifyCloseReportFindings_(result, summary);
+  Logger.log('Close Report: ' + (result.ready ? 'ready to close' : 'NOT ready to close') + ' -- ' + result.checked + ' TDocs, ' + result.undisposedTotal + ' not yet disposed, ' +
     REVISION_CHECK_STATES_.map(function (s) { return result.counts[s.kind] + ' ' + s.short; }).join(', ') + ', ' + result.problems.length + ' problem(s); summary ' + result.summaryState +
     '; external verification ' + (result.externalVerified ? 'completed (' + result.externalSource + ')' : 'NOT completed'));
   return result;
@@ -23818,41 +23962,8 @@ function externalVerificationText_(result) {
 
 /** Pure: the text of the Close Report dialog. */
 function formatCloseReportResult_(result) {
-  const lines = [result.ready ? 'Report ready to close.' : 'Report NOT READY TO CLOSE.', ''];
-  lines.push(result.checked + ' TDocs checked.');
-  DISPOSITION_CLASSES_.forEach(function (c) { lines.push((result.counts[c.key] || 0) + ' ' + c.short + '.'); });
-  REVISION_CHECK_STATES_.forEach(function (s) { lines.push(s.label.replace(/\.$/, '') + ': ' + (result.counts[s.kind] || 0) + '.'); });
-  lines.push('');
-  lines.push(describeDispositionSummaryState_(result.summaryState));
-  if (result.otherMeetings) lines.push(otherMeetingsText_(result.otherMeetings));
-  lines.push(externalVerificationText_(result));
-  if (result.unresolved.length) {
-    lines.push('');
-    lines.push('NOT YET DISPOSED (' + result.unresolved.length + ') -- TDoc | Title | Source | Current Status:');
-    result.unresolved.slice(0, CLOSE_REPORT_LIST_LIMIT_).forEach(function (e) {
-      lines.push('• ' + e.tdoc + ' | ' + dispositionDialogTitle_(e.title) + ' | ' + (e.source || '') + ' | ' + dispositionSummaryStatusText_(e));
-    });
-    if (result.unresolved.length > CLOSE_REPORT_LIST_LIMIT_) lines.push('… and ' + (result.unresolved.length - CLOSE_REPORT_LIST_LIMIT_) + ' more: see "Documents Not Yet Disposed" in the Disposition Summary.');
-  }
-  REVISION_CHECK_STATES_.forEach(function (s) {
-    const listed = result.revisions.filter(function (r) { return r.kind === s.kind; });
-    if (!listed.length) return;
-    lines.push('');
-    lines.push(s.label.replace(/\.$/, '').toUpperCase() + ' (' + listed.length + ') -- Original TDoc | Revision | Source | Report state | 3GU state:');
-    listed.forEach(function (r) {
-      lines.push('• ' + r.tdoc + ' | ' + (r.revision || '–') + ' | ' + (r.source || '') + ' | ' + r.reportStatus + ' | ' + r.state3gu);
-      lines.push('   → ' + r.action + (r.reason ? ' (' + r.reason.charAt(0).toUpperCase() + r.reason.slice(1) + '.)' : ''));
-    });
-  });
-  if (result.problems.length) {
-    lines.push('');
-    result.problems.forEach(function (p) { lines.push('⚠️ ' + p); });
-  }
-  if (!result.ready) {
-    lines.push('');
-    lines.push('Nothing was changed but the Disposition Summary. Correct the TDocs above and run Close Report again.');
-  }
-  return lines.join('\n');
+  // After T-2026.10.32: in blocking issues, warnings and information (CLOSE REPORT VALIDATION section).
+  return formatCloseReportFindings_(result);
 }
 
 /** Pure: the text of the Update Disposition Summary dialog. */
@@ -23910,40 +24021,8 @@ function closeReport() {
 
 /** Pure: the Close Report result as the page of its dialog -- the counts, then every list in full, as tables. */
 function closeReportResultHtml_(result) {
-  const esc = escapeHtmlForEmailExport_;
-  const table = function (header, rows) {
-    return '<table><tr>' + header.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr>' +
-      rows.map(function (row) { return '<tr>' + row.map(function (cell) { return '<td>' + esc(cell) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
-  };
-  const out = ['<!DOCTYPE html><html><head><base target="_top"><style>',
-    'body{font-family:Arial,sans-serif;font-size:13px;margin:12px;}h2{margin:0 0 8px 0;}h3{margin:16px 0 6px 0;font-size:14px;}',
-    '.notready{color:#b00020;}.ready{color:#137333;}ul{margin:4px 0 8px 18px;padding:0;}',
-    'table{border-collapse:collapse;width:100%;}th,td{border:1px solid #ccc;padding:3px 6px;text-align:left;vertical-align:top;}th{background:#D9EAF7;}',
-    '.note{margin-top:14px;}button{margin-top:14px;}</style></head><body>'];
-  out.push('<h2 class="' + (result.ready ? 'ready' : 'notready') + '">' + (result.ready ? 'Report ready to close.' : 'Report NOT READY TO CLOSE.') + '</h2>');
-  const counts = [result.checked + ' TDocs checked.'];
-  DISPOSITION_CLASSES_.forEach(function (c) { counts.push((result.counts[c.key] || 0) + ' ' + c.short + '.'); });
-  REVISION_CHECK_STATES_.forEach(function (s) { counts.push(s.label.replace(/\.$/, '') + ': ' + (result.counts[s.kind] || 0) + '.'); });
-  out.push('<ul>' + counts.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>');
-  out.push('<div>' + esc(describeDispositionSummaryState_(result.summaryState)) + '</div>');
-  if (result.otherMeetings) out.push('<div>' + esc(otherMeetingsText_(result.otherMeetings)) + '</div>');
-  out.push('<div class="' + (result.externalVerified ? 'ready' : 'notready') + '">' + esc(externalVerificationText_(result)) + '</div>');
-  if (result.unresolved.length) {
-    out.push('<h3>Not yet disposed (' + result.unresolved.length + ')</h3>');
-    out.push(table(['TDoc', 'Title', 'Source', 'Current Status'], result.unresolved.map(function (e) { return [e.tdoc, e.title || '', e.source || '', dispositionSummaryStatusText_(e)]; })));
-  }
-  REVISION_CHECK_STATES_.forEach(function (s) {
-    const listed = result.revisions.filter(function (r) { return r.kind === s.kind; });
-    if (!listed.length) return;
-    out.push('<h3>' + esc(s.label.replace(/\.$/, '')) + ' (' + listed.length + ')</h3>');
-    out.push(table(['Original TDoc', 'Revision', 'Source', 'Report state', '3GU state', 'Action'], listed.map(function (r) {
-      return [r.tdoc, r.revision || '–', r.source || '', r.reportStatus, r.state3gu, r.action + (r.reason ? ' (' + r.reason.charAt(0).toUpperCase() + r.reason.slice(1) + '.)' : '')];
-    })));
-  });
-  if (result.problems.length) out.push('<h3>Could not be checked</h3><ul>' + result.problems.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>');
-  if (!result.ready) out.push('<div class="note">Nothing was changed but the Disposition Summary. Correct the TDocs above and run Close Report again.</div>');
-  out.push('<button onclick="google.script.host.close()">Close</button></body></html>');
-  return out.join('');
+  // After T-2026.10.32: in blocking issues, warnings and information (CLOSE REPORT VALIDATION section).
+  return closeReportFindingsHtml_(result);
 }
 
 // =========================================================
@@ -24976,6 +25055,23 @@ function planCompactStatusPairs_(index, definition, choiceOf, agendaOf) {
  * says something else), its formatting, and its landscape section. null for
  * a report without Goes to Plenary. Never throws.
  */
+/** Round 6: how often the compact rows are planned again from a new read when the document changed meanwhile. */
+const PLENARY_WRITE_ATTEMPTS_ = 4;
+
+/** Round 6, pure: whether a Docs API error says the document changed since it was read (requiredRevisionId). */
+function isStaleRevisionProblem_(e) {
+  return /required revision id|does not match the latest revision/i.test(String((e && e.message) || e || ''));
+}
+
+/** Round 6: a short pause before the next read (1 s, 2 s, 3 s), so that a burst of typing can end. */
+function pausePlenaryRetry_(attempt) {
+  try {
+    if (typeof Utilities !== 'undefined' && Utilities && typeof Utilities.sleep === 'function') Utilities.sleep(Math.min(3000, 1000 * attempt));
+  } catch (e) {
+    // no pause: the next read is made at once
+  }
+}
+
 function finalizePlenarySelection_(mode, saved) {
   if (!plenarySelectionEnabled_()) {
     resetPlenaryRun_();
@@ -24997,6 +25093,8 @@ function finalizePlenarySelection_(mode, saved) {
     result.ran = true;
     let index = buildStatusDocsIndex_(statusDocsGet_(documentId, STATUS_DOCS_REPORT_FIELDS_));
     if (!index) throw new Error('the document has no readable tab');
+    // Round 6: from here on the document was read -- a stop below is no "unreadable" summary, the summary is "not reached".
+    result.read = true;
     const plan = planPlenaryUpdateRequests_(index, run);
     let definition = plenaryDefinitionOf_(index);
     const requests = plan.requests.slice();
@@ -25018,30 +25116,53 @@ function finalizePlenarySelection_(mode, saved) {
     const props = PropertiesService.getDocumentProperties();
     const stored = props.getProperties() || {};
     const numberOf = function (key) { return tdocNumberOfCellText_(key).trim(); };
-    const pairs = planCompactStatusPairs_(index, definition,
-      function (key) { return plan.yes[key] || stored[PLENARY_PENDING_KEY_PREFIX_ + numberOf(key)] === 'yes' ? 'yes' : 'no'; },
-      function (key) { return plenaryAgendaValueOf_(numberOf(key), stored, null).value; });
-    const sending = pairs.filter(function (p) { return p.requests.length; });
-    const progress = { sent: 0 };
-    let problem = null;
-    try {
-      sendStatusDropdownInsertPairs_(documentId, sending, index.revisionId, progress);
-    } catch (e) {
-      problem = e;
-    }
-    // What the rows show now: for the pairs sent, and for every row that needed nothing.
+    const choiceOf = function (key) { return plan.yes[key] || stored[PLENARY_PENDING_KEY_PREFIX_ + numberOf(key)] === 'yes' ? 'yes' : 'no'; };
+    const agendaOf = function (key) { return plenaryAgendaValueOf_(numberOf(key), stored, null).value; };
+    // Round 6 (the Audio report, 2026-11-18): every batch of compact rows is tied to the revision of the read it was planned
+    // from. When somebody else edits the document meanwhile -- a live session -- the API refuses the batch and nothing of it
+    // is written. The rows are then planned again from a new read (a row done is not planned twice, a Yes chosen meanwhile is
+    // read), at most PLENARY_WRITE_ATTEMPTS_ times; then the set-up or update stops and says how far it got.
     const done = {};
-    sending.slice(0, progress.sent).forEach(function (p) { done[p.number] = p; });
-    pairs.filter(function (p) { return !p.requests.length; }).forEach(function (p) { done[p.number] = p; });
+    let problem = null;
+    let left = 0;
+    for (let attempt = 1; ; attempt++) {
+      const pairs = planCompactStatusPairs_(index, definition, choiceOf, agendaOf);
+      const sending = pairs.filter(function (p) { return p.requests.length; });
+      const progress = { sent: 0 };
+      problem = null;
+      try {
+        sendStatusDropdownInsertPairs_(documentId, sending, index.revisionId, progress);
+      } catch (e) {
+        problem = e;
+      }
+      // What the rows show now: for the pairs sent, and for every row that needed nothing.
+      sending.slice(0, progress.sent).forEach(function (p) { done[p.number] = { p: p, kind: index.plenary[p.number].kind }; if (p.inserted) result.inserted++; else result.refreshed++; });
+      pairs.filter(function (p) { return !p.requests.length; }).forEach(function (p) { done[p.number] = { p: p, kind: index.plenary[p.number].kind }; });
+      left = sending.length - progress.sent;
+      if (!problem || !isStaleRevisionProblem_(problem) || attempt >= PLENARY_WRITE_ATTEMPTS_) {
+        if (problem && isStaleRevisionProblem_(problem)) {
+          problem = new Error('the document was being edited by someone else while it was written (the Docs API refused ' + attempt + ' time(s)): ' + left +
+            ' Status row(s) not made compact yet, ' + (result.inserted + result.refreshed) + ' done; nothing was written in a wrong place. Run it again when nobody is editing the report');
+        }
+        break;
+      }
+      result.staleRetries = attempt;
+      Logger.log('Goes to Plenary: the document was changed by someone else while the rows were written (attempt ' + attempt + ' of ' + PLENARY_WRITE_ATTEMPTS_ + '); ' +
+        progress.sent + ' row(s) written in this attempt, ' + left + ' left; reading it again.');
+      pausePlenaryRetry_(attempt);
+      index = buildStatusDocsIndex_(statusDocsGet_(documentId, STATUS_DOCS_REPORT_FIELDS_));
+      if (!index) throw new Error('the document has no readable tab');
+      definition = plenaryDefinitionOf_(index) || definition;
+    }
+    result.compactLeft = left;
     const writes = {};
     const deletes = [];
     Object.keys(done).forEach(function (key) {
-      const p = done[key];
+      const p = done[key].p;
       const n = numberOf(key);
       if (p.shown) { if (stored[PLENARY_SHOWN_KEY_PREFIX_ + n] !== p.shown) writes[PLENARY_SHOWN_KEY_PREFIX_ + n] = p.shown; }
       else if (Object.prototype.hasOwnProperty.call(stored, PLENARY_SHOWN_KEY_PREFIX_ + n)) deletes.push(PLENARY_SHOWN_KEY_PREFIX_ + n);
-      if (Object.prototype.hasOwnProperty.call(stored, PLENARY_PENDING_KEY_PREFIX_ + n) && (p.inserted || index.plenary[key].kind === 'dropdown')) deletes.push(PLENARY_PENDING_KEY_PREFIX_ + n);
-      if (p.requests.length) { if (p.inserted) result.inserted++; else result.refreshed++; }
+      if (Object.prototype.hasOwnProperty.call(stored, PLENARY_PENDING_KEY_PREFIX_ + n) && (p.inserted || done[key].kind === 'dropdown')) deletes.push(PLENARY_PENDING_KEY_PREFIX_ + n);
     });
     if (Object.keys(writes).length) props.setProperties(writes);
     deletes.forEach(function (key) { props.deleteProperty(key); });
@@ -25056,6 +25177,8 @@ function finalizePlenarySelection_(mode, saved) {
         const reopened = reopenReportDocument_(documentId);
         const written = writePlenaryDispositionSummary_(reopened.getBody(), { documentId: documentId });
         result.summary = written.state;
+        // After T-2026.10.31: the Undisposed Documents section, from the same read (UNDISPOSED DOCUMENTS section).
+        result.undisposed = syncUndisposedDocumentsAfterPlenarySummary_(reopened, written).state;
         if (written.error) result.summaryError = written.error;
         if (written.foreign && written.foreign.length) result.foreign = written.foreign;
         if (written.rewritten) {
@@ -25082,8 +25205,9 @@ function finalizePlenarySelection_(mode, saved) {
       '; landscape: ' + result.landscape + '.');
   } catch (e) {
     result.reason = e.message;
-    // The summary was not reached: nothing of it was written (an update reports it so).
-    if (!result.summary && (mode === 'update' || mode === 'setup')) result.summary = 'unreadable';
+    // The summary was not reached: nothing of it was written (an update reports it so). Round 6: "unreadable" only when the
+    // document could not be read; a stop after the read is "not reached" (the Audio set-up said "unreadable" wrongly).
+    if (!result.summary && (mode === 'update' || mode === 'setup')) result.summary = result.read ? 'not reached' : 'unreadable';
     Logger.log('Goes to Plenary: not completed (' + e.message + '). Rows that were not changed stay as they are; the next update tries again.');
     if (mode === 'update') reportUpdateStageFailed_('Goes to Plenary', 'failed: ' + e.message);
   } finally {
@@ -25130,7 +25254,8 @@ function nextPlenaryLandscapeStep_(content) {
     return text === DISPOSITION_SUMMARY_NONE_ || isDispositionSummaryParagraphText_(text);
   };
   let last = h;
-  for (let i = h + 1; i < list.length && !isHeading(list[i]); i++) if (owned(list[i])) last = i;
+  // After T-2026.10.34: a class line of the summary is Heading 2 and does not end it (ISSUE 28 A section).
+  for (let i = h + 1; i < list.length && !(isHeading(list[i]) && !isDispositionClassHeadingOfContent_(list[i])); i++) if (owned(list[i])) last = i;
   let after = -1;
   for (let i = last + 1; i < list.length; i++) {
     const e = list[i];
@@ -25164,6 +25289,7 @@ function ensurePlenaryLandscape_(documentId, content) {
   try {
     let changed = false;
     let known = content || null;
+    let stale = 0;
     for (let step = 0; step < 6; step++) {
       let list = known;
       let revisionId = null;
@@ -25184,7 +25310,16 @@ function ensurePlenaryLandscape_(documentId, content) {
       const request = next.insert !== undefined
         ? { insertSectionBreak: { location: withTab({ index: next.insert }), sectionType: 'NEXT_PAGE' } }
         : { updateSectionStyle: { range: withTab({ startIndex: next.at, endIndex: next.at + 1 }), sectionStyle: { flipPageOrientation: next.flip }, fields: 'flipPageOrientation' } };
-      Docs.Documents.batchUpdate({ requests: [request], writeControl: { requiredRevisionId: revisionId } }, documentId);
+      try {
+        Docs.Documents.batchUpdate({ requests: [request], writeControl: { requiredRevisionId: revisionId } }, documentId);
+      } catch (e) {
+        // Round 6: somebody else edited the document since the read (nothing was written): read and plan the step again, bounded.
+        if (!isStaleRevisionProblem_(e) || ++stale >= PLENARY_WRITE_ATTEMPTS_) throw e;
+        Logger.log('Goes to Plenary: the document was changed by someone else while the landscape section was set (attempt ' + stale + ' of ' + PLENARY_WRITE_ATTEMPTS_ + '); reading it again.');
+        pausePlenaryRetry_(stale);
+        step--;
+        continue;
+      }
       changed = true;
     }
     return 'not completed in six steps';
@@ -25384,7 +25519,8 @@ function plenarySummarySectionOfContent_(content) {
     if (e.sectionBreak) return 'skip';
     if (e.table) return plenaryDocsIsSummaryTable_(e) ? 'table' : '';
     if (!e.paragraph) return '';
-    if (plenaryDocsIsHeading_(e)) return 'heading';
+    // After T-2026.10.34: a class line is Heading 2 and part of the summary (ISSUE 28 A section).
+    if (plenaryDocsIsHeading_(e) && !isDispositionClassHeadingOfContent_(e)) return 'heading';
     const text = plenaryDocsParagraphText_(e);
     if (text === '') return 'skip';
     if (text === DISPOSITION_SUMMARY_NONE_) return 'none';
@@ -25501,9 +25637,8 @@ function writePlenaryDispositionSummary_(body, options) {
       if (item[0] === 'p') {
         const p = at >= body.getNumChildren() ? body.appendParagraph(item[1]) : body.insertParagraph(at, item[1]);
         added.push(p);
-        p.setHeading(NORMAL);
-        // The line of a class is bold; the note and "None." are not.
-        p.editAsText().setBold(k > 0 && item[1] !== DISPOSITION_SUMMARY_NONE_);
+        // After T-2026.10.34: the line of a class is Heading 2 (ISSUE 28 A section).
+        setDispositionSummaryParagraphLook_(p, item[1], k);
         at++;
         return;
       }
@@ -25523,7 +25658,8 @@ function writePlenaryDispositionSummary_(body, options) {
       return { state: 'failed', error: 'the new summary is written, but the old one could not be taken out (' + e.message + ')', read: read, model: model, foreign: [], rewritten: true };
     }
   }
-  return { state: section ? 'replaced' : 'created', read: read, model: model, foreign: [], rewritten: true };
+  // After T-2026.10.31: its read of the document, for the Undisposed Documents section before it (UNDISPOSED DOCUMENTS section).
+  return { state: section ? 'replaced' : 'created', read: read, model: model, foreign: [], rewritten: true, readContent: snapshot.content };
 }
 
 /**
@@ -25652,6 +25788,8 @@ function planPlenarySummaryFormat_(snapshot) {
       if (range) requests.push({ updateTextStyle: { range: { startIndex: range.startIndex, endIndex: range.startIndex + number.length, tabId: range.tabId }, textStyle: { link: { url: url } }, fields: 'link' } });
     });
   }
+  // After T-2026.10.34: the class lines Heading 2, where they are not yet (ISSUE 28 A section).
+  Array.prototype.push.apply(requests, planDispositionClassHeadings_(content, section, withTab));
   return requests.map(function (q) { const k = Object.keys(q)[0]; if (q[k].range && q[k].range.tabId === undefined) delete q[k].range.tabId; return q; });
 }
 
@@ -25663,12 +25801,22 @@ function planPlenarySummaryFormat_(snapshot) {
  */
 function formatPlenarySummaryTables_(documentId, snapshot) {
   try {
-    const read = snapshot || plenarySnapshot_(documentId);
-    if (!read) return 'not read';
-    const requests = planPlenarySummaryFormat_(read);
-    if (!requests.length) return 'unchanged';
-    Docs.Documents.batchUpdate({ requests: requests, writeControl: { requiredRevisionId: read.revisionId } }, documentId);
-    return 'formatted (' + requests.length + ' requests)';
+    let read = snapshot || plenarySnapshot_(documentId);
+    // Round 6: when somebody else edits the document meanwhile, the batch is refused (nothing written): read and plan again, bounded.
+    for (let attempt = 1; ; attempt++) {
+      if (!read) return 'not read';
+      const requests = planPlenarySummaryFormat_(read);
+      if (!requests.length) return 'unchanged';
+      try {
+        Docs.Documents.batchUpdate({ requests: requests, writeControl: { requiredRevisionId: read.revisionId } }, documentId);
+        return 'formatted (' + requests.length + ' requests)';
+      } catch (e) {
+        if (!isStaleRevisionProblem_(e) || attempt >= PLENARY_WRITE_ATTEMPTS_) throw e;
+        Logger.log('Goes to Plenary: the document was changed by someone else while the summary tables were formatted (attempt ' + attempt + ' of ' + PLENARY_WRITE_ATTEMPTS_ + '); reading it again.');
+        pausePlenaryRetry_(attempt);
+        read = plenarySnapshot_(documentId);
+      }
+    }
   } catch (e) {
     Logger.log('Goes to Plenary: the summary tables could not be formatted (' + e.message + '); the next update tries again.');
     return 'failed: ' + e.message;
@@ -26158,13 +26306,16 @@ function updateRevisionsFast_(cfg, context, snap) {
   index.forEach(function (t, n) { if (order.indexOf(n) === -1) order.push(n); });
   const writes = {};
   const start = Date.now();
-  for (let k = 0; k < order.length; k++) {
+  // After issue 28 A: the revisions go on where the last update stopped them (ISSUE 28 A section).
+  const loopOrder = revisionsLoopOrder_(order);
+  for (let k = 0; k < loopOrder.length; k++) {
     if (reportUpdateElapsedMs_() > REPORT_UPDATE_REVISIONS_STOP_MS_) {
       deferReportUpdateStage_('TDoc revisions (' + (order.length - k) + ' of ' + order.length + ' TDocs)');
       out.deferred = true;
+      revisionsLoopStopped_(loopOrder[k]);
       break;
     }
-    const tdoc = order[k];
+    const tdoc = loopOrder[k];
     const storeKey = 'REVIS_' + tdoc;
     const before = all[storeKey] === undefined || all[storeKey] === null ? '' : String(all[storeKey]);
     const store = loadJsonObject_(before);
@@ -26206,6 +26357,8 @@ function updateRevisionsFast_(cfg, context, snap) {
     log_(cfg, 'Revisions updated', { tdoc: tdoc, total: ordered.length });
   }
   if (Object.keys(writes).length) props.setProperties(writes);
+  // After issue 28 A: a whole pass; the next one starts at the top (ISSUE 28 A section).
+  if (!out.deferred) revisionsLoopCompleted_();
   perfAddTime_('    revisions: per-TDoc comparison and writes (from the report snapshot)', Date.now() - start);
   Logger.log('Revisions: ' + out.compared + ' cell(s) compared with the report snapshot, ' + out.written + ' written, ' + out.stored + ' store(s) changed, ' + out.inserted + ' revision table(s) inserted' +
     (out.deferred ? ', NOT COMPLETED (left to the next update)' : '') + '.');
@@ -26609,21 +26762,1124 @@ function setUpGoesToPlenary() {
     PropertiesService.getDocumentProperties().setProperty(PLENARY_ENABLED_KEY_, '1');
     applyPlenarySelectionFromSnapshot_(plenarySnapshot_(currentReportDocument_().getId()), buildTdocTableIndex_(body.getTables()), {}, null, out);
     const done = finalizePlenarySelection_('setup', false);
-    result = { ok: !!done && !done.reason && !out.unreadable.length, migrated: out.migrated, plenaryStatuses: out.plenaryStatuses, unreadable: out.unreadable, dropdowns: done };
+    // Round 6: set up only when every step is done -- the rows, the summary, its look and the landscape section; else which not.
+    const notDone = !done ? ['not run'] : [done.reason,
+      ['created', 'replaced', 'unchanged'].indexOf(done.summary) === -1 ? 'Disposition Summary ' + (done.summary === 'not reached' ? 'not written yet' : done.summary + (done.summaryError ? ' (' + done.summaryError + ')' : '')) : '',
+      /^failed/.test(done.format || '') ? 'summary formatting ' + done.format : '',
+      /^(failed|not completed)/.test(done.landscape || '') ? 'landscape section ' + done.landscape : ''].filter(Boolean);
+    result = { ok: !!done && !notDone.length && !out.unreadable.length, notDone: notDone, migrated: out.migrated, plenaryStatuses: out.plenaryStatuses, unreadable: out.unreadable, dropdowns: done };
   } finally {
     lock.releaseLock();
   }
-  ui.alert(TITLE, (result.ok ? 'Goes to Plenary is set up.' : 'Goes to Plenary is set up, but not completely' + (result.dropdowns && result.dropdowns.reason ? ': ' + result.dropdowns.reason : '') +
+  ui.alert(TITLE, (result.ok ? 'Goes to Plenary is set up.' : 'Goes to Plenary is set up, but not completely' + (result.notDone.length ? ': ' + result.notDone.join('; ') : '') +
     (result.unreadable.length ? ' (not read: ' + result.unreadable.join(', ') + ')' : '') + '. Run it again.') + '\n\n' +
-    result.dropdowns.inserted + ' Status row(s) made compact' + (result.migrated ? ' (' + result.migrated + ' from the two rows of the first candidate, their selections kept)' : '') + '; ' +
+    result.dropdowns.inserted + ' Status row(s) made compact' + (result.dropdowns.compactLeft ? ', ' + result.dropdowns.compactLeft + ' not yet' : '') + (result.migrated ? ' (' + result.migrated + ' from the two rows of the first candidate, their selections kept)' : '') + '; ' +
     result.plenaryStatuses + ' Status "Plenary" moved to ' + PLENARY_YES_ + '.' + (result.dropdowns.optionRemoved ? '\n"Plenary" was removed from the Status dropdown.' : '') +
-    (result.dropdowns.summary ? '\nDisposition Summary: ' + result.dropdowns.summary + '.' : '') +
+    (result.dropdowns.summary ? '\nDisposition Summary: ' + (result.dropdowns.summary === 'not reached' ? 'not written yet (the set-up stopped before it)' : result.dropdowns.summary) + '.' : '') +
+    (result.ok ? '' : '\nGoes to Plenary is switched on: Set Up Goes to Plenary or Update Report Now completes it; what is done is not done twice.') +
     '\n\nThe next update fills in the SA4 plenary agenda items and keeps the four tables up to date.', ui.ButtonSet.OK);
   return result;
 }
 
 // =========================================================
 // END OF GOES TO PLENARY
+// =========================================================
+
+// =========================================================
+// UNDISPOSED DOCUMENTS AND LOCAL DOCUMENT AVAILABILITY (after T-2026.10.31)
+// =========================================================
+//
+// A. UNDISPOSED DOCUMENTS (docs/UNDISPOSED_AND_LOCAL_DOCS.md § A). A section
+//    of its own at the end of the opening item of the report: "X.1.4
+//    Undisposed Documents" in a standard report, "11.0.5 Undisposed
+//    Documents" in the 6G Media report -- the next free number below the
+//    item that holds "Registration of Documents", never lower than .4 (.3 is
+//    kept for Document Reallocations, created when it is needed). No heading
+//    of the report is renamed or moved for it; its own heading follows the
+//    numbers of the others (an "X.1.4 Documents" makes it X.1.5).
+//    It lists every TDoc of the report (the TDocs it has registered, as the
+//    Disposition Summary) whose Status is Available, Parked or Reserved and
+//    whose Plenary is No or blank, in the order of the report: Document,
+//    Title, Source, Status, Agenda Item. Every update writes it, from the
+//    read the Disposition Summary makes, and only when what it says changes.
+//    What it owns is its heading, its note, its count line and its table (or
+//    "None."). Text typed into it, above its table, stops it from being
+//    written; text typed below its table is kept. Nothing else of the report
+//    is touched: the four disposition tables, minutes, statuses.
+//    The table's first column is "Document", not "TDoc": a table whose first
+//    cell is "TDoc" is read as a TDoc, registration, reallocation or summary
+//    table by the rest of the report.
+//
+// B. LOCAL DOCUMENT AVAILABILITY (§ B). The local listing agent also reads
+//    the Docs folder of the meeting-room server (http://10.10.10.10/ftp/SA/SA4/Docs/)
+//    and writes Docs.listing.json into its Drive folder, beside the listings
+//    of the groups' drafts. Google cannot reach the server itself. An update
+//    (and Build from Scratch) reads that listing with the checks of the
+//    revisions' listings: complete, of that folder on the report's
+//    meeting-room server, at most 30 minutes old. A file whose name is exactly
+//    a TDoc number (S4-261234.zip; not S4-261234_r1.zip, not S4-2612345) is
+//    that TDoc, present. Such a TDoc is remembered (LOCAL_DOCS_CONFIRMED),
+//    and while the TDoc list still says "reserved" for it, the update takes
+//    it as "available" -- the Portal sync then moves the Status from Reserved
+//    to Available by its own rule, which moves only from Reserved or
+//    Available. A final disposition, the Minutes and every other status are
+//    never changed by it. A missing, stale or invalid listing, or a server that
+//    is down, changes nothing and reverts nothing: what was confirmed stays
+//    confirmed. The Portal's own statuses and uploads are read as before.
+
+const UNDISPOSED_TITLE_ = 'Undisposed Documents';
+const UNDISPOSED_NOTE_ = 'TDocs whose Status is Available, Parked or Reserved and whose Plenary is No or blank, in the order of the report. Written by every update; text typed below the table is kept.';
+const UNDISPOSED_COUNT_PREFIX_ = 'Not yet disposed, not going to plenary';
+const UNDISPOSED_NONE_ = 'None.';
+const UNDISPOSED_TABLE_HEADER_ = ['Document', 'Title', 'Source', 'Status', 'Agenda Item'];
+const UNDISPOSED_TABLE_WIDTHS_ = [0.16, 0.40, 0.22, 0.11, 0.11];
+const UNDISPOSED_STATUSES_ = ['available', 'parked', 'reserved'];
+// The lowest number it takes: .1 Opening, .2 Registration of Documents, .3 Document Reallocations come first.
+const UNDISPOSED_FIRST_NUMBER_ = 4;
+// The read of the Disposition Summary in this update, used again here (no second read of every TDoc table).
+let UNDISPOSED_SUMMARY_READ_ = null;
+
+/** Pure: whether an entry of the summary's read (readReportDispositions_() or its Goes to Plenary form) is undisposed. */
+function isUndisposedEntry_(entry) {
+  return !!entry && !entry.conflict && UNDISPOSED_STATUSES_.indexOf(entry.label) !== -1 && entry.plenary !== true;
+}
+
+/** Pure: what the section says below its heading: [['p', text]] and ['t', rows, links], the form undisposedReadOwned_() reads. */
+function undisposedContent_(entries) {
+  const list = (entries || []).filter(isUndisposedEntry_);
+  const line = function (text) { return String(text === null || text === undefined ? '' : text).replace(/\s+/g, ' ').trim(); };
+  const out = [['p', UNDISPOSED_NOTE_], ['p', UNDISPOSED_COUNT_PREFIX_ + ' (' + list.length + ')']];
+  if (!list.length) {
+    out.push(['p', UNDISPOSED_NONE_]);
+    return out;
+  }
+  const rows = [UNDISPOSED_TABLE_HEADER_.slice()].concat(list.map(function (e) { return [e.tdoc, line(e.title), line(e.source), line(e.status), line(e.agendaItem)]; }));
+  out.push(['t', rows, list.map(function (e) { return e.link || ''; })]);
+  return out;
+}
+
+/** Pure: the heading text of the section, or null: "7.1.4 Undisposed Documents" -> { number: '7.1.4' }. */
+function undisposedHeadingNumber_(text) {
+  const m = /^(\d+(?:\.\d+)+)\s+Undisposed Documents\s*$/.exec(String(text === null || text === undefined ? '' : text).trim());
+  return m ? m[1] : null;
+}
+
+/** Pure: the number of the item a "Registration of Documents" heading stands under: "7.1.2 Registration of Documents" -> '7.1'. */
+function undisposedParentOfRegistration_(text) {
+  const m = /^(\d+(?:\.\d+)*)\.\d+\s+Registration of Documents\s*$/i.exec(String(text === null || text === undefined ? '' : text).trim());
+  return m ? m[1] : null;
+}
+
+/** Pure: true for a paragraph the section writes. */
+function isUndisposedParagraphText_(text) {
+  return text === UNDISPOSED_NOTE_ || text === UNDISPOSED_NONE_ || new RegExp('^' + UNDISPOSED_COUNT_PREFIX_ + ' \\(\\d+\\)$').test(text);
+}
+
+/** Pure: true for the header row of the section's table. */
+function isUndisposedTableHeader_(header) {
+  return !!header && header.length === UNDISPOSED_TABLE_HEADER_.length && UNDISPOSED_TABLE_HEADER_.every(function (h, i) { return String(header[i]).trim() === h; });
+}
+
+/**
+ * Pure: where the section is, or goes, in `items` -- the body's children
+ * as { kind: 'p'|'t'|'o', heading (0 for normal text, 1-6), text, header }.
+ * Returns { error } or { parent, at, headingAt, number, wanted, ownedEnd,
+ * foreign }: `at` is where a new section goes (before the first heading
+ * after the opening item; items.length at the end); `headingAt` its heading
+ * (-1 when there is none); `number` the number it has, `wanted` the one it
+ * should have; `ownedEnd` the index after its last owned element; `foreign`
+ * the texts typed into it above its table.
+ */
+function locateUndisposedSection_(items) {
+  let reg = -1;
+  let parent = null;
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind === 'p' && it.heading) {
+      parent = undisposedParentOfRegistration_(it.text);
+      if (parent) { reg = i; break; }
+    }
+  }
+  if (reg === -1) return { error: 'the report has no "Registration of Documents" heading' };
+  const prefix = parent + '.';
+  let at = items.length;
+  let headingAt = -1;
+  let highest = UNDISPOSED_FIRST_NUMBER_ - 1;
+  for (let i = reg; i < items.length; i++) {
+    const it = items[i];
+    if (it.kind !== 'p' || !it.heading) continue;
+    const number = agendaNumberOfHeadingText_(it.text);
+    // The opening item ends at a numbered heading of another item, or at an unnumbered heading of level 1 or 2
+    // (a numbered heading goes by its number: its level is how it was styled, not where it belongs).
+    if (i > reg && (number ? number.indexOf(prefix) !== 0 : it.heading <= 2)) { at = i; break; }
+    if (!number || number.indexOf(prefix) !== 0) continue;
+    if (undisposedHeadingNumber_(it.text)) {
+      if (headingAt === -1) headingAt = i;
+      continue;
+    }
+    const rest = number.slice(prefix.length);
+    if (/^\d+$/.test(rest)) highest = Math.max(highest, parseInt(rest, 10));
+    else if (/^\d+\./.test(rest)) highest = Math.max(highest, parseInt(rest, 10));
+  }
+  const wanted = prefix + (highest + 1);
+  if (headingAt === -1) return { parent: parent, at: at, headingAt: -1, number: null, wanted: wanted, ownedEnd: -1, foreign: [] };
+  // What it owns: from its heading on, its paragraphs and its table, with the empty paragraphs between them.
+  let ownedEnd = headingAt + 1;
+  const pending = [];
+  const foreign = [];
+  for (let i = headingAt + 1; i < at; i++) {
+    const it = items[i];
+    if (it.kind === 'p' && it.heading) break;
+    const own = (it.kind === 'p' && isUndisposedParagraphText_(it.text)) || (it.kind === 't' && isUndisposedTableHeader_(it.header));
+    if (own) {
+      pending.forEach(function (text) { foreign.push(text); });
+      pending.length = 0;
+      ownedEnd = i + 1;
+      continue;
+    }
+    if (it.kind === 'p' && !String(it.text || '').trim()) continue;
+    pending.push(it.kind === 't' ? '(a table)' : String(it.text).trim());
+  }
+  return { parent: parent, at: at, headingAt: headingAt, number: undisposedHeadingNumber_(items[headingAt].text), wanted: wanted, ownedEnd: ownedEnd, foreign: foreign };
+}
+
+/** The body's children as locateUndisposedSection_() reads them, up to the end of the opening item (DocumentApp). */
+function undisposedBodyItems_(body) {
+  const P = DocumentApp.ElementType.PARAGRAPH;
+  const T = DocumentApp.ElementType.TABLE;
+  const H = DocumentApp.ParagraphHeading;
+  const level = {};
+  level[H.HEADING1] = 1; level[H.HEADING2] = 2; level[H.HEADING3] = 3; level[H.HEADING4] = 4; level[H.HEADING5] = 5; level[H.HEADING6] = 6; level[H.TITLE] = 1; level[H.SUBTITLE] = 2;
+  const items = [];
+  const n = body.getNumChildren();
+  let registration = false;
+  let prefix = null;
+  for (let i = 0; i < n; i++) {
+    const child = body.getChild(i);
+    const type = child.getType();
+    if (type === P) {
+      const p = child.asParagraph();
+      const heading = level[p.getHeading()] || 0;
+      // Before the registration heading only headings matter; normal text is not read.
+      const text = heading || registration ? p.getText() : '';
+      items.push({ kind: 'p', heading: heading, text: text });
+      if (heading && !registration) {
+        const parent = undisposedParentOfRegistration_(text);
+        if (parent) { registration = true; prefix = parent + '.'; }
+      } else if (heading && registration) {
+        const number = agendaNumberOfHeadingText_(text);
+        if (number ? number.indexOf(prefix) !== 0 : heading <= 2) break;
+      }
+    } else if (type === T) {
+      const t = child.asTable();
+      let header = null;
+      if (registration && t.getNumRows() > 0) {
+        const row = t.getRow(0);
+        header = [];
+        for (let c = 0; c < row.getNumCells(); c++) header.push(row.getCell(c).getText().trim());
+      }
+      items.push({ kind: 't', header: header, element: t });
+    } else {
+      items.push({ kind: 'o' });
+    }
+  }
+  return items;
+}
+
+/** What the section says now (DocumentApp), in the form of undisposedContent_(). */
+function undisposedReadOwned_(body, from, to) {
+  const out = [];
+  for (let i = from; i < to; i++) {
+    const child = body.getChild(i);
+    if (child.getType() === DocumentApp.ElementType.PARAGRAPH) {
+      const text = child.asParagraph().getText();
+      if (text.trim()) out.push(['p', text]);
+    } else if (child.getType() === DocumentApp.ElementType.TABLE) {
+      const t = child.asTable();
+      const rows = [];
+      const links = [];
+      for (let r = 0; r < t.getNumRows(); r++) {
+        const row = t.getRow(r);
+        const cells = [];
+        for (let c = 0; c < row.getNumCells(); c++) cells.push(row.getCell(c).getText());
+        rows.push(cells);
+        if (r > 0) {
+          let link = '';
+          try { link = row.getCell(0).editAsText().getLinkUrl(0) || ''; } catch (e) { link = ''; }
+          links.push(link);
+        }
+      }
+      out.push(['t', rows, links]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure: the elements of a Docs API read of the report (`content`) as
+ * locateUndisposedSection_() reads them; each has `at`, its index in
+ * `content`. Section breaks are passed over (DocumentApp does not count them).
+ */
+function undisposedItemsOfContent_(content) {
+  const LEVEL = { TITLE: 1, SUBTITLE: 2, HEADING_1: 1, HEADING_2: 2, HEADING_3: 3, HEADING_4: 4, HEADING_5: 5, HEADING_6: 6 };
+  const items = [];
+  (content || []).forEach(function (e, at) {
+    if (e.sectionBreak) return;
+    if (e.paragraph) {
+      const style = e.paragraph.paragraphStyle ? e.paragraph.paragraphStyle.namedStyleType : '';
+      items.push({ kind: 'p', heading: LEVEL[style] || 0, text: plenaryDocsParagraphText_(e), at: at });
+    } else if (e.table) {
+      const first = (e.table.tableRows || [])[0];
+      items.push({ kind: 't', header: first ? (first.tableCells || []).map(function (c) { return docsCellFullText_(c).trim(); }) : null, at: at });
+    } else {
+      items.push({ kind: 'o', at: at });
+    }
+  });
+  return items;
+}
+
+/**
+ * Pure: the section as a Docs API read of the report (`content`) has it:
+ * { number, wanted, owned } -- its number, the number it should have, and
+ * what it says in the form of undisposedContent_() -- or null when the read
+ * has no section, or text typed into it (DocumentApp decides then).
+ */
+function undisposedOwnedOfContent_(content) {
+  if (!content || !content.length) return null;
+  const items = undisposedItemsOfContent_(content);
+  const place = locateUndisposedSection_(items);
+  if (place.error || place.headingAt === -1 || place.foreign.length) return null;
+  const owned = [];
+  for (let i = place.headingAt + 1; i < place.ownedEnd; i++) {
+    const e = content[items[i].at];
+    if (e.paragraph) {
+      const text = plenaryDocsParagraphText_(e);
+      if (text.trim()) owned.push(['p', text]);
+    } else if (e.table) {
+      const rows = (e.table.tableRows || []).map(function (row) { return (row.tableCells || []).map(function (cell) { return docsCellFullText_(cell); }); });
+      const links = (e.table.tableRows || []).slice(1).map(function (row) { return plenaryDocsLinkOf_((row.tableCells || [])[0]); });
+      owned.push(['t', rows, links]);
+    }
+  }
+  return { number: place.number, wanted: place.wanted, owned: owned };
+}
+
+/** The look of the section's table: header bold on the header colour, widths from the page, no spacing. */
+function formatUndisposedTable_(table) {
+  const widths = undisposedColumnWidths_();
+  for (let r = 0; r < table.getNumRows(); r++) formatUndisposedRow_(table.getRow(r), r === 0, widths);
+}
+
+/** The column widths of the section's table, in points, from the usable width of the page. */
+function undisposedColumnWidths_() {
+  let page = 468;
+  try { page = parseInt(getConfig_().TDOC_PAGE_USABLE_WIDTH || '468', 10) || 468; } catch (e) { page = 468; }
+  return UNDISPOSED_TABLE_WIDTHS_.map(function (share) { return Math.round(page * share); });
+}
+
+/** The look of one row of the section's table (the header: bold on the header colour). */
+function formatUndisposedRow_(row, header, widths) {
+  row.setMinimumHeight(0);
+  for (let c = 0; c < row.getNumCells(); c++) {
+    const cell = row.getCell(c);
+    cell.editAsText().setBold(header);
+    if (header) cell.setBackgroundColor(ADHOC_TABLE_HEADER_BACKGROUND_);
+    if (c < widths.length) cell.setWidth(widths[c]);
+    for (let k = 0; k < cell.getNumChildren(); k++) {
+      const child = cell.getChild(k);
+      if (child.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
+      child.asParagraph().setSpacingBefore(0);
+      child.asParagraph().setSpacingAfter(0);
+    }
+  }
+}
+
+/** Pure: the row edits that turn the table rows `have` into `want` ([cells, link] each, header left out), in order: { op: 'keep'|'set'|'insert'|'remove', at, row }. A row is matched by its TDoc (its first cell). */
+function planUndisposedRowEdits_(have, want) {
+  const same = function (a, b) { return JSON.stringify(a) === JSON.stringify(b); };
+  const edits = [];
+  const current = have.slice();
+  let i = 0;
+  want.forEach(function (w, k) {
+    const later = {};
+    for (let j = k; j < want.length; j++) later[want[j][0][0]] = true;
+    // A row whose TDoc is wanted nowhere from here on goes.
+    while (i < current.length && !later[current[i][0][0]]) { edits.push({ op: 'remove', at: i }); current.splice(i, 1); }
+    if (i < current.length && current[i][0][0] === w[0][0]) {
+      edits.push({ op: same(current[i], w) ? 'keep' : 'set', at: i, row: w });
+    } else {
+      edits.push({ op: 'insert', at: i, row: w });
+      current.splice(i, 0, w);
+    }
+    i++;
+  });
+  while (i < current.length) { edits.push({ op: 'remove', at: i }); current.splice(i, 1); }
+  return edits;
+}
+
+/** Writes the cells and the link of one row of the section's table (DocumentApp). */
+function setUndisposedRow_(row, cells, link) {
+  for (let c = 0; c < cells.length; c++) {
+    if (c < row.getNumCells()) row.getCell(c).setText(cells[c]);
+    else row.appendTableCell(cells[c]);
+  }
+  if (link && cells[0]) row.getCell(0).editAsText().setLinkUrl(0, cells[0].length - 1, link);
+}
+
+/**
+ * The section's table brought to `wanted` row by row, where only rows
+ * differ: a new TDoc is one row inserted, not the table written again.
+ * `owned` is undisposedReadOwned_() of the section, `start` the index of its
+ * first owned element. Returns true when done this way; false when the
+ * shape differs (a table instead of "None.", say): written whole then.
+ */
+function updateUndisposedInPlace_(body, start, owned, wanted) {
+  if (owned.length !== wanted.length) return false;
+  for (let k = 0; k < owned.length; k++) if (owned[k][0] !== wanted[k][0]) return false;
+  const tableAt = wanted.findIndex(function (item) { return item[0] === 't'; });
+  if (tableAt === -1 || JSON.stringify(owned[tableAt][1][0]) !== JSON.stringify(wanted[tableAt][1][0])) return false;
+  // Which body child each owned item is: the empty paragraphs between them are not in `owned`.
+  const children = [];
+  for (let i = start; children.length < owned.length && i < body.getNumChildren(); i++) {
+    const child = body.getChild(i);
+    if (child.getType() === DocumentApp.ElementType.TABLE) children.push(child);
+    else if (child.getType() === DocumentApp.ElementType.PARAGRAPH && child.asParagraph().getText().trim()) children.push(child);
+  }
+  if (children.length !== owned.length) return false;
+  const rowsOf = function (item) { return item[1].slice(1).map(function (cells, r) { return [cells, item[2][r] || '']; }); };
+  const edits = planUndisposedRowEdits_(rowsOf(owned[tableAt]), rowsOf(wanted[tableAt]));
+  const table = children[tableAt].asTable();
+  // The table must have the rows that were read (a read of the Docs API, say): else it is written whole.
+  if (table.getNumRows() !== owned[tableAt][1].length) return false;
+  // The widths of a new or rewritten row: those of the header (getConfig_() reads every table of the report).
+  let widths = null;
+  const widthsOfHeader = function () {
+    if (widths) return widths;
+    const header = table.getRow(0);
+    widths = [];
+    for (let c = 0; c < header.getNumCells(); c++) widths.push(header.getCell(c).getWidth());
+    if (widths.some(function (w) { return !w; })) widths = undisposedColumnWidths_();
+    return widths;
+  };
+  edits.forEach(function (e) {
+    if (e.op === 'keep') return;
+    if (e.op === 'remove') { table.removeRow(e.at + 1); return; }
+    const row = e.op === 'insert' ? table.insertTableRow(e.at + 1) : table.getRow(e.at + 1);
+    setUndisposedRow_(row, e.row[0], e.row[1]);
+    formatUndisposedRow_(row, false, widthsOfHeader());
+  });
+  wanted.forEach(function (item, k) {
+    if (item[0] !== 'p' || owned[k][1] === item[1]) return;
+    const p = children[k].asParagraph();
+    p.setText(item[1]);
+    p.editAsText().setBold(k === 1);
+  });
+  return true;
+}
+
+/**
+ * Writes the section for `entries` (the summary's read), creating it where
+ * there is none, and only when what it says differs. Returns { state,
+ * count, number, foreign, written, error }: 'created', 'replaced',
+ * 'renumbered', 'unchanged', 'refused' (text typed into it), 'no-place' (no
+ * "Registration of Documents" heading) or 'failed' (the section as it was
+ * is kept). `content`, when given, is a Docs API read of the report made in
+ * this update: when it shows the section as it should be, nothing is read
+ * through DocumentApp (an unchanged update stays as cheap as before).
+ */
+function writeUndisposedDocuments_(body, entries, content) {
+  const wanted = undisposedContent_(entries);
+  const count = (entries || []).filter(isUndisposedEntry_).length;
+  const fromRead = content ? undisposedOwnedOfContent_(content) : null;
+  if (fromRead && fromRead.number === fromRead.wanted && JSON.stringify(fromRead.owned) === JSON.stringify(wanted)) return { state: 'unchanged', count: count, number: fromRead.wanted, foreign: [], written: false };
+  const items = undisposedBodyItems_(body);
+  const place = locateUndisposedSection_(items);
+  if (place.error) return { state: 'no-place', count: count, error: place.error, written: false };
+  if (place.foreign.length) return { state: 'refused', count: count, number: place.number, foreign: place.foreign, written: false };
+  const NORMAL = DocumentApp.ParagraphHeading.NORMAL;
+  let headingAt = place.headingAt;
+  let renumbered = false;
+  if (headingAt !== -1 && place.number !== place.wanted) {
+    body.getChild(headingAt).asParagraph().setText(place.wanted + ' ' + UNDISPOSED_TITLE_);
+    renumbered = true;
+  }
+  let oldFrom = -1;
+  let oldTo = -1;
+  let at;
+  if (headingAt === -1) {
+    const heading = place.at >= body.getNumChildren() ? body.appendParagraph(place.wanted + ' ' + UNDISPOSED_TITLE_) : body.insertParagraph(place.at, place.wanted + ' ' + UNDISPOSED_TITLE_);
+    heading.setHeading(DocumentApp.ParagraphHeading.HEADING3);
+    headingAt = body.getChildIndex(heading);
+    at = headingAt + 1;
+  } else {
+    // What it says: from the read when it shows the section where DocumentApp has it (same number), else read here.
+    const owned = fromRead && fromRead.number === place.number ? fromRead.owned : undisposedReadOwned_(body, headingAt + 1, place.ownedEnd);
+    if (JSON.stringify(owned) === JSON.stringify(wanted)) {
+      return { state: renumbered ? 'renumbered' : 'unchanged', count: count, number: place.wanted, foreign: [], written: renumbered };
+    }
+    // Only the rows that differ, where the section has the same shape (the common case: a status, a new TDoc).
+    try {
+      if (updateUndisposedInPlace_(body, headingAt + 1, owned, wanted)) return { state: 'replaced', count: count, number: place.wanted, foreign: [], written: true };
+    } catch (e) {
+      return { state: 'failed', count: count, number: place.wanted, error: 'the section could not be brought up to date (' + e.message + '); the next update writes it again', written: true };
+    }
+    // The new content first, after the old; the old is taken out only when the new is complete.
+    oldFrom = headingAt + 1;
+    oldTo = place.ownedEnd;
+    at = place.ownedEnd;
+  }
+  const added = [];
+  try {
+    wanted.forEach(function (item, k) {
+      if (item[0] === 'p') {
+        const p = at >= body.getNumChildren() ? body.appendParagraph(item[1]) : body.insertParagraph(at, item[1]);
+        added.push(p);
+        p.setHeading(NORMAL);
+        // The count line is bold; the note and "None." are not.
+        p.editAsText().setBold(k === 1);
+        at = body.getChildIndex(p) + 1;
+        return;
+      }
+      const table = at >= body.getNumChildren() ? body.appendTable(item[1]) : body.insertTable(at, item[1]);
+      added.push(table);
+      at = body.getChildIndex(table) + 1;
+      try {
+        formatUndisposedTable_(table);
+      } catch (e) {
+        Logger.log('Undisposed Documents: the table could not be formatted: ' + e.message);
+      }
+      item[2].forEach(function (link, i) {
+        const tdoc = item[1][i + 1][0];
+        if (link && tdoc) table.getRow(i + 1).getCell(0).editAsText().setLinkUrl(0, tdoc.length - 1, link);
+      });
+    });
+  } catch (e) {
+    for (let k = added.length - 1; k >= 0; k--) { try { removeAdhocBodyChild_(body, added[k]); } catch (ignored) { /* the next update finds it */ } }
+    return { state: 'failed', count: count, number: place.wanted, error: 'the section could not be written (' + e.message + '); the section as it was is kept', written: renumbered };
+  }
+  if (oldFrom !== -1) {
+    try {
+      for (let i = oldTo - 1; i >= oldFrom; i--) removeAdhocBodyChild_(body, body.getChild(i));
+    } catch (e) {
+      return { state: 'failed', count: count, number: place.wanted, error: 'the new section is written, but the old one could not be taken out (' + e.message + ')', written: true };
+    }
+  }
+  return { state: oldFrom === -1 ? 'created' : 'replaced', count: count, number: place.wanted, foreign: [], written: true };
+}
+
+/** The Disposition Summary's read of this update, kept for the section (writeDispositionSummary_()). */
+function rememberDispositionReadForUndisposed_(scope, read) {
+  UNDISPOSED_SUMMARY_READ_ = { scope: scope, read: read };
+}
+
+/**
+ * Whether the report has the section: a report of a main meeting (the
+ * standard reports and 6G Media). An ad-hoc report is left as it is.
+ */
+function undisposedDocumentsApply_() {
+  try {
+    return getMeetingContext_().meeting.type === 'main';
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * The log line. In an update, the section that could not be written makes
+ * it incomplete: text typed into it, or a failure. A report the section
+ * cannot be placed in (no "Registration of Documents") or whose statuses
+ * cannot be read now is only logged, as the Disposition Summary is.
+ */
+function reportUndisposedResult_(done) {
+  if (done.state === 'refused') {
+    reportUpdateStageFailed_('Undisposed Documents', 'text typed into it ("' + done.foreign.join('", "') + '") -- move it below its table');
+  } else if (done.state === 'failed') {
+    reportUpdateStageFailed_('Undisposed Documents', done.state + (done.error ? ': ' + done.error : ''));
+  } else if (done.error) {
+    Logger.log('Undisposed Documents: not written -- ' + done.state + ': ' + done.error + '.');
+  } else {
+    Logger.log('Undisposed Documents: ' + done.state + ' (' + done.number + ', ' + done.count + ' TDoc(s)).');
+  }
+}
+
+/**
+ * The statuses of the report from the update's own Docs API read
+ * (reportRunSnapshot_(): a report with Status dropdowns), as the Disposition
+ * Summary would read them: { scope, read, content }, or null (no read, or no
+ * Registration of Documents in it -- the TDoc tables are read through
+ * DocumentApp then). The read was made when the update started: a TDoc table
+ * the update inserts, or a status it writes as text, is in the section from
+ * the next update on -- as the revisions and the e-mail discussions of an
+ * update are compared with that read.
+ */
+function undisposedReadOfRunSnapshot_() {
+  const snap = reportRunSnapshot_();
+  if (!snap || !snap.tables || !snap.content) return null;
+  return undisposedReadOfContent_(snap.tables, snap.content);
+}
+
+/** Pure but for the stored properties: { scope, read, content } from the TDoc tables of a Docs API read, or null without a Registration of Documents. */
+function undisposedReadOfContent_(tables, content) {
+  const scope = plenaryScopeOfTables_(tables);
+  if (!scope.ok) return null;
+  const stored = PropertiesService.getDocumentProperties().getProperties() || {};
+  return { scope: scope, read: readPlenaryDispositionsOfTables_(tables, scope, null, stored), content: content };
+}
+
+/**
+ * A report with nothing to share -- no Disposition Summary, no read of the
+ * update (text statuses): ONE Docs API read of its own, instead of reading
+ * every TDoc table through DocumentApp (some 130 calls a table). It sees the
+ * saved document: what this update wrote is in the section from the next
+ * update on, as with the update's own read. Null when the runtime has no
+ * Docs API or the read fails (undisposedDocumentAppReadDue_() decides then).
+ */
+function undisposedOwnRead_() {
+  if (!statusDropdownsAvailable_()) return null;
+  const snap = plenarySnapshot_(currentReportDocument_().getId());
+  if (!snap || !snap.content) return null;
+  return undisposedReadOfContent_(plenaryDocsTables_(snap.content), snap.content);
+}
+
+const UNDISPOSED_DOCUMENTAPP_READ_KEY_ = 'UNDISPOSED_DOCUMENTAPP_READ_AT';
+const UNDISPOSED_DOCUMENTAPP_READ_MINUTES_ = 15;
+
+/**
+ * The guard of the last way, without any Docs API read: the TDoc tables are
+ * read through DocumentApp (the cost of the Disposition Summary's read) at
+ * most every UNDISPOSED_DOCUMENTAPP_READ_MINUTES_ minutes, and always while
+ * the report has no section yet. The other updates leave the section as it
+ * is (a status typed meanwhile is in it at the next such read). Returns
+ * true when this update may read; it then notes the time.
+ */
+function undisposedDocumentAppReadDue_(body, now) {
+  const props = getReportStateStore_();
+  const last = Date.parse(props.getProperty(UNDISPOSED_DOCUMENTAPP_READ_KEY_) || '');
+  const at = now || new Date();
+  const due = isNaN(last) || at.getTime() - last >= UNDISPOSED_DOCUMENTAPP_READ_MINUTES_ * 60000 || at.getTime() < last ||
+    locateUndisposedSection_(undisposedBodyItems_(body)).headingAt === -1;
+  if (due) props.setProperty(UNDISPOSED_DOCUMENTAPP_READ_KEY_, at.toISOString());
+  return due;
+}
+
+/**
+ * The update of a report without Goes to Plenary (with it, the section is
+ * written after the summary, finalizePlenarySelection_()). The read of the
+ * Disposition Summary is used when it made one; else the update's own Docs
+ * API read; else one Docs API read of the section's own; else (no Docs API)
+ * the TDoc tables are read here, at most every 15 minutes. Never throws.
+ * Returns { state }.
+ */
+function syncUndisposedDocumentsOnUpdate_(body) {
+  const kept = UNDISPOSED_SUMMARY_READ_;
+  UNDISPOSED_SUMMARY_READ_ = null;
+  try {
+    if (plenarySelectionEnabled_()) return { state: 'deferred' };
+    if (!undisposedDocumentsApply_()) return { state: 'off' };
+    const fromRun = kept ? null : (undisposedReadOfRunSnapshot_() || undisposedOwnRead_());
+    if (!kept && !fromRun && !undisposedDocumentAppReadDue_(body)) {
+      Logger.log('Undisposed Documents: left as it is in this update (no read to share and no Docs API; the TDoc tables are read at most every ' + UNDISPOSED_DOCUMENTAPP_READ_MINUTES_ + ' minutes).');
+      return { state: 'not-due' };
+    }
+    const scope = kept ? kept.scope : fromRun ? fromRun.scope : reportTdocScope_(body);
+    let done;
+    if (!scope || !scope.ok) {
+      done = { state: 'no-scope', count: 0, error: (scope && scope.error) || 'the TDocs of this meeting are not known' };
+    } else {
+      const read = kept ? kept.read : fromRun ? fromRun.read : readReportDispositions_(body, { scope: scope });
+      // The section as the update's read has it (checked against the document before it is used).
+      const snap = fromRun ? null : reportRunSnapshot_();
+      const content = fromRun ? fromRun.content : snap ? snap.content : null;
+      if (read.unreadable.length) done = { state: 'unreadable', count: 0, error: 'the Status of ' + read.unreadable.join(', ') + ' could not be read' };
+      else if (!read.entries.length && read.otherMeetings.length) done = { state: 'no-scope', count: 0, error: 'none of the TDoc tables is registered in this report' };
+      else done = writeUndisposedDocuments_(body, read.entries, content);
+    }
+    reportUndisposedResult_(done);
+    return done;
+  } catch (e) {
+    reportUpdateStageFailed_('Undisposed Documents', 'failed: ' + e.message);
+    return { state: 'failed', error: e.message };
+  }
+}
+
+/**
+ * A report with Goes to Plenary: the section from the summary's read of the
+ * saved document (`written`, writePlenaryDispositionSummary_()), in the body
+ * the summary was written in (`reopened`). When only the section was
+ * written, the document is saved and the read is not used again (the
+ * landscape step reads the document again). Never throws. Returns { state }.
+ */
+function syncUndisposedDocumentsAfterPlenarySummary_(reopened, written) {
+  try {
+    if (!undisposedDocumentsApply_()) return { state: 'off' };
+    if (!written || !written.read || written.state === 'no-scope' || written.state === 'unreadable') {
+      const done = { state: written && written.state === 'unreadable' ? 'unreadable' : 'no-scope', count: 0, error: 'the summary\'s read of the report gave no TDocs' };
+      reportUndisposedResult_(done);
+      return done;
+    }
+    // The summary's read of the saved document (made before it wrote; the summary stands after the section): the section is not read again through DocumentApp.
+    const done = writeUndisposedDocuments_(reopened.getBody(), written.read.entries, written.content || written.readContent);
+    if (done.written && !written.rewritten) {
+      reopened.saveAndClose();
+      written.content = null;
+    }
+    reportUndisposedResult_(done);
+    return done;
+  } catch (e) {
+    reportUpdateStageFailed_('Undisposed Documents', 'failed: ' + e.message);
+    return { state: 'failed', error: e.message };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// B. Local document availability
+// ---------------------------------------------------------------------------
+const LOCAL_DOCS_GROUP_ = 'Docs';
+const LOCAL_DOCS_STATE_KEY_ = 'LOCAL_DOCS_AGENT_STATE';
+const LOCAL_DOCS_CONFIRMED_KEY_ = 'LOCAL_DOCS_CONFIRMED';
+
+/** Pure: the Docs folder of the meeting-room server of a Local Revisions URL ("http://10.10.10.10/ftp/SA/SA4/Inbox" -> ".../SA4/Docs/"), or ''. */
+function localDocsFolderOf_(localBase) {
+  const m = /^(https?:\/\/[^\/?#]+)(\/[^?#]*)?$/i.exec(String(localBase || '').trim());
+  if (!m) return '';
+  const path = m[2] || '/';
+  const at = path.search(/\/Inbox(?:\/|$)/i);
+  if (at === -1) return '';
+  return m[1] + path.slice(0, at) + '/Docs/';
+}
+
+/**
+ * Pure: the TDocs a listing of the Docs folder has: { files, present: {
+ * tdoc: file name } }. A file is a TDoc only when its name, up to its first
+ * ".", is exactly a TDoc number (case ignored): S4-261234.zip is S4-261234;
+ * S4-261234_r1.zip, S4-261234r1.docx and S4-2612345.zip are not. Only links
+ * to files directly in that folder count.
+ */
+function localDocsPresentIn_(payload, docsFolder) {
+  const folder = String(docsFolder || '').toLowerCase();
+  const present = {};
+  let files = 0;
+  const re = /<a\s[^>]*?href\s*=\s*"([^"]*)"[^>]*>/gi;
+  let m;
+  while ((m = re.exec(String(payload || ''))) !== null) {
+    const url = resolveLocalListingHref_(docsFolder, m[1]);
+    if (!url || url.toLowerCase().indexOf(folder) !== 0) continue;
+    const rest = url.slice(folder.length).replace(/[?#].*$/, '');
+    if (!rest || rest.indexOf('/') !== -1) continue;
+    const name = localListingFileName_(url);
+    if (!name) continue;
+    files++;
+    const parsed = parseExactSA4DocumentId_(name.split('.')[0]);
+    if (parsed.isValid && !present[parsed.raw]) present[parsed.raw] = name;
+  }
+  return { files: files, present: present };
+}
+
+/** Pure: the confirmed TDocs of the stored text ("S4-261234,S4-261240") as an object. */
+function localDocsConfirmedOf_(text) {
+  const out = {};
+  String(text || '').split(',').forEach(function (n) { const t = n.trim(); if (t) out[t] = true; });
+  return out;
+}
+
+/**
+ * Reads the agent's listing of the Docs folder, if it may be, and adds the
+ * TDocs of `numbers` (this report's TDoc list) it has to the confirmed ones.
+ * Returns null when no agent folder is configured; otherwise { result,
+ * message, confirmed: { tdoc: true }, added: [tdoc] }. Nothing confirmed is
+ * ever taken back: a stale, missing or invalid listing confirms nothing new.
+ */
+function importLocalDocsListing_(context, numbers, deps) {
+  const props = getReportStateStore_(context);
+  const folderId = localListingFolderIdOf_(props.getProperty(LOCAL_LISTING_FOLDER_KEY_));
+  if (!folderId) return null;
+  const now = (deps && deps.now) || new Date();
+  const confirmed = localDocsConfirmedOf_(props.getProperty(LOCAL_DOCS_CONFIRMED_KEY_));
+  const previous = loadJsonObject_(props.getProperty(LOCAL_DOCS_STATE_KEY_));
+  const state = Object.assign({}, previous, { lastCheckAt: now.toISOString() });
+  const finish = function (result, message, added) {
+    Object.assign(state, { lastResult: result, message: message, confirmed: Object.keys(confirmed).length });
+    props.setProperty(LOCAL_DOCS_STATE_KEY_, JSON.stringify(state));
+    return { result: result, message: message, confirmed: confirmed, added: added || [] };
+  };
+  const localBase = (deps && deps.localBase !== undefined) ? deps.localBase : localRevisionsUrlFor_(context);
+  const docsFolder = localDocsFolderOf_(localBase);
+  if (!docsFolder) return finish('off', 'This report has no Local Revisions URL on a meeting-room server with an Inbox folder; its Docs folder is not checked.');
+  state.folder = docsFolder;
+  let read;
+  try { read = ((deps && deps.read) || readAgentListingFiles_)(folderId, LOCAL_DOCS_GROUP_); } catch (e) { return finish('unavailable', 'The Drive folder of the local listing agent cannot be read (' + e.message + '). Nothing is changed.'); }
+  if (!read.files.length) return finish('missing', 'Not checked: no listing of the Docs folder in the agent\'s Drive folder yet. Nothing is changed.');
+  let chosen = null;
+  let firstReason = '';
+  read.files.forEach(function (file) {
+    if (chosen) return;
+    const v = validateAgentListing_(file.raw, { group: LOCAL_DOCS_GROUP_, localBase: localBase }, now, (deps && deps.sha256) || localListingSha256Hex_);
+    if (v.ok && v.listing.folder.toLowerCase().replace(/\/?$/, '/') !== docsFolder.toLowerCase()) { if (!firstReason) firstReason = 'a listing of ' + v.listing.folder + ', not of ' + docsFolder; return; }
+    if (v.ok) chosen = v.listing; else if (!firstReason) firstReason = v.reason;
+  });
+  if (!chosen) return finish(/^stale/.test(firstReason) ? 'stale' : 'invalid', 'Not used: the newest listing of the Docs folder is ' + firstReason + '. Nothing is changed; TDocs confirmed before stay Available.');
+  state.lastScanFetchedAt = chosen.fetchedAt;
+  const found = localDocsPresentIn_(chosen.payload, docsFolder);
+  const added = [];
+  (numbers || []).forEach(function (n) {
+    if (found.present[n] && !confirmed[n]) { confirmed[n] = true; added.push(n); }
+  });
+  if (added.length) props.setProperty(LOCAL_DOCS_CONFIRMED_KEY_, Object.keys(confirmed).join(','));
+  state.files = found.files;
+  return finish('imported', 'Scan of ' + chosen.fetchedAt + ': ' + found.files + ' file(s) in the Docs folder, ' + Object.keys(found.present).length + ' TDoc(s); ' +
+    added.length + ' of this report newly confirmed.', added);
+}
+
+/**
+ * Before the TDoc list is applied (update, Build from Scratch): a TDoc the
+ * list still has as "reserved" that the meeting-room server has is taken
+ * as "available". Only the list's row of this run is changed; the Status
+ * sync does the rest by its own rule. Returns { state, changed: [tdoc] }.
+ */
+function applyLocalDocsAvailability_(tdocGroups, context, deps) {
+  const all = [];
+  Object.keys(tdocGroups || {}).forEach(function (key) { (tdocGroups[key].tdocs || []).forEach(function (td) { all.push(td); }); });
+  const numberOf = function (td) {
+    const raw = String(td.row[td.tdocCol] === null || td.row[td.tdocCol] === undefined ? '' : td.row[td.tdocCol]).trim();
+    const parsed = parseExactSA4DocumentId_(raw);
+    return parsed.isValid ? parsed.raw : raw;
+  };
+  const r = importLocalDocsListing_(context, all.map(numberOf), deps);
+  if (!r) return { state: 'off', changed: [] };
+  const changed = [];
+  all.forEach(function (td) {
+    if (!(td.statusCol >= 0)) return;
+    const number = numberOf(td);
+    if (!r.confirmed[number] || statusDropdownLabel_(td.row[td.statusCol]) !== 'reserved') return;
+    td.row = td.row.slice();
+    td.row[td.statusCol] = 'available';
+    td.localDocAvailable = true;
+    if (changed.indexOf(number) === -1) changed.push(number);
+  });
+  Logger.log('Local Docs folder: ' + r.result + ' -- ' + r.message + (changed.length ? ' Reserved in the TDoc list, present on the meeting-room server, taken as available: ' + changed.join(', ') + '.' : ''));
+  return { state: r.result, changed: changed, added: r.added };
+}
+
+/** applyLocalDocsAvailability_() for an update or a build: never throws (a failure changes nothing). */
+function applyLocalDocsAvailabilitySafely_(tdocGroups, context) {
+  try {
+    return applyLocalDocsAvailability_(tdocGroups, context);
+  } catch (e) {
+    Logger.log('Local Docs folder: not checked (' + e.message + '); nothing is changed.');
+    return null;
+  }
+}
+
+/** Check Connections: what the last check of the Docs folder found, or '' when none is configured. */
+function describeLocalDocsStatus_(stateJson) {
+  const s = loadJsonObject_(stateJson);
+  if (!s.lastResult || s.lastResult === 'off') return '';
+  return 'Local Docs folder (' + (s.folder || 'meeting-room server') + '): ' + s.lastResult + ' at ' + s.lastCheckAt + ' -- ' + s.message + ' Confirmed present so far: ' + (s.confirmed || 0) + ' TDoc(s).';
+}
+// =========================================================
+// END OF UNDISPOSED DOCUMENTS AND LOCAL DOCUMENT AVAILABILITY
+// =========================================================
+
+// =========================================================
+// CLOSE REPORT VALIDATION (after T-2026.10.32)
+// =========================================================
+//
+// docs/CLOSE_REPORT_VALIDATION.md. Close Report sorts what it finds into three
+// kinds, and only the first keeps the report from closing:
+//
+// BLOCKING ISSUES
+//   - a TDoc without a final disposition (the Disposition Summary's "Documents
+//     Not Yet Disposed"), except one handed to the plenary: its Status is
+//     "Plenary", or (T-2026.10.34) it has "☑ Yes" in the Plenary dropdown of a
+//     report with Goes to Plenary and its Status is still Available, Parked or
+//     Reserved. Those are listed under Information: Handed to Plenary;
+//   - a TDoc the report has as revised whose revision is not reserved in 3GU;
+//   - a check that could not be made: the TDoc list of the meeting not read,
+//     or read without a "Revised to" column (no revision could be checked), a
+//     Status not readable, no Registration of Documents, text typed into the
+//     Disposition Summary.
+// WARNINGS (the report can be closed; nothing in it needs correcting)
+//   - a reserved revision not yet uploaded to 3GU;
+//   - a revision whose state could not be verified in the 3GU TDoc list. It may
+//     be on the Plenary agenda instead; Close Report does not read the Plenary
+//     agenda and never says that it did.
+// INFORMATION
+//   - Handed to Plenary: every TDoc routed to the plenary, Status "Plenary" or
+//     "☑ Yes" in the Plenary dropdown of a report with Goes to Plenary (from
+//     the summary's own read; no other read is made). A SWG report may close
+//     when every TDoc is disposed or handed to the plenary. A TDoc with "☑ Yes"
+//     whose Status is another open one (Postponed, Other, a status that is not
+//     known, tables that disagree) still blocks, for that status.
+//
+// Nothing else changes: the Disposition Summary is written as before (its
+// "Documents Not Yet Disposed" still lists a TDoc whose Status is "Plenary"),
+// no status, disposition, Plenary choice or other content is changed, and the
+// lock, the summary write, the landscape step and the text of the log line are
+// as they were (its count of TDocs not yet disposed is the summary's).
+
+// The revision findings that block; the others are warnings.
+const CLOSE_REPORT_BLOCKING_REVISION_KINDS_ = ['revision-not-reserved'];
+// The Status that routes a TDoc to the plenary (the retired dropdown option, still typed or selected in reports without Goes to Plenary).
+const CLOSE_REPORT_PLENARY_STATUS_ = 'plenary';
+// T-2026.10.34: the open Statuses a TDoc may keep when it is handed to the plenary by "☑ Yes".
+const CLOSE_REPORT_HANDED_STATUSES_ = ['available', 'parked', 'reserved'];
+const CLOSE_REPORT_NOT_VERIFIED_NOTE_ = 'It may be on the Plenary agenda instead -- Close Report did not check the Plenary agenda.';
+// The reasons of checkRevisionsIn3gu_() that are about the TDoc list as a whole, not about one revision.
+const CLOSE_REPORT_NO_REVISED_TO_REASON_ = 'the TDoc list has no "Revised to" column';
+const CLOSE_REPORT_LIST_LEVEL_REASONS_ = [CLOSE_REPORT_NO_REVISED_TO_REASON_, 'the links of the TDoc list could not be read'];
+// A list read without "Revised to": whether any revision is reserved cannot be known -- a check that could not be made.
+const CLOSE_REPORT_NO_REVISED_TO_PROBLEM_ = 'External verification incomplete: the TDoc list of this meeting has no "Revised to" column, so it could not be checked whether the revisions of the TDocs revised in the report are reserved in 3GU. Run Close Report again once the TDoc list can be read with that column.';
+
+/** Pure: true for a TDoc whose Status routes it to the plenary (one Status, "Plenary"). */
+function isPlenaryRoutingStatus_(entry) {
+  return !!entry && !entry.conflict && entry.label === CLOSE_REPORT_PLENARY_STATUS_;
+}
+
+/** Pure: true for a TDoc with "☑ Yes" in its Plenary dropdown (the summary's read of a report with Goes to Plenary has it). */
+function isPlenaryYes_(entry) {
+  return !!entry && entry.plenary === true;
+}
+
+/** Pure: true for a TDoc handed to the plenary by "☑ Yes" while its Status is Available, Parked or Reserved (one Status, no conflict). */
+function isHandedToPlenaryByYes_(entry) {
+  return isPlenaryYes_(entry) && !entry.conflict && CLOSE_REPORT_HANDED_STATUSES_.indexOf(entry.label) !== -1;
+}
+
+/** Pure: true for a TDoc not yet disposed that is handed to the plenary -- it does not block (Status "Plenary", or "☑ Yes" with an open Status). */
+function isHandedToPlenary_(entry) {
+  return isPlenaryRoutingStatus_(entry) || isHandedToPlenaryByYes_(entry);
+}
+
+/**
+ * Pure: sorts the findings of closeReportCore_() into blocking issues,
+ * warnings and information, and sets `ready` (no blocking issue). `summary`
+ * is writeDispositionSummary_()'s result: in a report with Goes to Plenary
+ * its read has each TDoc's Plenary choice -- no other read is made. Without
+ * it (a result classified only for its dialog), the TDocs not yet disposed
+ * are what is known.
+ * Sets: unresolved (the blocking ones only), undisposedTotal (the summary's
+ * "not yet disposed"), undisposedHanded (of these, handed to the plenary),
+ * undisposedPlenaryStatus and undisposedPlenaryYes (how they were handed),
+ * problems (plus a TDoc list without "Revised to"), blockingRevisions,
+ * warningRevisions, plenaryRouted [{ tdoc, title, source, status, routing,
+ * undisposed }], informationNotes, blocking, warnings, information, ready.
+ */
+function classifyCloseReportFindings_(result, summary) {
+  const allUnresolved = result.unresolved || [];
+  const entries = summary && summary.read && summary.read.entries ? summary.read.entries : allUnresolved;
+  result.unresolved = allUnresolved.filter(function (e) { return !isHandedToPlenary_(e); });
+  // The Disposition Summary's "not yet disposed" (all of them), the part of it that blocks, and the part handed to the plenary.
+  result.undisposedTotal = allUnresolved.length;
+  result.undisposedHanded = allUnresolved.length - result.unresolved.length;
+  result.undisposedPlenaryStatus = allUnresolved.filter(isPlenaryRoutingStatus_).length;
+  result.undisposedPlenaryYes = result.undisposedHanded - result.undisposedPlenaryStatus;
+  result.problems = (result.problems || []).slice();
+  if (result.externalVerified && (result.revisions || []).some(function (r) { return r.reason === CLOSE_REPORT_NO_REVISED_TO_REASON_; }) &&
+    result.problems.indexOf(CLOSE_REPORT_NO_REVISED_TO_PROBLEM_) === -1) result.problems.push(CLOSE_REPORT_NO_REVISED_TO_PROBLEM_);
+  result.blockingRevisions = (result.revisions || []).filter(function (r) { return CLOSE_REPORT_BLOCKING_REVISION_KINDS_.indexOf(r.kind) !== -1; });
+  result.warningRevisions = (result.revisions || []).filter(function (r) { return CLOSE_REPORT_BLOCKING_REVISION_KINDS_.indexOf(r.kind) === -1; });
+  const blockingTdocs = {};
+  result.unresolved.forEach(function (e) { blockingTdocs[e.tdoc] = true; });
+  result.plenaryRouted = entries.filter(function (e) { return isPlenaryRoutingStatus_(e) || isPlenaryYes_(e); }).map(function (e) {
+    const routing = [isPlenaryRoutingStatus_(e) ? 'Status "Plenary"' : '', isPlenaryYes_(e) ? 'Goes to Plenary: ☑ Yes' : ''].filter(Boolean).join('; ');
+    return { tdoc: e.tdoc, title: e.title || '', source: e.source || '', status: dispositionSummaryStatusText_(e), routing: routing, undisposed: !!blockingTdocs[e.tdoc] };
+  });
+  result.informationNotes = [];
+  result.blocking = result.unresolved.length + result.blockingRevisions.length + result.problems.length;
+  result.warnings = result.warningRevisions.length;
+  result.information = result.plenaryRouted.length + result.informationNotes.length;
+  result.ready = !!result.externalVerified && result.summaryState !== 'unreadable' && result.summaryState !== 'no-scope' && result.problems.length === 0 &&
+    result.unresolved.length === 0 && result.blockingRevisions.length === 0;
+  return result;
+}
+
+/** Pure: a result as the dialog shows it: itself once classified; else a classified copy that keeps its own `ready` (a dialog never decides it). */
+function closeReportView_(result) {
+  if (result.blocking !== undefined) return result;
+  const copy = classifyCloseReportFindings_(Object.assign({}, result, { unresolved: (result.unresolved || []).slice(), problems: (result.problems || []).slice(), revisions: (result.revisions || []).slice() }), null);
+  copy.ready = result.ready;
+  return copy;
+}
+
+/** Pure: true for a finding not verified because of the TDoc list itself (not read, no "Revised to", links unreadable), not because of its revision. */
+function isListLevelRevisionFinding_(r, result) {
+  return r.kind === 'revision-not-verified' && (!result.externalVerified || CLOSE_REPORT_LIST_LEVEL_REASONS_.indexOf(r.reason) !== -1);
+}
+
+/**
+ * Pure: the action of a revision finding and its reason; for a revision not
+ * verified because of that revision (not of the list), that it may be on the
+ * Plenary agenda and that the Plenary agenda was not checked.
+ */
+function closeReportRevisionAction_(r, result) {
+  return r.action + (r.reason ? ' (' + r.reason.charAt(0).toUpperCase() + r.reason.slice(1) + '.)' : '') +
+    (r.kind === 'revision-not-verified' && !isListLevelRevisionFinding_(r, result) ? ' ' + CLOSE_REPORT_NOT_VERIFIED_NOTE_ : '');
+}
+
+/**
+ * Pure: true for a revision finding not checked at all: the TDoc list not
+ * read, or read without "Revised to" -- each of which is a blocking problem.
+ * (Links that could not be read leave only the upload unknown: not this.)
+ */
+function isUncheckedRevisionFinding_(r, result) {
+  return r.kind === 'revision-not-verified' && (!result.externalVerified || r.reason === CLOSE_REPORT_NO_REVISED_TO_REASON_);
+}
+
+/** Pure: the line of the Warnings part when some of its revisions were not checked at all because of the TDoc list ('' for none). */
+function closeReportUncheckedNote_(result) {
+  const n = (result.warningRevisions || []).filter(function (r) { return isUncheckedRevisionFinding_(r, result); }).length;
+  return n ? n + ' of these revisions ' + (n === 1 ? 'was' : 'were') + ' not checked at all, because of the TDoc list itself (see Blocking issues).' : '';
+}
+
+/**
+ * Pure: the count line of a class of the Disposition Summary. "Not yet
+ * disposed" is the summary's count; when some of them are handed to the
+ * plenary (information), the line says how many of them block: "4 not yet
+ * disposed in the Disposition Summary: 1 blocking, 3 handed to the plenary (1
+ * with Status "Plenary", 2 with Goes to Plenary "☑ Yes"): information, not
+ * blocking." Otherwise it reads as before.
+ */
+function closeReportClassCountLine_(result, c) {
+  const n = result.counts[c.key] || 0;
+  if (c.key !== 'UNRESOLVED' || !result.undisposedHanded) return n + ' ' + c.short + '.';
+  const how = [result.undisposedPlenaryStatus ? result.undisposedPlenaryStatus + ' with Status "Plenary"' : '', result.undisposedPlenaryYes ? result.undisposedPlenaryYes + ' with Goes to Plenary "☑ Yes"' : ''].filter(Boolean).join(', ');
+  return n + ' ' + c.short + ' in the Disposition Summary: ' + result.unresolved.length + ' blocking, ' + result.undisposedHanded + ' handed to the plenary (' + how + '): information, not blocking.';
+}
+
+/** Pure: the closing note of the dialog. */
+function closeReportClosingNote_(result) {
+  if (!result.ready) return 'Nothing was changed but the Disposition Summary. Correct the TDocs above and run Close Report again.';
+  if (result.warnings) return 'Nothing was changed but the Disposition Summary. The report can be closed: the warnings above need no correction in the report; follow them up in 3GU.';
+  return '';
+}
+
+/** Pure: the text of the Close Report dialog (and the execution log), in blocking issues, warnings and information. */
+function formatCloseReportFindings_(result) {
+  result = closeReportView_(result);
+  const lines = [result.ready ? 'Report ready to close.' : 'Report NOT READY TO CLOSE.', ''];
+  lines.push(result.checked + ' TDocs checked.');
+  DISPOSITION_CLASSES_.forEach(function (c) { lines.push(closeReportClassCountLine_(result, c)); });
+  REVISION_CHECK_STATES_.forEach(function (s) { lines.push(s.label.replace(/\.$/, '') + ': ' + (result.counts[s.kind] || 0) + '.'); });
+  if (result.blocking || result.warnings || result.information) lines.push('Blocking issues: ' + result.blocking + '. Warnings: ' + result.warnings + '. Information: ' + result.information + '.');
+  lines.push('');
+  lines.push(describeDispositionSummaryState_(result.summaryState));
+  if (result.otherMeetings) lines.push(otherMeetingsText_(result.otherMeetings));
+  lines.push(externalVerificationText_(result));
+  const revisionList = function (s, listed) {
+    lines.push('');
+    lines.push(s.label.replace(/\.$/, '').toUpperCase() + ' (' + listed.length + ') -- Original TDoc | Revision | Source | Report state | 3GU state:');
+    listed.forEach(function (r) {
+      lines.push('• ' + r.tdoc + ' | ' + (r.revision || '–') + ' | ' + (r.source || '') + ' | ' + r.reportStatus + ' | ' + r.state3gu);
+      lines.push('   → ' + closeReportRevisionAction_(r, result));
+    });
+  };
+  const byKind = function (list, s) { return list.filter(function (r) { return r.kind === s.kind; }); };
+  if (result.blocking) {
+    lines.push('');
+    lines.push('BLOCKING ISSUES (' + result.blocking + ') -- they keep the report from closing:');
+    if (result.unresolved.length) {
+      lines.push('');
+      lines.push('NOT YET DISPOSED (' + result.unresolved.length + ') -- TDoc | Title | Source | Current Status:');
+      result.unresolved.slice(0, CLOSE_REPORT_LIST_LIMIT_).forEach(function (e) {
+        lines.push('• ' + e.tdoc + ' | ' + dispositionDialogTitle_(e.title) + ' | ' + (e.source || '') + ' | ' + dispositionSummaryStatusText_(e));
+      });
+      if (result.unresolved.length > CLOSE_REPORT_LIST_LIMIT_) lines.push('… and ' + (result.unresolved.length - CLOSE_REPORT_LIST_LIMIT_) + ' more: see "Documents Not Yet Disposed" in the Disposition Summary.');
+    }
+    REVISION_CHECK_STATES_.forEach(function (s) { const listed = byKind(result.blockingRevisions, s); if (listed.length) revisionList(s, listed); });
+    if (result.problems.length) {
+      lines.push('');
+      result.problems.forEach(function (p) { lines.push('⚠️ ' + p); });
+    }
+  }
+  if (result.warnings) {
+    lines.push('');
+    lines.push('WARNINGS (' + result.warnings + ') -- they do not keep the report from closing:');
+    if (closeReportUncheckedNote_(result)) lines.push(closeReportUncheckedNote_(result));
+    REVISION_CHECK_STATES_.forEach(function (s) { const listed = byKind(result.warningRevisions, s); if (listed.length) revisionList(s, listed); });
+  }
+  if (result.information) {
+    lines.push('');
+    lines.push('INFORMATION (' + result.information + '):');
+    if (result.plenaryRouted.length) {
+      lines.push('');
+      lines.push('HANDED TO PLENARY (' + result.plenaryRouted.length + ') -- TDoc | Title | Source | Status | Routing:');
+      result.plenaryRouted.forEach(function (p) {
+        lines.push('• ' + p.tdoc + ' | ' + dispositionDialogTitle_(p.title) + ' | ' + p.source + ' | ' + p.status + ' | ' + p.routing + (p.undisposed ? ' (also not yet disposed: blocking for that)' : ''));
+      });
+    }
+    result.informationNotes.forEach(function (n) { lines.push('ℹ️ ' + n); });
+  }
+  const note = closeReportClosingNote_(result);
+  if (note) {
+    lines.push('');
+    lines.push(note);
+  }
+  return lines.join('\n');
+}
+
+/** Pure: the Close Report result as the page of its dialog: the counts, then blocking issues, warnings and information, every list in full. */
+function closeReportFindingsHtml_(result) {
+  result = closeReportView_(result);
+  const esc = escapeHtmlForEmailExport_;
+  const table = function (header, rows) {
+    return '<table><tr>' + header.map(function (h) { return '<th>' + esc(h) + '</th>'; }).join('') + '</tr>' +
+      rows.map(function (row) { return '<tr>' + row.map(function (cell) { return '<td>' + esc(cell) + '</td>'; }).join('') + '</tr>'; }).join('') + '</table>';
+  };
+  const out = ['<!DOCTYPE html><html><head><base target="_top"><style>',
+    'body{font-family:Arial,sans-serif;font-size:13px;margin:12px;}h2{margin:0 0 8px 0;}h3{margin:16px 0 6px 0;font-size:14px;}h4{margin:12px 0 6px 0;font-size:13px;}',
+    '.notready{color:#b00020;}.ready{color:#137333;}.warn{color:#9a6700;}.info{color:#0b57d0;}ul{margin:4px 0 8px 18px;padding:0;}',
+    'table{border-collapse:collapse;width:100%;}th,td{border:1px solid #ccc;padding:3px 6px;text-align:left;vertical-align:top;}th{background:#D9EAF7;}',
+    '.note{margin-top:14px;}button{margin-top:14px;}</style></head><body>'];
+  out.push('<h2 class="' + (result.ready ? 'ready' : 'notready') + '">' + (result.ready ? 'Report ready to close.' : 'Report NOT READY TO CLOSE.') + '</h2>');
+  const counts = [result.checked + ' TDocs checked.'];
+  DISPOSITION_CLASSES_.forEach(function (c) { counts.push(closeReportClassCountLine_(result, c)); });
+  REVISION_CHECK_STATES_.forEach(function (s) { counts.push(s.label.replace(/\.$/, '') + ': ' + (result.counts[s.kind] || 0) + '.'); });
+  if (result.blocking || result.warnings || result.information) counts.push('Blocking issues: ' + result.blocking + '. Warnings: ' + result.warnings + '. Information: ' + result.information + '.');
+  out.push('<ul>' + counts.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>');
+  out.push('<div>' + esc(describeDispositionSummaryState_(result.summaryState)) + '</div>');
+  if (result.otherMeetings) out.push('<div>' + esc(otherMeetingsText_(result.otherMeetings)) + '</div>');
+  out.push('<div class="' + (result.externalVerified ? 'ready' : 'notready') + '">' + esc(externalVerificationText_(result)) + '</div>');
+  const revisionTables = function (list) {
+    REVISION_CHECK_STATES_.forEach(function (s) {
+      const listed = list.filter(function (r) { return r.kind === s.kind; });
+      if (!listed.length) return;
+      out.push('<h4>' + esc(s.label.replace(/\.$/, '')) + ' (' + listed.length + ')</h4>');
+      out.push(table(['Original TDoc', 'Revision', 'Source', 'Report state', '3GU state', 'Action'], listed.map(function (r) {
+        return [r.tdoc, r.revision || '–', r.source || '', r.reportStatus, r.state3gu, closeReportRevisionAction_(r, result)];
+      })));
+    });
+  };
+  if (result.blocking) {
+    out.push('<h3 class="notready">Blocking issues (' + result.blocking + ') -- they keep the report from closing</h3>');
+    if (result.unresolved.length) {
+      out.push('<h4>Not yet disposed (' + result.unresolved.length + ')</h4>');
+      out.push(table(['TDoc', 'Title', 'Source', 'Current Status'], result.unresolved.map(function (e) { return [e.tdoc, e.title || '', e.source || '', dispositionSummaryStatusText_(e)]; })));
+    }
+    revisionTables(result.blockingRevisions);
+    if (result.problems.length) out.push('<h4>Could not be checked</h4><ul>' + result.problems.map(function (p) { return '<li>' + esc(p) + '</li>'; }).join('') + '</ul>');
+  }
+  if (result.warnings) {
+    out.push('<h3 class="warn">Warnings (' + result.warnings + ') -- they do not keep the report from closing</h3>');
+    if (closeReportUncheckedNote_(result)) out.push('<div>' + esc(closeReportUncheckedNote_(result)) + '</div>');
+    revisionTables(result.warningRevisions);
+  }
+  if (result.information) {
+    out.push('<h3 class="info">Information (' + result.information + ')</h3>');
+    if (result.plenaryRouted.length) {
+      out.push('<h4>Handed to Plenary (' + result.plenaryRouted.length + ')</h4>');
+      out.push(table(['TDoc', 'Title', 'Source', 'Status', 'Routing'], result.plenaryRouted.map(function (p) {
+        return [p.tdoc, p.title, p.source, p.status, p.routing + (p.undisposed ? ' (also not yet disposed: blocking for that)' : '')];
+      })));
+    }
+    if (result.informationNotes.length) out.push('<ul>' + result.informationNotes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') + '</ul>');
+  }
+  const note = closeReportClosingNote_(result);
+  if (note) out.push('<div class="note">' + esc(note) + '</div>');
+  out.push('<button onclick="google.script.host.close()">Close</button></body></html>');
+  return out.join('');
+}
+// =========================================================
+// END OF CLOSE REPORT VALIDATION
 // =========================================================
 
 // =========================================================
@@ -28918,3 +30174,1221 @@ function generateTdocDiscussionEmails(selections, globalText) {
     return { ok: false, files: [], error: e.message, zip: null, zipError: null };
   }
 }
+
+// =========================================================
+// ISSUE 28 A: TITLES, DISPOSITION HEADINGS AND UPDATE COSTS (after T-2026.10.34)
+// =========================================================
+//
+// Three changes of issue #28, phase A (docs/ISSUE28_PHASE_A.md):
+//
+// 1. TITLE SYNC. The TDoc number is the identity of a TDoc; its title can
+//    change in 3GU after the reservation. Every update compares the title of
+//    the TDoc list with the Title row of the TDoc table and, where the change
+//    is the list's, writes it there and in the Registration of Documents
+//    table. The Disposition Summary, the four plenary tables and the
+//    Undisposed Documents section copy the title of the TDoc table, so they
+//    follow when they are next written. A title is written only where the
+//    report still shows the title the list had before (a record per TDoc,
+//    TDOC_TITLE_SEEN_<tdoc>, holds short hashes of the titles seen): a title
+//    typed by hand, a list that goes back to an older title, or a title that
+//    differs without a record is never written -- it is listed for review
+//    (Report > Review Title Changes…). Minutes, Disposition, e-mail text and
+//    every other row are never touched; the link and the look of the title
+//    are kept. Setting TITLE_SYNC_MODE: 'auto' (default), 'review' (nothing
+//    written by an update, everything listed), 'off'.
+// 2. DISPOSITION HEADINGS. The lines of the classes in the Disposition
+//    Summary (three, or four with Goes to Plenary) can be Heading 2, under the
+//    Heading 1 "Disposition Summary": they appear in the outline. Opt-in per
+//    report (DISPOSITION_CLASS_HEADINGS = 'heading2'); by default they stay
+//    bold Normal text. Heading 2 class lines are read as part of the summary
+//    in either case. The tables,
+//    their header cells and the note are unchanged. A summary written before
+//    gets the look of the setting at the next update, without a rewrite
+//    ('normal' or no setting: bold Normal lines, as before).
+// 3. UPDATE COSTS. The existing-TDoc scan reads each table once (it read it
+//    twice); the Status row is found without counting the rows and cells of
+//    every row again; a report without the text of the summary heading has
+//    no summary, known from one search instead of a walk of the body. The
+//    results are the same.
+
+/** Document property: how titles are synchronised ('auto', 'review', 'off'). */
+const TITLE_SYNC_MODE_KEY_ = 'TITLE_SYNC_MODE';
+/** Report state, per TDoc: what was seen of its title (titleSyncRecordOf_()). */
+const TITLE_SYNC_RECORD_PREFIX_ = 'TDOC_TITLE_SEEN_';
+/** Report state: the titles that differ and are not written ({ tdoc: { cell, list, kind, at } }). */
+const TITLE_SYNC_PENDING_KEY_ = 'TITLE_SYNC_PENDING';
+/** Report state: the audit log, newest first ([{ t, a, o, n, at, by }]). */
+const TITLE_SYNC_LOG_KEY_ = 'TITLE_SYNC_LOG';
+/** At most this many Title rows are read through DocumentApp in one update (a report without its snapshot); the rest the next update. */
+const TITLE_SYNC_READS_PER_UPDATE_ = 60;
+/** The kept JSON of the pending list and of the log stays below one property value. */
+const TITLE_SYNC_MAX_JSON_ = 8500;
+/** Previous titles kept per TDoc, to tell a stale list. */
+const TITLE_SYNC_PREVIOUS_KEPT_ = 3;
+/** Report state: 'heading2' makes the class lines of the Disposition Summary Heading 2; anything else (the default) bold Normal text. */
+const DISPOSITION_CLASS_HEADINGS_KEY_ = 'DISPOSITION_CLASS_HEADINGS';
+
+/** Pure: a title as it is compared -- white space collapsed, trimmed. */
+function titleSyncNorm_(text) {
+  return String(text === null || text === undefined ? '' : text).replace(/\s+/g, ' ').trim();
+}
+
+/** Pure: a short, stable hash of a normalised title (FNV-1a, 32 bits, 8 hex digits). */
+function titleSyncHash_(text) {
+  const s = titleSyncNorm_(text);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return ('0000000' + h.toString(16)).slice(-8);
+}
+
+/**
+ * Pure: a record as stored ('v1|<cur>|<prev,prev>|<ack>|<pend>') as { cur, prev: [], ack, pend }; an empty or
+ * unknown value is no record. `pend` ('review:<hash>', 'manual:<hash>', 'stale:<hash>') says that the TDoc is
+ * listed, and for which list title: it is not read again until the list title changes.
+ */
+function titleSyncRecordOf_(value) {
+  const parts = String(value || '').split('|');
+  if (parts[0] !== 'v1' || (parts.length !== 4 && parts.length !== 5)) return { cur: '', prev: [], ack: '', pend: '' };
+  return { cur: parts[1] || '', prev: parts[2] ? parts[2].split(',').filter(Boolean) : [], ack: parts[3] || '', pend: parts[4] || '' };
+}
+
+/** Pure: a record as stored. */
+function titleSyncRecordText_(record) {
+  return ['v1', record.cur || '', (record.prev || []).slice(0, TITLE_SYNC_PREVIOUS_KEPT_).join(','), record.ack || '', record.pend || ''].join('|');
+}
+
+/**
+ * Pure: what to do with the title of one TDoc. `cellText` the Title row of its
+ * TDoc table (as read), `listTitle` the title of the TDoc list, `record`
+ * (titleSyncRecordOf_()), `mode` ('auto' | 'review'). Returns { action, record }
+ * -- `record` the record to keep afterwards, or null to keep it as it is:
+ *   'skip'     the list has no title, or the cell holds more than one line
+ *   'in-sync'  the same title
+ *   'record'   the same title; the record is written (first seen, or changed)
+ *   'apply'    the list changed and the report shows the title before: write it
+ *   'review'   it differs and it is not known whose change it is (no record, both
+ *              changed, or mode 'review'): listed, not written
+ *   'manual'   the report's title was changed by hand; the list is unchanged: kept
+ *   'kept'     the rapporteur chose to keep the report's title against this list title
+ *   'stale'    the list shows a title it had before: an older list, never written
+ */
+function decideTitleSync_(cellText, listTitle, record, mode) {
+  const rec = record || { cur: '', prev: [], ack: '' };
+  const list = titleSyncNorm_(listTitle);
+  if (!list) return { action: 'skip', record: null };
+  if (/\n/.test(String(cellText || '').replace(/\s+$/, ''))) return { action: 'skip', record: null };
+  const cell = titleSyncNorm_(cellText);
+  const hList = titleSyncHash_(list);
+  const hCell = titleSyncHash_(cell);
+  if (cell === list) {
+    if (rec.cur === hList && !rec.ack) return { action: 'in-sync', record: null };
+    return { action: 'record', record: { cur: hList, prev: rec.cur && rec.cur !== hList ? [rec.cur].concat(rec.prev) : rec.prev.slice(), ack: '' } };
+  }
+  if (rec.ack && rec.ack === hList) return { action: 'kept', record: null };
+  if (rec.cur && rec.prev.indexOf(hList) !== -1) return { action: 'stale', record: null };
+  if (rec.cur && rec.cur === hCell) {
+    if (mode === 'review') return { action: 'review', record: null };
+    return { action: 'apply', record: { cur: hList, prev: [hCell].concat(rec.prev.filter(function (h) { return h !== hCell; })), ack: '' } };
+  }
+  if (rec.cur && rec.cur === hList) return { action: 'manual', record: null };
+  return { action: 'review', record: null };
+}
+
+/** The setting: 'auto' (default), 'review' or 'off'; from the report state of `store` (a background run never reads document properties). */
+function titleSyncMode_(store) {
+  let v = '';
+  try { v = String((store || getReportStateStore_(null)).getProperty(TITLE_SYNC_MODE_KEY_) || '').trim().toLowerCase(); } catch (e) { v = ''; }
+  return v === 'off' || v === 'review' ? v : 'auto';
+}
+
+/** The Title row of a TDoc table: its cell, or null. Reads the number of rows once. */
+function titleCellOfTdocTable_(table) {
+  const n = table.getNumRows();
+  for (let r = 0; r < n; r++) {
+    const row = table.getRow(r);
+    let label = '';
+    try { label = row.getCell(0).getText().trim().toLowerCase(); } catch (e) { continue; }
+    if (label !== 'title' && label !== 'title:') continue;
+    if (row.getNumCells() < 2) continue;
+    return row.getCell(1);
+  }
+  return null;
+}
+
+/**
+ * Replaces the title of a cell with `title`, keeping its look: only its first
+ * paragraph is edited (a cell with text in more than one paragraph is refused:
+ * false); the new text is inserted after the old one (it takes the look of its
+ * last character) and the old one deleted. A link over the whole old title is
+ * put on the new one; a link over a part of it is not carried to the whole.
+ */
+function replaceTitleCellText_(cell, title) {
+  const wanted = String(title);
+  if (!wanted) return false;
+  let text = null;
+  try {
+    const n = typeof cell.getNumChildren === 'function' ? cell.getNumChildren() : 1;
+    let first = null;
+    for (let i = 0; i < n; i++) {
+      const child = cell.getChild(i);
+      if (child.getType() !== DocumentApp.ElementType.PARAGRAPH) return false;
+      const p = child.asParagraph();
+      if (first === null) { first = p; continue; }
+      if (String(p.getText()).trim()) return false;
+    }
+    text = first ? first.editAsText() : cell.editAsText();
+  } catch (e) {
+    text = cell.editAsText();
+  }
+  const old = String(text.getText());
+  if (!old.length) {
+    text.insertText(0, wanted);
+    return true;
+  }
+  let link = null;
+  let whole = false;
+  let tailLinked = false;
+  try {
+    link = text.getLinkUrl(0) || null;
+    whole = !!link && text.getLinkUrl(old.length - 1) === link;
+    tailLinked = !!text.getLinkUrl(old.length - 1);
+  } catch (e) {
+    link = null;
+  }
+  text.insertText(old.length, wanted);
+  text.deleteText(0, old.length - 1);
+  if (whole) text.setLinkUrl(0, wanted.length - 1, link);
+  else if (tailLinked) text.setLinkUrl(0, wanted.length - 1, null);
+  return true;
+}
+
+/** Pure: the Title row of a TDoc table of a Docs API read, its paragraphs joined by line breaks; null without one. */
+function titleTextOfDocsTable_(table) {
+  const rows = (table && table.rows) || [];
+  for (let r = 0; r < rows.length; r++) {
+    const cells = rows[r].tableCells || [];
+    if (cells.length !== 2) continue;
+    const label = statusDocsCellText_(cells[0]).replace(/\s+/g, ' ').trim().toLowerCase();
+    if (label === 'title' || label === 'title:') return docsCellFullText_(cells[1]);
+  }
+  return null;
+}
+
+/** Pure: the title of the TDoc list of one row of the update ('' without a Title column). */
+function titleOfListRow_(tdocData) {
+  if (!tdocData || !tdocData.row || typeof tdocData.titleCol !== 'number' || tdocData.titleCol < 0) return '';
+  return titleSyncNorm_(tdocData.row[tdocData.titleCol]);
+}
+
+/** The records of the report state, by TDoc: { tdoc: record }, from one read. */
+function readTitleSyncRecords_(store) {
+  const out = {};
+  let all = null;
+  try { all = typeof store.getProperties === 'function' ? store.getProperties() : null; } catch (e) { all = null; }
+  if (all) {
+    Object.keys(all).forEach(function (k) { if (k.indexOf(TITLE_SYNC_RECORD_PREFIX_) === 0) out[k.slice(TITLE_SYNC_RECORD_PREFIX_.length)] = titleSyncRecordOf_(all[k]); });
+    out.__all = all;
+  }
+  return out;
+}
+
+/** Writes several keys of the report state at once where it can (one call), else one by one. */
+function writeTitleSyncState_(store, writes) {
+  const keys = Object.keys(writes);
+  if (!keys.length) return 0;
+  if (typeof store.setProperties === 'function') store.setProperties(writes);
+  else keys.forEach(function (k) { store.setProperty(k, writes[k]); });
+  return keys.length;
+}
+
+/**
+ * Pure: JSON of `value` within one property value: an array cut from its end
+ * (the oldest); an object -- the pending list, shown by the dialog -- kept in
+ * the order of its TDoc numbers, cut from the end, so the same TDocs stay from
+ * one update to the next (`__more` counts the ones left out).
+ */
+function titleSyncBoundedJson_(value) {
+  if (Array.isArray(value)) {
+    const list = value.slice();
+    let text = JSON.stringify(list);
+    while (text.length > TITLE_SYNC_MAX_JSON_ && list.length) { list.pop(); text = JSON.stringify(list); }
+    return text;
+  }
+  const keys = Object.keys(value || {}).filter(function (k) { return k !== '__more'; }).sort();
+  const out = {};
+  keys.forEach(function (k) { out[k] = value[k]; });
+  let text = JSON.stringify(out);
+  let more = 0;
+  while (text.length > TITLE_SYNC_MAX_JSON_ - 40 && keys.length) { delete out[keys.pop()]; more++; text = JSON.stringify(out); }
+  if (more) { out.__more = more; text = JSON.stringify(out); }
+  return text;
+}
+
+/**
+ * Pure: the audit log (newest first) within one property value. When it must be
+ * cut, the oldest entries that only list a TDoc for review go first; an entry
+ * that records a write or a choice ("applied", "kept") goes only when nothing
+ * else is left to cut.
+ */
+function titleSyncBoundedLog_(entries) {
+  const list = (entries || []).slice();
+  let text = JSON.stringify(list);
+  const durable = function (e) { return e && (e.a === 'applied' || e.a === 'kept'); };
+  for (let i = list.length - 1; text.length > TITLE_SYNC_MAX_JSON_ && i >= 0; i--) {
+    if (durable(list[i])) continue;
+    list.splice(i, 1);
+    text = JSON.stringify(list);
+  }
+  while (text.length > TITLE_SYNC_MAX_JSON_ && list.length) { list.pop(); text = JSON.stringify(list); }
+  return text;
+}
+
+/** Pure: a title shortened for the log. */
+function titleSyncShort_(text) {
+  const s = titleSyncNorm_(text);
+  return s.length > 160 ? s.slice(0, 157) + '…' : s;
+}
+
+/**
+ * The registration rows of `changes` ({ tdoc: { from, to } }): a row whose
+ * Title is the title before gets the new one; another is left as it is and
+ * returned. One scan of the tables, only when there is a change.
+ */
+function applyTitlesToRegistrationTables_(body, changes) {
+  const out = { written: 0, kept: [] };
+  if (!Object.keys(changes).length) return out;
+  const tables = body.getTables();
+  tables.forEach(function (table) {
+    if (!registrationTableColumns_(table)) return;
+    const n = table.getNumRows();
+    for (let r = 1; r < n; r++) {
+      const row = table.getRow(r);
+      if (row.getNumCells() < 2) continue;
+      const number = row.getCell(0).getText().trim();
+      const change = Object.prototype.hasOwnProperty.call(changes, number) ? changes[number] : null;
+      if (!change) continue;
+      const cell = row.getCell(1);
+      const now = titleSyncNorm_(cell.getText());
+      if (now === titleSyncNorm_(change.to)) continue;
+      if (now !== titleSyncNorm_(change.from)) { out.kept.push(number); continue; }
+      replaceTitleCellText_(cell, change.to);
+      out.written++;
+    }
+  });
+  return out;
+}
+
+/**
+ * The update: the titles of the TDoc tables against the TDoc list of this
+ * run (decideTitleSync_()). Returns { applied, recorded, review, manual,
+ * stale, kept, deferred, registration, summary }. Never throws; nothing is
+ * written in mode 'off', and in mode 'review' only records and the list.
+ * A TDoc is read only when its list title is not the one it was last decided
+ * for (recorded, kept against, or listed); without the report snapshot at
+ * most TITLE_SYNC_READS_PER_UPDATE_ such reads, list changes of recorded TDocs
+ * first. Being listed is part of the TDoc's record, so the shown list (one
+ * property, cut when long) never makes a TDoc "new" again.
+ */
+function syncTdocTitlesOnUpdate_(body, allTdocs, index, context) {
+  const out = { applied: 0, recorded: 0, review: 0, manual: 0, stale: 0, kept: 0, deferred: 0, registration: 0, summary: '' };
+  try {
+    const store = getReportStateStore_(context);
+    const mode = titleSyncMode_(store);
+    if (mode === 'off') { out.summary = 'off'; return out; }
+    const records = readTitleSyncRecords_(store);
+    const all = records.__all || null;
+    const recordOf = function (tdoc) {
+      if (Object.prototype.hasOwnProperty.call(records, tdoc)) return records[tdoc];
+      if (all) return { cur: '', prev: [], ack: '', pend: '' };
+      return titleSyncRecordOf_(store.getProperty(TITLE_SYNC_RECORD_PREFIX_ + tdoc));
+    };
+    let pending = {};
+    try { pending = JSON.parse((all ? all[TITLE_SYNC_PENDING_KEY_] : store.getProperty(TITLE_SYNC_PENDING_KEY_)) || '{}') || {}; } catch (e) { pending = {}; }
+    delete pending.__more;
+    const pendingBefore = titleSyncBoundedJson_(pending);
+    const logged = [];
+    const snap = reportRunSnapshot_();
+    const writes = {};
+    const changes = {};
+    const now = new Date().toISOString();
+    const seen = {};
+    const candidates = [];
+    (allTdocs || []).forEach(function (td) {
+      const tdoc = String(td.row[td.tdocCol] || '').trim();
+      const parsed = parseExactSA4DocumentId_(tdoc);
+      if (!parsed.isValid || seen[parsed.raw]) return;
+      seen[parsed.raw] = true;
+      const listTitle = titleOfListRow_(td);
+      if (!listTitle) return;
+      const record = recordOf(parsed.raw);
+      const hList = titleSyncHash_(listTitle);
+      const fromSnap = snap && snap.byNumber && snap.byNumber[parsed.raw] && !snap.duplicates[parsed.raw] ? snap.byNumber[parsed.raw] : null;
+      // Decided for this list title already: in sync, kept against it, or listed for it.
+      const decided = (record.cur === hList && !record.ack) || record.ack === hList || (record.pend && record.pend.split(':')[1] === hList);
+      if (decided && !fromSnap) return;
+      candidates.push({ number: parsed.raw, listTitle: listTitle, record: record, hList: hList, fromSnap: fromSnap, decided: decided });
+    });
+    // Without the snapshot the reads are bounded: a recorded TDoc whose list title changed comes first.
+    candidates.sort(function (a, b) { return (a.fromSnap ? 0 : a.record.cur ? 1 : 2) - (b.fromSnap ? 0 : b.record.cur ? 1 : 2); });
+    let reads = 0;
+    candidates.forEach(function (c) {
+      let cellText = null;
+      let table = null;
+      if (c.fromSnap) {
+        cellText = titleTextOfDocsTable_(c.fromSnap);
+        if (cellText === null) return;
+      } else {
+        if (reads >= TITLE_SYNC_READS_PER_UPDATE_) { out.deferred++; return; }
+        reads++;
+        table = index ? lookupTdocTableInIndex_(index, c.number) : null;
+        if (!table) return;
+        const cell = titleCellOfTdocTable_(table);
+        if (!cell) return;
+        cellText = cell.getText();
+      }
+      const decision = decideTitleSync_(cellText, c.listTitle, c.record, mode);
+      const key = TITLE_SYNC_RECORD_PREFIX_ + c.number;
+      const record = c.record;
+      if (decision.action === 'in-sync' || decision.action === 'record' || decision.action === 'skip') {
+        if (pending[c.number]) delete pending[c.number];
+        if (decision.action === 'record' || record.pend) {
+          const next = decision.record || { cur: record.cur, prev: record.prev, ack: record.ack };
+          next.pend = '';
+          writes[key] = titleSyncRecordText_(next);
+          if (decision.action === 'record') out.recorded++;
+        }
+        return;
+      }
+      if (decision.action === 'kept') { out.kept++; return; }
+      if (decision.action === 'apply') {
+        if (!table) table = index ? lookupTdocTableInIndex_(index, c.number) : null;
+        const cell = table ? titleCellOfTdocTable_(table) : null;
+        // The read of the snapshot is from the start of this run: the cell is read again before it is written.
+        if (!cell || titleSyncNorm_(cell.getText()) !== titleSyncNorm_(cellText)) return;
+        if (!replaceTitleCellText_(cell, c.listTitle)) return;
+        decision.record.pend = '';
+        writes[key] = titleSyncRecordText_(decision.record);
+        changes[c.number] = { from: titleSyncNorm_(cellText), to: c.listTitle };
+        if (pending[c.number]) delete pending[c.number];
+        logged.push({ t: c.number, a: 'applied', o: titleSyncShort_(cellText), n: titleSyncShort_(c.listTitle), at: now, by: 'update' });
+        Logger.log('Title of ' + c.number + ' changed in the TDoc list: "' + titleSyncShort_(cellText) + '" -> "' + titleSyncShort_(c.listTitle) + '" (written).');
+        out.applied++;
+        return;
+      }
+      out[decision.action]++;
+      const pend = decision.action + ':' + c.hList;
+      pending[c.number] = { cell: titleSyncShort_(cellText), list: titleSyncShort_(c.listTitle), kind: decision.action, at: pending[c.number] && record.pend === pend ? pending[c.number].at : now };
+      if (record.pend !== pend) {
+        writes[key] = titleSyncRecordText_({ cur: record.cur, prev: record.prev, ack: record.ack, pend: pend });
+        if (decision.action !== 'manual') logged.push({ t: c.number, a: decision.action, o: titleSyncShort_(cellText), n: titleSyncShort_(c.listTitle), at: now, by: 'update' });
+      }
+    });
+    if (Object.keys(changes).length) {
+      const reg = applyTitlesToRegistrationTables_(body, changes);
+      out.registration = reg.written;
+      if (reg.kept.length) Logger.log('Title sync: the Registration of Documents row of ' + reg.kept.join(', ') + ' has another title than the TDoc table had; left as it is.');
+    }
+    const pendingText = titleSyncBoundedJson_(pending);
+    if (pendingText !== pendingBefore) writes[TITLE_SYNC_PENDING_KEY_] = pendingText;
+    if (logged.length) {
+      let log = [];
+      try { log = JSON.parse((all ? all[TITLE_SYNC_LOG_KEY_] : store.getProperty(TITLE_SYNC_LOG_KEY_)) || '[]') || []; } catch (e) { log = []; }
+      writes[TITLE_SYNC_LOG_KEY_] = titleSyncBoundedLog_(logged.concat(log));
+    }
+    writeTitleSyncState_(store, writes);
+    out.summary = out.applied + ' written, ' + out.review + ' to review, ' + out.manual + ' changed in the report, ' + out.stale + ' from an older list' + (out.deferred ? ', ' + out.deferred + ' left to the next update' : '');
+    if (out.applied || logged.length || out.deferred) Logger.log('Titles: ' + out.summary + '.');
+  } catch (e) {
+    Logger.log('Titles: not compared (' + e.message + '); the next update tries again.');
+    out.summary = 'failed: ' + e.message;
+  }
+  return out;
+}
+
+/** Report > Review Title Changes…: the titles that differ, and the log. */
+function reviewTitleChanges() {
+  const ui = DocumentApp.getUi();
+  const store = getReportStateStore_(null);
+  let pending = {};
+  let log = [];
+  try { pending = JSON.parse(store.getProperty(TITLE_SYNC_PENDING_KEY_) || '{}') || {}; } catch (e) { pending = {}; }
+  try { log = JSON.parse(store.getProperty(TITLE_SYNC_LOG_KEY_) || '[]') || []; } catch (e) { log = []; }
+  const html = HtmlService.createHtmlOutput(titleReviewHtml_(pending, log, titleSyncMode_(store))).setWidth(760).setHeight(560);
+  ui.showModalDialog(html, 'Review Title Changes');
+}
+
+/** Pure: the dialog. */
+function titleReviewHtml_(pending, log, mode) {
+  const esc = function (s) { return String(s === null || s === undefined ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); };
+  const why = { review: 'Not known whose change it is', manual: 'Typed by hand in the report', stale: 'An older list (the report has the newer title)' };
+  const more = (pending && pending.__more) || 0;
+  const numbers = Object.keys(pending || {}).filter(function (k) { return k !== '__more'; }).sort();
+  const rows = numbers.map(function (n) {
+    const p = pending[n];
+    return '<tr><td><input type="checkbox" class="pick" value="' + esc(n) + '"></td><td>' + esc(n) + '</td><td>' + esc(p.cell) + '</td><td>' + esc(p.list) + '</td><td>' + esc(why[p.kind] || p.kind) + '</td></tr>';
+  }).join('');
+  const logRows = (log || []).slice(0, 40).map(function (e) {
+    return '<tr><td>' + esc(String(e.at || '').replace('T', ' ').slice(0, 16)) + '</td><td>' + esc(e.t) + '</td><td>' + esc(e.a) + '</td><td>' + esc(e.o) + '</td><td>' + esc(e.n) + '</td></tr>';
+  }).join('');
+  return '<style>body{font:13px Arial,sans-serif;margin:8px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ccc;padding:3px 5px;text-align:left;vertical-align:top}' +
+    'th{background:#f1f3f4}.note{color:#555;margin:4px 0 8px}button{margin:8px 6px 0 0}#msg{margin-top:8px;font-weight:bold}</style>' +
+    '<div class="note">Titles of the TDoc list that differ from the report and were not written by the update (setting: ' + esc(mode) + '). ' +
+    'Nothing is written until you choose. "Use the list title" writes it into the TDoc table and the Registration of Documents table; ' +
+    '"Keep the report title" stops this list title from being offered again.</div>' +
+    (numbers.length ? '<table><tr><th></th><th>TDoc</th><th>In the report</th><th>In the TDoc list</th><th>Why it is listed</th></tr>' + rows + '</table>' +
+      '<button onclick="go(\'apply\')">Use the list title</button><button onclick="go(\'keep\')">Keep the report title</button><button onclick="google.script.host.close()">Close</button>'
+      : '<p>No title differs.</p><button onclick="google.script.host.close()">Close</button>') +
+    (more ? '<p class="note">' + more + ' more TDoc(s) differ and are not shown here (the list is kept within one property); they appear once these are resolved.</p>' : '') +
+    '<div id="msg"></div><h4>Log</h4>' + (logRows ? '<table><tr><th>When (UTC)</th><th>TDoc</th><th>What</th><th>Before</th><th>After</th></tr>' + logRows + '</table>' : '<p>Empty.</p>') +
+    '<script>function go(action){var picked=[].slice.call(document.querySelectorAll(".pick:checked")).map(function(x){return x.value;});' +
+    'if(!picked.length){document.getElementById("msg").textContent="Choose at least one TDoc.";return;}document.getElementById("msg").textContent="Working…";' +
+    'google.script.run.withSuccessHandler(function(r){document.getElementById("msg").textContent=r;}).withFailureHandler(function(e){document.getElementById("msg").textContent="Failed: "+e.message;}).applyTitleReviewDecisions(action,picked);}</script>';
+}
+
+/**
+ * The dialog's choice for `numbers`: 'apply' writes the list title shown in
+ * the dialog, only where the report still shows the title the dialog showed;
+ * 'keep' records that the report keeps its title against that list title.
+ * Returns what was done, as text.
+ */
+function applyTitleReviewDecisions(action, numbers) {
+  assertNotTemplateMaster_();
+  return withDispositionLock_('Review Title Changes', function () {
+    const store = getReportStateStore_(null);
+    let pending = {};
+    try { pending = JSON.parse(store.getProperty(TITLE_SYNC_PENDING_KEY_) || '{}') || {}; } catch (e) { pending = {}; }
+    let log = [];
+    try { log = JSON.parse(store.getProperty(TITLE_SYNC_LOG_KEY_) || '[]') || []; } catch (e) { log = []; }
+    const body = currentReportDocument_().getBody();
+    const index = buildTdocTableIndex_(body.getTables());
+    const writes = {};
+    const changes = {};
+    const done = [];
+    const skipped = [];
+    const now = new Date().toISOString();
+    (numbers || []).forEach(function (n) {
+      const p = pending[n];
+      if (!p) { skipped.push(n + ' (no longer listed)'); return; }
+      const key = TITLE_SYNC_RECORD_PREFIX_ + n;
+      const record = titleSyncRecordOf_(store.getProperty(key));
+      if (action === 'keep') {
+        record.ack = titleSyncHash_(p.list);
+        record.pend = '';
+        writes[key] = titleSyncRecordText_(record);
+        delete pending[n];
+        log.unshift({ t: n, a: 'kept', o: p.cell, n: p.list, at: now, by: 'dialog' });
+        done.push(n);
+        return;
+      }
+      const table = lookupTdocTableInIndex_(index, n);
+      const cell = table ? titleCellOfTdocTable_(table) : null;
+      if (!cell) { skipped.push(n + ' (no TDoc table)'); return; }
+      const before = cell.getText();
+      if (titleSyncShort_(before) !== p.cell) { skipped.push(n + ' (its title changed since the update)'); return; }
+      if (/…$/.test(p.list)) { skipped.push(n + ' (the list title is too long to be taken from here; it is written by the next update)'); return; }
+      replaceTitleCellText_(cell, p.list);
+      changes[n] = { from: titleSyncNorm_(before), to: p.list };
+      writes[key] = titleSyncRecordText_({ cur: titleSyncHash_(p.list), prev: [titleSyncHash_(before)].concat(record.prev), ack: '', pend: '' });
+      delete pending[n];
+      log.unshift({ t: n, a: 'applied', o: p.cell, n: p.list, at: now, by: 'dialog' });
+      done.push(n);
+    });
+    const reg = applyTitlesToRegistrationTables_(body, changes);
+    writes[TITLE_SYNC_PENDING_KEY_] = titleSyncBoundedJson_(pending);
+    writes[TITLE_SYNC_LOG_KEY_] = titleSyncBoundedLog_(log);
+    writeTitleSyncState_(store, writes);
+    return (action === 'keep' ? 'Kept the report title of ' : 'Wrote the list title of ') + (done.length ? done.join(', ') : 'none') +
+      (action === 'apply' ? ' (' + reg.written + ' registration row(s))' : '') + (skipped.length ? '. Not done: ' + skipped.join('; ') : '') +
+      '. The summary tables follow at the next update.';
+  });
+}
+
+/**
+ * Whether the class lines of the summary are Heading 2 ('heading2', opt-in) or bold Normal text (the default, as in
+ * T-2026.10.34, so that older code reads the summary this release writes); from the report state.
+ */
+function dispositionClassHeadingsWanted_() {
+  try { return /^(heading ?2|h2)$/.test(String(getReportStateStore_(null).getProperty(DISPOSITION_CLASS_HEADINGS_KEY_) || '').trim().toLowerCase()); } catch (e) { return false; }
+}
+
+/** A heading's text takes the look of its named style: bold is cleared, not set to false (DocumentApp). */
+function clearDispositionHeadingBold_(p) {
+  try {
+    const attributes = {};
+    attributes[DocumentApp.Attribute.BOLD] = null;
+    p.setAttributes(attributes);
+  } catch (e) {
+    p.editAsText().setBold(false);
+  }
+}
+
+/** Pure: the line of a class of either form, or one an earlier candidate wrote: "<title> (N)". */
+function isDispositionClassLineText_(text) {
+  const t = String(text === null || text === undefined ? '' : text);
+  const titles = DISPOSITION_CLASSES_.map(function (c) { return c.title; }).concat(DISPOSITION_SUMMARY_EARLIER_TITLES_, PLENARY_DISPOSITION_CLASSES_.map(function (c) { return c.title; }));
+  return titles.some(function (title) { return t.length > title.length && t.slice(0, title.length) === title && /^ \(\d+\)$/.test(t.slice(title.length)); });
+}
+
+/** The look of a paragraph the summary writes (`k` its place; 0 the note): a class line Heading 2, the rest Normal, not bold. */
+function setDispositionSummaryParagraphLook_(p, text, k) {
+  const classLine = k > 0 && text !== DISPOSITION_SUMMARY_NONE_;
+  if (classLine && dispositionClassHeadingsWanted_()) {
+    p.setHeading(DocumentApp.ParagraphHeading.HEADING2);
+    clearDispositionHeadingBold_(p);
+    return;
+  }
+  p.setHeading(DocumentApp.ParagraphHeading.NORMAL);
+  // The line of a class is bold; the note and "None." are not.
+  p.editAsText().setBold(classLine);
+}
+
+/** A summary written before (DocumentApp): its class lines get the look of now, nothing else. Returns how many were changed. */
+function restyleDispositionClassLines_(body, section) {
+  if (!section) return 0;
+  const want = dispositionClassHeadingsWanted_() ? DocumentApp.ParagraphHeading.HEADING2 : DocumentApp.ParagraphHeading.NORMAL;
+  let changed = 0;
+  for (let i = section.start + 1; i < section.contentEnd; i++) {
+    const child = body.getChild(i);
+    if (child.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
+    const p = child.asParagraph();
+    if (!isDispositionClassLineText_(p.getText()) || p.getHeading() === want) continue;
+    p.setHeading(want);
+    if (want === DocumentApp.ParagraphHeading.NORMAL) p.editAsText().setBold(true); else clearDispositionHeadingBold_(p);
+    changed++;
+  }
+  return changed;
+}
+
+/** Pure: the requests that give the class lines of the summary in a read the look of now (Docs API); none when they have it. */
+function planDispositionClassHeadings_(content, section, withTab) {
+  const want = dispositionClassHeadingsWanted_() ? 'HEADING_2' : 'NORMAL_TEXT';
+  const out = [];
+  for (let i = section.start + 1; i < section.contentEnd; i++) {
+    const e = content[i];
+    if (!e || !e.paragraph) continue;
+    if (!isDispositionClassLineText_(plenaryDocsParagraphText_(e))) continue;
+    const style = (e.paragraph.paragraphStyle || {}).namedStyleType || 'NORMAL_TEXT';
+    if (style === want) continue;
+    out.push({ updateParagraphStyle: { range: withTab({ startIndex: e.startIndex, endIndex: e.endIndex }), paragraphStyle: { namedStyleType: want }, fields: 'namedStyleType' } });
+    const elements = e.paragraph.elements || [];
+    const end = elements.length ? elements[elements.length - 1].endIndex - 1 : e.endIndex - 1;
+    // A heading takes bold from its named style (the field cleared); a Normal class line is bold, as before.
+    if (end > e.startIndex) out.push({ updateTextStyle: { range: withTab({ startIndex: e.startIndex, endIndex: end }), textStyle: want === 'NORMAL_TEXT' ? { bold: true } : {}, fields: 'bold' } });
+  }
+  return out;
+}
+
+/** Pure: a heading of a read that is a class line of the summary (it does not end the summary). */
+function isDispositionClassHeadingOfContent_(e) {
+  return !!(e && e.paragraph) && isDispositionClassLineText_(plenaryDocsParagraphText_(e));
+}
+
+/**
+ * The update: true when the report has no paragraph or cell with the text of
+ * the summary heading -- then it has no summary, and no walk of the body is
+ * needed to know it (one DocumentApp call). False when it cannot be told.
+ */
+function dispositionSummaryAbsentInBody_(body) {
+  try {
+    return typeof body.findText === 'function' && body.findText(DISPOSITION_SUMMARY_HEADING_) === null;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** The existing-TDoc scan of an update without its snapshot: the numbers into `existing` and the index, from ONE read of each table. */
+function existingTdocScanOfTables_(tables, existing) {
+  const index = new Map();
+  tables.forEach(function (t) {
+    if (!isTDocTable_(t)) return;
+    const raw = String(safeCellText_(t, 0, 1) || '').trim();
+    if (raw) existing.add(raw);
+    const parsed = parseExactSA4DocumentId_(raw);
+    if (parsed.isValid) index.set(parsed.raw, t);
+  });
+  return index;
+}
+
+/** findStatusInDocTable_(): the number of rows read once; the cells of a row counted only for the label sought. The same result. */
+function findStatusRowOfTable_(table) {
+  const n = table.getNumRows();
+  for (let r = 0; r < n; r++) {
+    const row = table.getRow(r);
+    let k = '';
+    try { k = row.getCell(0).getText().trim().toLowerCase(); } catch (e) { continue; }
+    if (k !== 'tdoc status' && k !== 'status') continue;
+    if (row.getNumCells() < 2) continue;
+    const cell = row.getCell(1);
+    // After T-2026.10.29: the status part of a compact Status row (GOES TO PLENARY section).
+    return { cell: cell, value: statusPartOfCellText_(cell.getText()).trim() };
+  }
+  return null;
+}
+
+// ---- After the first real-document run (2026-11-25): an update killed at the 6-minute limit left no trace, and one
+// killed inside a revision move left the moved TDoc table twice (moveTableAfter_ inserts the copy, then removes the
+// original). The journal makes such an update visible to the next one, which repairs what can be repaired safely.
+
+/** Report state: the update that runs now ({ startedAt, stage }); removed at its end. Found at the start of the next update: that one did not end. */
+const UPDATE_RUN_KEY_ = 'UPDATE_RUN';
+/** Report state: an update that did not end, until an update completes: { startedAt, stage, detectedAt, removed, differing }. */
+/** Report state: the TDoc where the last update's TDoc loop stopped on its budget ({ tdoc, at }); the next starts there. */
+const UPDATE_TDOC_CURSOR_KEY_ = 'UPDATE_TDOC_CURSOR';
+const UPDATE_INTERRUPTED_KEY_ = 'UPDATE_INTERRUPTED';
+/**
+ * The time the TDoc loop (new TDoc tables, statuses) and the revision moves may take in one update, each on its own
+ * clock: with the TDoc list (up to about a minute) the update is past them by about 220 s, and the stages after them
+ * keep their own budgets on the update's clock (collectors 150 s, revisions 215 s, formatting 240 s, summary 285 s).
+ */
+const REPORT_UPDATE_TDOCS_LOOP_MS_ = 100000;
+const REPORT_UPDATE_MOVES_MS_ = 60000;
+
+/** The clock of these stage budgets (replaced in the tests). */
+function updateBudgetNow_() {
+  return Date.now();
+}
+/** The journal of the update that runs in this execution, or null. */
+let UPDATE_JOURNAL_ = null;
+
+/**
+ * The start of an update (before anything in the document is changed): an UPDATE_RUN left by an update that did not
+ * end is recorded as UPDATE_INTERRUPTED (and logged); then this update's own UPDATE_RUN. Returns the interruption
+ * known (null when none). Never throws: without its properties the update runs as before, without a journal.
+ */
+function updateJournalStart_(context) {
+  perfStagesStart_();
+  UPDATE_JOURNAL_ = { store: null, interrupted: null, stage: 'start', tdocsDeferred: false, movesDeferred: false, tdocsStartedAt: null, movesStartedAt: null,
+    budgetStartedAt: updateBudgetNow_(), startedAtIso: new Date().toISOString(), stages: [], revisionsDeferred: false, revisionsCompleted: false };
+  try {
+    const store = getReportStateStore_(context);
+    let interrupted = null;
+    try { interrupted = JSON.parse(store.getProperty(UPDATE_INTERRUPTED_KEY_) || 'null'); } catch (e) { interrupted = null; }
+    const raw = store.getProperty(UPDATE_RUN_KEY_);
+    if (raw) {
+      let previous = {};
+      try { previous = JSON.parse(raw) || {}; } catch (e) { previous = {}; }
+      interrupted = { startedAt: String(previous.startedAt || ''), stage: String(previous.stage || ''), detectedAt: new Date().toISOString(), removed: [], differing: [],
+        elapsedMs: Number(previous.elapsedMs) || 0, stages: Array.isArray(previous.stages) ? previous.stages.slice(-UPDATE_JOURNAL_STAGES_KEPT_) : [] };
+      store.setProperty(UPDATE_INTERRUPTED_KEY_, JSON.stringify(interrupted));
+      Logger.log('Update journal: the update started ' + interrupted.startedAt + ' did not end (it was stopped during "' + interrupted.stage +
+        '", e.g. at the 6-minute limit). This update checks the report for what it may have left.');
+    }
+    store.setProperty(UPDATE_RUN_KEY_, JSON.stringify({ startedAt: UPDATE_JOURNAL_.startedAtIso, stage: 'start', elapsedMs: 0, stages: [] }));
+    UPDATE_JOURNAL_.store = store;
+    UPDATE_JOURNAL_.interrupted = interrupted;
+  } catch (e) {
+    Logger.log('Update journal: not kept (' + e.message + ').');
+  }
+  return UPDATE_JOURNAL_.interrupted;
+}
+
+/**
+ * The stage the running update has reached (perfTimed_() labels, the network requests); kept in UPDATE_RUN with the
+ * time since the start and the last stages with theirs -- an update stopped from outside shows where its time went.
+ * Never throws.
+ */
+function updateJournalStage_(stage) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || j.stage === stage) return;
+  j.stage = stage;
+  const at = updateElapsedMs_();
+  j.stages.push({ stage: String(stage).slice(0, 80), ms: at });
+  if (j.stages.length > UPDATE_JOURNAL_STAGES_KEPT_) j.stages = j.stages.slice(-UPDATE_JOURNAL_STAGES_KEPT_);
+  if (!j.store) return;
+  try { j.store.setProperty(UPDATE_RUN_KEY_, JSON.stringify({ startedAt: j.startedAtIso, stage: String(stage).slice(0, 120), elapsedMs: at, stages: j.stages })); } catch (e) { /* the journal is a help only */ }
+}
+
+/** Pure: the text of a table, row by row and cell by cell (two tables with the same key have the same content). */
+function tdocTableContentKey_(table) {
+  const rows = [];
+  for (let r = 0; r < table.getNumRows(); r++) {
+    const row = table.getRow(r);
+    const cells = [];
+    for (let c = 0; c < row.getNumCells(); c++) cells.push(row.getCell(c).getText());
+    rows.push(cells.join('\u241F'));
+  }
+  return rows.join('\u241E');
+}
+
+/**
+ * After an interrupted update only: a TDoc table that is in the report more than once with IDENTICAL content keeps
+ * one (the first); one with different content is not touched and is named (someone may have typed in either). The
+ * result is kept in UPDATE_INTERRUPTED and logged. A move interrupted by the time limit leaves exactly such a copy.
+ */
+function repairAfterInterruptedUpdate_(body, context) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || !j.interrupted) return null;
+  const groups = {};
+  body.getTables().forEach(function (t) {
+    if (!isTDocTable_(t)) return;
+    const parsed = parseExactSA4DocumentId_(safeCellText_(t, 0, 1));
+    if (parsed.isValid) (groups[parsed.raw] = groups[parsed.raw] || []).push(t);
+  });
+  const removed = [];
+  const differing = [];
+  Object.keys(groups).sort().forEach(function (n) {
+    const tables = groups[n];
+    if (tables.length < 2) return;
+    const first = tdocTableContentKey_(tables[0]);
+    if (tables.slice(1).every(function (t) { return tdocTableContentKey_(t) === first; })) {
+      tables.slice(1).forEach(function (t) { removeTableWithItsSeparator_(body, t); });
+      removed.push(n + (tables.length > 2 ? ' (' + (tables.length - 1) + ' copies)' : ''));
+    } else {
+      differing.push(n);
+    }
+  });
+  j.interrupted.removed = removed;
+  j.interrupted.differing = differing;
+  // Tables removed: the positions of the update's read are stale.
+  if (removed.length) updateStructureChanged_();
+  // What this update read of the report before the repair (its snapshot) no longer matches it: the update says it is
+  // in part, and the next update -- reading the repaired report -- completes it and closes the record.
+  if (removed.length) deferReportUpdateStage_('the report after the repair of the interrupted update (the next update completes it)');
+  try { if (j.store) j.store.setProperty(UPDATE_INTERRUPTED_KEY_, JSON.stringify(j.interrupted)); } catch (e) { /* logged below anyway */ }
+  Logger.log('Update journal: after the interrupted update, ' + (removed.length ? 'TDoc tables that were there twice with the same content, one removed: ' + removed.join(', ') : 'no TDoc table twice with the same content') +
+    (differing.length ? '; TDoc tables more than once with DIFFERENT content, not changed -- check them: ' + differing.join(', ') : '') + '.');
+  return { removed: removed, differing: differing };
+}
+
+/**
+ * The order of the TDoc loop: from the TDoc where the last update stopped on its budget, to the end, then from the
+ * start -- so that every TDoc is reached even when one update cannot do them all (a loop that always started at the
+ * top would never reach the last ones). New TDocs keep their order: those before the cursor were inserted already.
+ * Only the loop's order: the list itself, used by the stages after it, is not changed.
+ */
+function tdocLoopOrder_(allTdocs) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || !j.store) return allTdocs;
+  let cursor = null;
+  try { cursor = JSON.parse(j.store.getProperty(UPDATE_TDOC_CURSOR_KEY_) || 'null'); } catch (e) { cursor = null; }
+  if (!cursor || !cursor.tdoc) return allTdocs;
+  const at = allTdocs.findIndex(function (t) { return String(t.row[t.tdocCol] || '').trim() === cursor.tdoc; });
+  if (at <= 0) return allTdocs;
+  Logger.log('Update: the TDoc loop goes on at ' + cursor.tdoc + ' (where the last update stopped on its time budget).');
+  return allTdocs.slice(at).concat(allTdocs.slice(0, at));
+}
+
+/** The TDoc loop of the update: past its time budget (its own clock), the rest is left to the next update (said once). */
+function tdocLoopOverBudget_(tdocNumber) {
+  const j = UPDATE_JOURNAL_;
+  if (!j) return false;
+  if (j.tdocsDeferred) return true;
+  const now = updateBudgetNow_();
+  if (j.tdocsStartedAt === null) j.tdocsStartedAt = now;
+  // Its own 100 s, and no TDoc started later than 170 s into the update (one clock for the whole update).
+  if (now - j.tdocsStartedAt <= REPORT_UPDATE_TDOCS_LOOP_MS_ && updateElapsedMs_() <= UPDATE_TDOC_LOOP_LATEST_MS_) return false;
+  j.tdocsDeferred = true;
+  try { if (j.store) j.store.setProperty(UPDATE_TDOC_CURSOR_KEY_, JSON.stringify({ tdoc: tdocNumber, at: new Date().toISOString() })); } catch (e) { /* the next update starts at the top */ }
+  deferReportUpdateStage_('TDoc tables from ' + tdocNumber + ' on (new TDocs and statuses)');
+  return true;
+}
+
+/**
+ * The revision pairs of the update (rearrangeRevisionTables_(): the "Revised to" disposition, the in-place check, the
+ * move): past their time budget (their own clock, from the first pair), the rest is left to the next update (said once).
+ */
+function revisionMovesOverBudget_() {
+  const j = UPDATE_JOURNAL_;
+  if (!j) return false;
+  if (j.movesDeferred) return true;
+  const now = updateBudgetNow_();
+  if (j.movesStartedAt === null) j.movesStartedAt = now;
+  // Their own 60 s, and no pair started later than 200 s into the update.
+  if (now - j.movesStartedAt <= REPORT_UPDATE_MOVES_MS_ && updateElapsedMs_() <= UPDATE_MOVES_LATEST_MS_) return false;
+  j.movesDeferred = true;
+  deferReportUpdateStage_('revision placement');
+  return true;
+}
+
+/**
+ * The end of an update (its finally): UPDATE_RUN removed; an interruption is named in the result, and closed when this
+ * update completed (not in part, no TDoc table left with different copies). Never throws.
+ */
+function updateJournalEnd_(result) {
+  const j = UPDATE_JOURNAL_;
+  UPDATE_JOURNAL_ = null;
+  if (!j || !j.store) return;
+  try {
+    j.store.deleteProperty(UPDATE_RUN_KEY_);
+    // A whole pass of the TDoc loop: the next one starts at the top again.
+    if (j.tdocsStartedAt !== null && !j.tdocsDeferred) j.store.deleteProperty(UPDATE_TDOC_CURSOR_KEY_);
+    // A whole pass of the revisions: theirs too.
+    if (j.revisionsCompleted && !j.revisionsDeferred) j.store.deleteProperty(UPDATE_REVISIONS_CURSOR_KEY_);
+    // A whole pass of the revision pairs: theirs too.
+    if (j.pairsCompleted && !j.movesDeferred) j.store.deleteProperty(UPDATE_PAIRS_CURSOR_KEY_);
+    if (!j.interrupted) return;
+    if (result) result.interrupted = { startedAt: j.interrupted.startedAt, stage: j.interrupted.stage, elapsedMs: j.interrupted.elapsedMs || 0, removed: j.interrupted.removed || [], differing: j.interrupted.differing || [] };
+    const complete = !!result && result.success !== false && !(result.incomplete && result.incomplete.length) && !(j.interrupted.differing || []).length;
+    if (complete) {
+      j.store.deleteProperty(UPDATE_INTERRUPTED_KEY_);
+      Logger.log('Update journal: this update completed; the interrupted update of ' + j.interrupted.startedAt + ' is closed.');
+    }
+  } catch (e) {
+    Logger.log('Update journal: ' + e.message);
+  }
+}
+
+// --- One clock for the whole update (after the second real-document run, 2026-11-26: an update of the 140-TDoc
+// main copy took 212 s, the next one ran into the 6-minute limit). The stage budgets above each have their own clock;
+// these limits are on the update's clock (from its journal), so that the update ends -- complete, or in part with the
+// rest left to the next one -- by about 300 s, never at the limit. A network request cannot be stopped once it runs
+// (UrlFetchApp has no time-out of its own): one is not started when it could not end in time.
+const UPDATE_TOTAL_BUDGET_MS_ = 300000;
+const UPDATE_FETCH_RESERVE_MS_ = 60000;
+const UPDATE_FINISH_RESERVE_MS_ = 45000;
+const UPDATE_TDOC_LOOP_LATEST_MS_ = 170000;
+const UPDATE_MOVES_LATEST_MS_ = 200000;
+const UPDATE_LATE_STAGES_LATEST_MS_ = UPDATE_TOTAL_BUDGET_MS_ - UPDATE_FINISH_RESERVE_MS_;
+const UPDATE_JOURNAL_STAGES_KEPT_ = 40;
+const UPDATE_REVISIONS_CURSOR_KEY_ = 'UPDATE_REVISIONS_CURSOR';
+
+/** How long the update of this execution has run on the clock of its budgets, in ms (0 outside an update). */
+function updateElapsedMs_() {
+  const j = UPDATE_JOURNAL_;
+  return j && typeof j.budgetStartedAt === 'number' ? updateBudgetNow_() - j.budgetStartedAt : 0;
+}
+
+/**
+ * Before a network request of an update (safeFetch_()): it is recorded as the update's stage; past the time a
+ * request may still start (the budget less a request's minute and the end's reserve: 195 s), it is not made -- an
+ * error marked updateDeferral is thrown, so that the collector that asked for it stops before it writes anything
+ * (its cells are not rewritten from a part of the messages or listings) and is left to the next update.
+ * Outside an update: nothing.
+ */
+function updateNetworkGuard_(label) {
+  const j = UPDATE_JOURNAL_;
+  if (!j) return;
+  updateJournalStage_('network: ' + String(label || 'request'));
+  const at = updateElapsedMs_();
+  if (at + UPDATE_FETCH_RESERVE_MS_ + UPDATE_FINISH_RESERVE_MS_ <= UPDATE_TOTAL_BUDGET_MS_) return;
+  const e = new Error('no network request ' + Math.round(at / 1000) + ' s into the update (' + (label || 'request') + ')');
+  e.updateDeferral = true;
+  throw e;
+}
+
+/** A collector stopped by updateNetworkGuard_(): its stage left to the next update (true); any other error: false. */
+function updateDeferralCaught_(e, stage) {
+  if (!e || !e.updateDeferral) return false;
+  deferReportUpdateStage_(stage + ' (' + e.message + ')');
+  return true;
+}
+
+/**
+ * The stages after the collectors that the next update does again anyway (the revision relationships, the Goes to
+ * Plenary data, the Disposition Summary, Undisposed Documents): not started later than 255 s into the update, so that
+ * the end (the status dropdowns, the journal) has its reserve. True when they may run.
+ */
+function updateLateStagesMayStart_() {
+  if (!UPDATE_JOURNAL_ || updateElapsedMs_() <= UPDATE_LATE_STAGES_LATEST_MS_) return true;
+  deferReportUpdateStage_('the Goes to Plenary data, the Disposition Summary and Undisposed Documents');
+  return false;
+}
+
+/**
+ * The order of the revisions of an update: from the TDoc where the last update stopped them, to the end, then from
+ * the start (as the TDoc loop, tdocLoopOrder_()): a pass cut by the time always at the same place would never reach
+ * the last TDocs. `order`: TDoc numbers. Outside an update or without a cursor: unchanged.
+ */
+function revisionsLoopOrder_(order) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || !j.store) return order;
+  let cursor = null;
+  try { cursor = JSON.parse(j.store.getProperty(UPDATE_REVISIONS_CURSOR_KEY_) || 'null'); } catch (e) { cursor = null; }
+  const at = cursor && cursor.tdoc ? order.indexOf(cursor.tdoc) : -1;
+  if (at <= 0) return order;
+  Logger.log('Update: the revisions go on at ' + cursor.tdoc + ' (where the last update stopped them on its time).');
+  return order.slice(at).concat(order.slice(0, at));
+}
+
+/** The revisions of this update stopped by the time before `tdoc`: the next update starts there. */
+function revisionsLoopStopped_(tdoc) {
+  const j = UPDATE_JOURNAL_;
+  if (!j) return;
+  j.revisionsDeferred = true;
+  try { if (j.store) j.store.setProperty(UPDATE_REVISIONS_CURSOR_KEY_, JSON.stringify({ tdoc: tdoc, at: new Date().toISOString() })); } catch (e) { /* the next update starts at the top */ }
+}
+
+/** The revisions of this update went through every TDoc: the cursor is removed at its end. */
+function revisionsLoopCompleted_() {
+  if (UPDATE_JOURNAL_ && !UPDATE_JOURNAL_.revisionsDeferred) UPDATE_JOURNAL_.revisionsCompleted = true;
+}
+
+// --- The revision pairs (after Run 5, 2026-11-26: the third A update of the 140-TDoc main copy spent more than 200 s
+// in rearrangeRevisionTables_ and ran into the 6-minute limit; the budget stopped only the moves, and every pair's
+// disposition and position checks went on). Now the whole pair is within the time, the rest resumes at the next
+// unprocessed pair, and the in-place check comes from the update's Docs API read while that read still shows the
+// report's structure.
+const UPDATE_PAIRS_CURSOR_KEY_ = 'UPDATE_PAIRS_CURSOR';
+
+/**
+ * The order of the revision pairs of an update (their originals, orderRevisionChains_()): from the pair where the last
+ * update stopped, to the end, then from the start. Outside an update or without a cursor: unchanged.
+ */
+function revisionPairsOrder_(parents, map) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || !j.store) return parents;
+  let cursor = null;
+  try { cursor = JSON.parse(j.store.getProperty(UPDATE_PAIRS_CURSOR_KEY_) || 'null'); } catch (e) { cursor = null; }
+  let at = cursor && cursor.parent ? parents.indexOf(cursor.parent) : -1;
+  // From the start of its chain (orderRevisionChains_(): A->B before B->C), so that a chain is never split.
+  while (map && at > 0 && map[parents[at - 1]] === parents[at]) at--;
+  if (at <= 0) return parents;
+  Logger.log('Update: the revision pairs go on at ' + parents[at] + ' (where the last update stopped them on its time).');
+  return parents.slice(at).concat(parents.slice(0, at));
+}
+
+/**
+ * Before a pair, and before its move: past the pairs' budget (revisionMovesOverBudget_()), the pair of `parent` is
+ * the next one to do -- kept as the cursor (the pairs before it were done), and the loop stops. True: stop.
+ */
+function revisionPairsStop_(parent) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || !revisionMovesOverBudget_()) return false;
+  if (!j.pairsCursorKept) {
+    j.pairsCursorKept = true;
+    try { if (j.store) j.store.setProperty(UPDATE_PAIRS_CURSOR_KEY_, JSON.stringify({ parent: parent, at: new Date().toISOString() })); } catch (e) { /* the next update starts at the top */ }
+  }
+  return true;
+}
+
+/** The pairs of this update went through to the end (no stop): the cursor is removed at its end. */
+function revisionPairsPassEnd_() {
+  const j = UPDATE_JOURNAL_;
+  if (j && !j.movesDeferred) j.pairsCompleted = true;
+}
+
+/** The structure of the report changed in this update (a move, sections moved): its Docs API read no longer shows the positions. */
+function updateStructureChanged_() {
+  if (UPDATE_JOURNAL_) UPDATE_JOURNAL_.structureChanged = true;
+}
+
+/** A table was moved by the revision pairs: the positions of the read are stale from here on. */
+function revisionPairMoved_() {
+  updateStructureChanged_();
+}
+
+/**
+ * Whether the update's Docs API read shows the table of `child` directly below that of `parent` (only empty
+ * paragraphs between) -- the in-place check of moveTableAfter_() without asking the document for positions. Only
+ * while the read still is the report's structure: no move or section repair in this update, and as many body
+ * elements as the read has (an insertion or removal changes that). Otherwise, or with any doubt (a table twice, a
+ * section break between, a table not in the read): false, and moveTableAfter_() checks the document itself.
+ */
+function revisionPairInPlaceBySnapshot_(body, parent, child) {
+  const j = UPDATE_JOURNAL_;
+  if (!j || j.structureChanged) return false;
+  const snap = reportRunSnapshot_();
+  if (!snap || !snap.byNumber || !snap.content) return false;
+  const p = parseExactSA4DocumentId_(String(parent || '').trim());
+  const c = parseExactSA4DocumentId_(String(child || '').trim());
+  if (!p.isValid || !c.isValid) return false;
+  const a = snap.byNumber[p.raw], b = snap.byNumber[c.raw];
+  if (!a || !b || (snap.duplicates && (snap.duplicates[p.raw] || snap.duplicates[c.raw]))) return false;
+  if (j.snapshotElements === undefined) {
+    j.snapshotElements = snap.content.filter(function (e) { return !e.sectionBreak; }).length;
+    try { j.bodyElements = body.getNumChildren(); } catch (e) { j.bodyElements = -1; }
+  }
+  if (j.snapshotElements !== j.bodyElements) return false;
+  if (b.index <= a.index) return false;
+  for (let i = a.index + 1; i < b.index; i++) {
+    // An empty paragraph as isEmptyBodyParagraph_() takes it: Normal text, not a list item, no text, no object.
+    const e = snap.content[i];
+    if (!e || !e.paragraph) return false;
+    const para = e.paragraph;
+    const style = (para.paragraphStyle && para.paragraphStyle.namedStyleType) || 'NORMAL_TEXT';
+    if (style !== 'NORMAL_TEXT' || para.bullet || (para.positionedObjectIds && para.positionedObjectIds.length)) return false;
+    const els = para.elements || [];
+    if (!els.every(function (x) { return x.textRun && /^\n?$/.test(String(x.textRun.content || '')); })) return false;
+  }
+  return true;
+}
+
+// --- Every stage of the update on one timeline (after the sixth real-document run, 2026-11-26: an update of the
+// 140-TDoc main copy took 347 s, of which about 95 s were in timed stages -- where the rest went could not be seen).
+// Diagnostics only: nothing here changes what the update does, its time budgets or the report. The timeline is kept
+// for the execution; of it only the end of a stage is written, in the journal's record of that stage, with the
+// journal's next stage (no write of its own), so that an update stopped from outside still shows its last stages.
+
+/** The stages of this update in the order they ended: { stage, start, ms, depth } (start: ms from the update's start; depth 0: a stage of the update itself). */
+var PERF_STAGES_ = [];
+var PERF_STAGE_DEPTH_ = 0;
+var PERF_STAGES_STARTED_AT_ = 0;
+/** At most this many nested stages on a timeline (an update has about 40 stages in all). */
+const PERF_STAGES_KEPT_ = 300;
+
+/** The start of an update's timeline (from updateJournalStart_()). */
+function perfStagesStart_() {
+  PERF_STAGES_.length = 0;
+  PERF_STAGE_DEPTH_ = 0;
+  PERF_STAGES_STARTED_AT_ = Date.now();
+}
+
+/** perfTimed_(): a stage starts; its depth (0: none of the timed stages runs; more: nested in one). */
+function perfStageEnter_() {
+  return PERF_STAGE_DEPTH_++;
+}
+
+/**
+ * perfTimed_(): a stage ended (also by an error). On the timeline with its depth, so that the time of a nested stage
+ * is not counted twice; its end in the journal's record of the stage. Never throws.
+ */
+function perfStageLeave_(label, start, ms, depth) {
+  PERF_STAGE_DEPTH_ = depth;
+  try {
+    // A stage of the update itself is always kept (else the summary would take its time for untimed); nested ones up to the cap.
+    if (depth === 0 || PERF_STAGES_.length < PERF_STAGES_KEPT_) {
+      PERF_STAGES_.push({ stage: String(label).trim().slice(0, 120), start: PERF_STAGES_STARTED_AT_ ? start - PERF_STAGES_STARTED_AT_ : 0, ms: ms, depth: depth });
+    }
+    const j = UPDATE_JOURNAL_;
+    if (!j) return;
+    const name = String(label).slice(0, 80);
+    for (let i = j.stages.length - 1; i >= 0; i--) {
+      if (j.stages[i].stage !== name) continue;
+      if (j.stages[i].end === undefined) j.stages[i].end = updateElapsedMs_();
+      break;
+    }
+  } catch (e) { /* the timeline is a help only */ }
+}
+
+/**
+ * The timeline of this update: its total (TOTAL continuousUpdate, once it is known), the time in its own stages
+ * (depth 0, each counted once), the time outside every timed stage, and its stages of depth 0, slowest first.
+ */
+function perfStageSummary_() {
+  const total = PERF_TIMINGS_['TOTAL continuousUpdate'];
+  const top = PERF_STAGES_.filter(function (s) { return s.depth === 0; });
+  const timed = top.reduce(function (a, s) { return a + s.ms; }, 0);
+  return { totalMs: typeof total === 'number' ? total : null, timedMs: timed, untimedMs: typeof total === 'number' ? total - timed : null, stages: PERF_STAGES_.length,
+    slowest: top.slice().sort(function (a, b) { return b.ms - a.ms; }).slice(0, 8).map(function (s) { return { stage: s.stage, start: s.start, ms: s.ms }; }) };
+}
+
+/** The end of an update (continuousUpdateCore_()'s finally): the timeline in one [PERF] line. Never throws. */
+function perfStageTimelineLog_() {
+  try {
+    const s = perfStageSummary_();
+    Logger.log('[PERF] stage timeline: ' + s.timedMs + ' of ' + s.totalMs + ' ms in the timed stages, ' + s.untimedMs + ' ms outside them; the slowest: ' +
+      s.slowest.map(function (x) { return x.stage + ' ' + x.ms + ' ms (at ' + x.start + ' ms)'; }).join('; '));
+  } catch (e) { /* the timeline is a help only */ }
+}
+
+// --- The Disposition Summary within the update's time (after the seventh real-document run, 2026-11-27: the summary
+// of the 140-TDoc main copy took 109 s of an update of 326 s, started at 216 s, after the other stages had already been
+// left to the next update). It reads the whole report and every update writes it again, so an update that has run
+// past UPDATE_DISPOSITION_SUMMARY_LATEST_MS_ (the limit of the TDoc loop) leaves it to the next one: the update says it
+// is in part, and the summary is not changed. A report with Goes to Plenary writes its summary at the end of the update,
+// with its own limit (unchanged). Outside an update nothing is left.
+const UPDATE_DISPOSITION_SUMMARY_LATEST_MS_ = UPDATE_TDOC_LOOP_LATEST_MS_;
+
+/** True, with the summary left to the next update, when the update of this execution has run past the summary's limit. */
+function dispositionSummaryLeftForTime_() {
+  if (!UPDATE_JOURNAL_ || updateElapsedMs_() <= UPDATE_DISPOSITION_SUMMARY_LATEST_MS_) return false;
+  deferReportUpdateStage_('Disposition Summary');
+  return true;
+}
+
+// --- The Disposition Summary from the update's Docs API read (after the final real-document run, 2026-11-27: the
+// summary read the 140 TDoc tables of the main copy cell by cell through DocumentApp, in 15 s to more than 223 s on the
+// same unchanged document; the second update ran into the 6-minute limit inside it). The update has read the report
+// once through the Docs API already (reportRunSnapshot_(), shared with Undisposed Documents): the scope, the statuses
+// and the summary as it stands are taken from that read, with the helpers of Goes to Plenary. The read is the saved
+// report as the update started: what this update wrote (new TDoc tables and registrations, statuses and titles from the
+// list) is in the summary from the next update on, as in Undisposed Documents (decision of 2026-11-27). A TDoc in two
+// tables is read from each table's own dropdown, so differing values are a conflict (DocumentApp cannot read a dropdown
+// and gave every table of a TDoc the value of its first). A summary that already says this is not touched (its class
+// lines restyled only where the read shows they need it); one that changes is written by renderDispositionSummary_(),
+// which finds the section in the body itself -- never at a position of the read. Without the read (text statuses, no
+// Docs API, a failed read): through DocumentApp as before. The menu item and Goes to Plenary do not come here.
+
+/** The update's Docs API read for the summary: { snap, section } (section null when the read has no summary), or null without a read. */
+function dispositionSummaryRunRead_() {
+  const snap = reportRunSnapshot_();
+  if (!snap || !snap.tables || !snap.content) return null;
+  return { snap: snap, section: plenarySummarySectionOfContent_(snap.content) };
+}
+
+/**
+ * Pure: the TDoc tables of a read (plenaryDocsTables_()) as the summary reads them through DocumentApp: the Status is
+ * the text typed in its cell when it has any, else the value selected in its dropdown (readTdocStatus_()); the link is
+ * the one on the TDoc number (tdocCellLinkUrl_()), not the first of the cell ("X (revision of Y)" links Y). Copies; the
+ * read itself is not changed (Undisposed Documents and Goes to Plenary read it as before).
+ */
+function dispositionSummaryTablesOfRead_(tables) {
+  return (tables || []).map(function (t) {
+    if (!t.number) return t;
+    const e = t.statusEntry;
+    // findCellText_() on the read: the row labelled "Status" (or "Status:"), its paragraphs joined by line ends.
+    const typed = statusPartOfCellText_(docsRowCellText_(t.rows, 'Status')).trim();
+    const status = typed || (e && e.kind === 'dropdown' ? String(e.displayValue || '').trim() : '');
+    const head = ((t.rows[0] || {}).tableCells || [])[1];
+    const values = Object.assign({}, t.values, { title: docsRowCellText_(t.rows, 'Title'), source: docsRowCellText_(t.rows, 'Source'), 'agenda item': docsRowCellText_(t.rows, 'Agenda Item') });
+    return Object.assign({}, t, { values: values, statusEntry: { kind: 'text', text: status }, link: docsCellLinkAtText_(head, t.number) });
+  });
+}
+
+/** Pure: findCellText_() on the rows of a read -- the second cell of the first row of two or more cells labelled `label` (or "label:"), its paragraphs joined by line ends as getText() joins them, trimmed; '' without one. */
+function docsRowCellText_(rows, label) {
+  const want = String(label).toLowerCase();
+  const textOf = function (cell) {
+    return ((cell && cell.content) || []).map(function (block) {
+      return ((block.paragraph && block.paragraph.elements) || []).map(function (el) { return el.textRun ? String(el.textRun.content || '') : ''; }).join('').replace(/\n$/, '');
+    }).join('\n');
+  };
+  for (let r = 0; r < (rows || []).length; r++) {
+    const cells = rows[r].tableCells || [];
+    if (cells.length < 2) continue;
+    const key = textOf(cells[0]).trim().toLowerCase();
+    if (key === want || key === want + ':') return textOf(cells[1]).trim();
+  }
+  return '';
+}
+
+/** Pure: the link at the first place of `text` in a Docs API cell (at its start when it is not there), or '' -- tdocCellLinkUrl_() on a read. */
+function docsCellLinkAtText_(cell, text) {
+  const runs = [];
+  let all = '';
+  ((cell && cell.content) || []).forEach(function (block, b) {
+    if (b > 0) all += '\n';
+    ((block.paragraph && block.paragraph.elements) || []).forEach(function (el) {
+      if (!el.textRun) return;
+      const content = String(el.textRun.content || '').replace(/\n$/, '');
+      runs.push({ from: all.length, to: all.length + content.length, url: (el.textRun.textStyle && el.textRun.textStyle.link && el.textRun.textStyle.link.url) || '' });
+      all += content;
+    });
+  });
+  const at = Math.max(0, all.indexOf(String(text || '')));
+  const run = runs.filter(function (r) { return at >= r.from && at < r.to; })[0];
+  return run ? run.url : '';
+}
+
+/** writeDispositionSummary_() from the update's read (`run` of dispositionSummaryRunRead_(), with a section): the same states, read and model. */
+function writeDispositionSummaryFromRunRead_(body, run) {
+  const snap = run.snap;
+  // The Status and the link as DocumentApp reads them (readTdocStatus_(), tdocCellLinkUrl_()).
+  const shared = undisposedReadOfContent_(dispositionSummaryTablesOfRead_(snap.tables), snap.content);
+  if (!shared) {
+    const scope = plenaryScopeOfTables_(snap.tables);
+    return { state: 'no-scope', error: scope.error || 'the TDocs of this meeting are not known', read: { entries: [], unreadable: [], otherMeetings: [] }, model: buildDispositionSummaryModel_([]), foreign: [] };
+  }
+  const read = shared.read;
+  // The same read gives the Undisposed Documents section of this update.
+  rememberDispositionReadForUndisposed_(shared.scope, read);
+  if (!read.entries.length && read.otherMeetings.length) {
+    return { state: 'no-scope', error: 'none of the ' + read.otherMeetings.length + ' TDocs of the report\'s TDoc tables is registered in this report (' +
+      Object.keys(shared.scope.numbers).length + ' TDocs in its Registration of Documents table): it does not describe these TDoc tables', read: read, model: buildDispositionSummaryModel_([]), foreign: [] };
+  }
+  const model = buildDispositionSummaryModel_(read.entries);
+  if (run.section.foreign.length) return { state: 'refused', read: read, model: model, foreign: run.section.foreign };
+  if (JSON.stringify(plenarySummaryContentOfContent_(snap.content, run.section)) === JSON.stringify(dispositionSummaryContent_(model))) {
+    const restyle = planDispositionClassHeadings_(snap.content, run.section, function (range) { return range; }).length > 0;
+    return { state: 'unchanged', read: read, model: model, foreign: [], restyled: restyle ? restyleDispositionClassLines_(body, findDispositionSummarySection_(body)) : 0 };
+  }
+  const rendered = renderDispositionSummary_(body, model);
+  return { state: rendered.state, read: read, model: model, foreign: rendered.foreign || [] };
+}
+
+// =========================================================
+// END OF ISSUE 28 A
+// =========================================================
