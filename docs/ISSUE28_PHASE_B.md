@@ -58,7 +58,7 @@ rapporteur closes the record in the dialog ("Close a record without a transfer")
 | `cancelled` | the record was made by mistake or is no longer wanted |
 
 A reason of at least 10 characters is required. The record keeps `resolution: { outcome, reason, by, at, before }`
-(`by` the e-mail Apps Script gives for the user, else `dialog`; `before` the state and reason it was closed from) and the
+(`by` the e-mail Apps Script gives for the user, else `dialog` -- best effort: the manifest has no `userinfo.email` scope, so in production it is normally `dialog`; when an e-mail is returned it is stored in the document properties, visible to the report's editors; `before` the state and reason it was closed from) and the
 log gets an entry with the same. Such a record no longer blocks: Close Report lists it under **Information** with outcome,
 reason, who and when (`appendProvisionalRevisionInformation_`, a hook after the classification). It is never transferred
 afterwards, even if a revision is registered later (test F2). Nothing is written into the document by closing a record.
@@ -77,7 +77,9 @@ None: the feature starts empty. Old reports are unaffected until the rapporteur 
 
 ## Rollback
 Code rollback is safe at any time: older code ignores `PROVREV_*`. Records waiting at that moment are simply not
-transferred (set those revisions by hand); transfers already made stay as written Status values.
+transferred (set those revisions by hand); transfers already made stay as written Status values. **Before a rollback,
+list the records that are pending, in conflict or waiting for an undo** (Revision Expected…): older code does not block
+Close Report on them and never carries out a pending undo.
 
 ## Tests
 `tests/i28b-provisional-revisions.test.js` (A–H): validation incl. `r01` names; every decision of the pure function;
