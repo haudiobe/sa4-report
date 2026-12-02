@@ -108,3 +108,21 @@ records; ledger.
 | 8 | Undo offered where nothing was written; the agenda item not restored | **Fixed:** Undo only when this code wrote the Status; the agenda item it wrote is removed on undo. The original stays "revised" (as the list says) |
 | 9 | An expected number anywhere in the chain is accepted (B expected, A→B→C written to C) | By design: the decision belongs to the newest revision; documented here |
 | 10 | Close Report reads the state of the last update | Messages now say "as of the last update … run an update" |
+
+## Focused tests on the real SA4#138 list (2026-12-02) and what changed
+
+`tests/i28b-focused-60780.test.js` runs the real build and update on 6G, MBS and Liaison reports made from the frozen
+SA4#138 list of 2026-12-01 (`tests/fixtures/tdoc-list-60780/`, SHA-256 checked): waiting, registration and transfer
+exactly once, conflicts (a revision decided before the transfer; a real original with two revisions), cancel and undo,
+several real pairs and a chain in one update with Goes to Plenary, a revision never registered (closed, information
+in Close Report), and a rollback to phase A and to T-2026.10.33 (records ignored, nothing damaged). 56 checks.
+
+Two messages were misleading; the outcomes were safe (wait or conflict, nothing written). Fixed in the wording only:
+
+| # | Finding | Now |
+|---|---|---|
+| 1 | A revision registered under an agenda item outside the report (real: S4-261990 -> S4-262424 at 16.7 in a 6G report) was reported as "not registered yet"; the record waits until closed by hand, as every record whose revision the report never shows | "...it is not among the TDocs of the agenda items of this report (not registered yet, or registered under another agenda item: then close the record)" |
+| 2 | A revision already decided before the transfer -- also one withdrawn by 3GU (real: S4-262471) -- was said to be "decided by hand" | "...is already "withdrawn" in the report (decided before the transfer)..." |
+
+Not testable offline: the Google Docs UI, the Revision Expected dialog and its client script, real Docs API behaviour
+(dropdown chips, batching, concurrent edits, quotas), the real user e-mail, property size limits, execution time limits.

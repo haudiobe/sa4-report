@@ -83,7 +83,7 @@ console.log('B. decideProvisionalTransfer_()');
   const rec = (o) => Object.assign({ v: 1, original: 'A', decision: 'agreed', plenary: '', agenda: '', successor: '', state: 'pending' }, o || {});
   const st = (m) => (n) => (n in m ? { exists: true, label: m[n] } : { exists: false, label: '' });
   const d = (r, f, s) => { const x = S.decideProvisionalTransfer_(r, f, s || st({})); return [x.action, x.successor || '']; };
-  check('no successor: wait; the list names one not registered yet: wait, said', [d(rec(), facts({ A: {} })), S.decideProvisionalTransfer_(rec(), facts({ A: { revisedTo: ['B'] } }), st({})).reason], [['wait', ''], 'the TDoc list names B as the revision, not registered yet']);
+  check('no successor: wait; the list names one not registered yet: wait, said', [d(rec(), facts({ A: {} })), S.decideProvisionalTransfer_(rec(), facts({ A: { revisedTo: ['B'] } }), st({})).reason], [['wait', ''], 'the TDoc list names B as the revision; it is not among the TDocs of the agenda items of this report (not registered yet, or registered under another agenda item: then close the record)']);
   check('"Revised to" or "Is revision of" alone each make the successor (registered, undecided): transfer', [d(rec(), facts({ A: { revisedTo: ['B'] }, B: {} }), st({ B: 'reserved' })), d(rec(), facts({ A: {}, B: { isRevisionOf: ['A'] } }), st({ B: 'available' }))], [['transfer', 'B'], ['transfer', 'B']]);
   check('registered but no table in the report yet: wait', d(rec(), facts({ A: { revisedTo: ['B'] }, B: {} }), st({})), ['wait', 'B']);
   check('the revision already shows the decision: done (nothing written)', d(rec(), facts({ A: { revisedTo: ['B'] }, B: {} }), st({ B: 'agreed' })), ['done', 'B']);
@@ -313,7 +313,7 @@ console.log('R. the findings of the independent review of PR #30');
   const { sandbox: S } = loadCode({ documentProperties: {} });
   const facts = { A: { revisedTo: ['B'], isRevisionOf: [] }, B: { revisedTo: ['C'], isRevisionOf: ['A'] } };
   const d = S.decideProvisionalTransfer_({ v: 1, original: 'A', decision: 'agreed', state: 'pending' }, facts, () => ({ exists: true, label: 'reserved' }));
-  check('A -> B -> C with C not registered yet: wait', [d.action, d.reason], ['wait', 'B is revised to C, not registered yet']);
+  check('A -> B -> C with C not registered yet: wait', [d.action, d.reason], ['wait', 'B is revised to C, which is not among the TDocs of the agenda items of this report (not registered yet, or registered under another agenda item: then close the record)']);
 
   // 7, 8. "partially agreed" not offered; Undo not offered for a record whose revision showed the decision already.
   check('"partially agreed" is not offered (no option of the template dropdown)', S.validateProvisionalInput_({ original: 'S4-265001', decision: 'partially agreed' }).ok, false);

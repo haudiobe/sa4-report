@@ -31573,9 +31573,9 @@ function decideProvisionalTransfer_(record, facts, statusOf) {
   for (let hop = 0; hop < PROVREV_MAX_CHAIN_; hop++) {
     const s = provisionalSuccessorsOf_(facts, current);
     if (!s.listed.length) {
-      if (!chain.length) return { action: 'wait', reason: s.named.length ? 'the TDoc list names ' + s.named.join(', ') + ' as the revision, not registered yet' : 'no revision is registered in 3GU yet' };
+      if (!chain.length) return { action: 'wait', reason: s.named.length ? 'the TDoc list names ' + s.named.join(', ') + ' as the revision; it is not among the TDocs of the agenda items of this report (not registered yet, or registered under another agenda item: then close the record)' : 'no revision is registered in 3GU yet' };
       // A newer generation named but not registered yet: the decision is for it -- wait.
-      if (s.named.length) return { action: 'wait', successor: current, reason: current + ' is revised to ' + s.named.join(', ') + ', not registered yet' };
+      if (s.named.length) return { action: 'wait', successor: current, reason: current + ' is revised to ' + s.named.join(', ') + ', which is not among the TDocs of the agenda items of this report (not registered yet, or registered under another agenda item: then close the record)' };
       break;
     }
     if (s.listed.length > 1) {
@@ -31593,7 +31593,7 @@ function decideProvisionalTransfer_(record, facts, statusOf) {
   if (!st.exists) return { action: 'wait', successor: successor, reason: successor + ' is registered but has no TDoc table in the report yet' };
   if (st.label === record.decision) return { action: 'done', successor: successor };
   if (PROVREV_UNDECIDED_.indexOf(st.label) === -1) {
-    return { action: 'conflict', successor: successor, reason: successor + ' is already "' + st.label + '" in the report (decided by hand); the recorded "' + record.decision + '" was not written' };
+    return { action: 'conflict', successor: successor, reason: successor + ' is already "' + st.label + '" in the report (decided before the transfer); the recorded "' + record.decision + '" was not written' };
   }
   return { action: 'transfer', successor: successor };
 }
