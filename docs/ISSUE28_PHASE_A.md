@@ -111,8 +111,9 @@ minutes or disposition is changed. Old AHG reports and other SWG reports behave 
 - **Code, default (Heading 2 never switched on):** push the report's T-2026.10.33 (or .34) read-back (`--rollback`); no
   preparation. Test F runs T-2026.10.33 and .34 over the same document after 2.28.0: each rewrites the summary in place
   (one heading, three class lines), and 2.28.0 reads what they wrote when upgraded again.
-- **Code, Heading 2 switched on in that report:** first remove `DISPOSITION_CLASS_HEADINGS` and run **one update with
-  2.28.0** (it restyles the class lines back to bold Normal; test F). Only then push the older read-back. Rolling back to
+- **Code, Heading 2 switched on in that report:** first remove `DISPOSITION_CLASS_HEADINGS` and run updates with 2.28.0
+  (or *Update Disposition Summary*) **until the three class lines show as bold Normal** -- one update is enough unless
+  its time budget defers the summary (a late stage; review of 2026-12-02); test F. Only then push the older read-back. Rolling back to
   2.28.0 or later needs no preparation.
   **Why:** older code ends the summary at the first heading after its own, so on a summary with Heading 2 class
   lines its next rewrite writes a new summary under the note and keeps the Heading 2 one below it as "text typed

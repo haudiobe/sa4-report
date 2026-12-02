@@ -397,7 +397,7 @@ console.log('7. code rollback over the updated document: records ignored and kep
   const typed0 = typed();
   [['phase A (416875b)', '416875b55d49e57fe4fae1b2eced2e224dfb1bb4'], ['T-2026.10.33 (b7299c1)', 'b7299c12d12befe089070379ba5f50541d5dd929']].forEach(([name, commit]) => {
     const code = git(commit + ':Code.js');
-    if (code === null) { console.log('  note: ' + commit + ' is not available; ' + name + ' skipped.'); return; }
+    if (code === null) { failures++; console.log('  FAIL ' + commit + ' is not available: ' + name + ' rollback not tested'); return; }
     const old = report('6G', [], { code: code, sameDocumentAs: r });
     const runs = [old.update(), old.update()];
     check(name + ': the older code (no Revision Expected in it) runs its update over the document successfully',
