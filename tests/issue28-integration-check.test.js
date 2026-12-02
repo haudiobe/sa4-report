@@ -88,6 +88,20 @@ const diff = (a, b) => S.it28DiffOf_(snapOf(doc(a)), snapOf(doc(b)));
   check('... and a Minutes text changed in that table is still shown', S.it28DiffLines_(d2).some((l) => /TDoc S4-261001, row "Discussion" -- text/.test(l)), true);
 }
 const lines = (a, b) => S.it28DiffLines_(diff(a, b));
+{
+  // Review of 2026-12-02: a paragraph removed in one section and another added in a different section are paired as one
+  // change; the line names both sections, so a rule allowing changes in one section does not take it as its own.
+  const a = doc();
+  const b = doc();
+  const content = b.tabs[0].documentTab.body.content;
+  content.splice(4, 1, para([run('8 Video\n')], 'HEADING_1'), para([run('Other words.\n')]));
+  const l = S.it28DiffLines_(S.it28DiffOf_(snapOf(a), snapOf(b)));
+  const moved = l.filter((x) => /^outside the TDoc tables: "7 Audio" -> "8 Video" \(p /.test(x));
+  check('a change paired across sections names both sections', [moved.length > 0, l.some((x) => /^outside the TDoc tables: "7 Audio" \(p /.test(x))], [true, false]);
+  const J0 = require('../tools/integration-test/issue28-jobs.js');
+  check('... and the rule for one section does not pass it', J0.evaluate({ steps: [{ do: 'snap' }, { do: 'compare' }], expect: [{ step: 1, rule: 'onlyUnder', section: '7 Audio', counts: ['paragraphs'] }] },
+    { steps: [{ ok: true }, { ok: true, identical: false, all: l, allComplete: true, allLines: l.length }] }).length > 0, true);
+}
 
 console.log('fingerprint v2: repeated reads are identical');
 const base = snapOf(doc());
@@ -370,7 +384,11 @@ console.log('the runner: jobs pushed with a stage run by themselves in the copy 
   check('install again: still one trigger', triggers.length, 1);
   S.it28RunnerTick();
   check('a tick without a job: nothing happens', results.length, 2);
-  const job = J.makeJob('main', 'stage', 't1');
+  // The runner's mechanics on the steps of a stage, without its two list checks (since 2026-12-02; tested on their own
+  // below) and against the settled snapshot (the reference job is tested below as well).
+  const unguarded = (j) => ({ id: j.id, steps: j.steps.slice(1, -1).map((s) => (s.from === 'reference' ? Object.assign({}, s, { from: 'settled' }) : s)),
+    expect: j.expect.filter((e) => e.rule !== 'sameSource').map((e) => Object.assign({}, e, { step: e.step - 1 })) });
+  const job = unguarded(J.makeJob('main', 'stage', 't1'));
   // As the settle job leaves it: the settled snapshot is the first one the stage takes here (s1).
   store.IT28_SNAP_SETTLED = 's1';
   S.IT28_JOB_ = { id: job.id, steps: job.steps };
@@ -481,7 +499,7 @@ console.log('the runner: jobs pushed with a stage run by themselves in the copy 
   S.withDispositionLock_ = (name, fn) => fn();
   S.closeReportCore_ = () => (Object.values(records)[0] === 'pending' ? { ready: false, problems: ['S4-261002: revision expected, not registered'], blockingRevisions: [], unresolved: [], informationNotes: [] }
     : { ready: true, problems: [], blockingRevisions: [], unresolved: [], informationNotes: ['S4-261002: revision record closed (not-submitted)'] });
-  const pb = J.makeJob('main', 'phase-b', 't6');
+  const pb = unguarded(J.makeJob('main', 'phase-b', 't6'));
   S.IT28_JOB_ = { id: pb.id, steps: pb.steps };
   tickUntilDone();
   const pbr = results[results.length - 1].r;
@@ -494,7 +512,7 @@ console.log('the runner: jobs pushed with a stage run by themselves in the copy 
   S.previewAdhocCarryForward = () => ({ ok: true, changes: [], kept: [] });
   let carry = false;
   S.setAdhocCarryForward = (on) => { carry = on; return 'carry ' + on; };
-  const pc = J.makeJob('ahg', 'phase-c', 't7');
+  const pc = unguarded(J.makeJob('ahg', 'phase-c', 't7'));
   S.IT28_JOB_ = { id: pc.id, steps: pc.steps };
   tickUntilDone();
   const pcr = results[results.length - 1].r;
@@ -613,42 +631,117 @@ console.log('the runner: jobs pushed with a stage run by themselves in the copy 
     const tj = J.makeJob('main2', 'tdoc-list-anchor', 'ta1');
     const run1 = (id, steps) => { S.IT28_JOB_ = { id: id, steps: steps }; tickUntilDone(); return results[results.length - 1].r; };
     delete store.TDOC_LIST_ANCHOR;
-    const a = run1('main2-anchor-ta1', [tj.steps[0]]).steps[0];
+    const a = run1('main2-anchor-ta1', [tj.steps[1]]).steps[0];
     const anchorStored = store.TDOC_LIST_ANCHOR ? JSON.parse(store.TDOC_LIST_ANCHOR) : null;
     check('tdocListAnchor: no anchor yet -- the report accounts for the list: established by the report\'s own check (via report, the report read once), stored for this meeting and list, the second check takes it, the list without it refused; the temporary file trashed',
       [a.ok, a.before, a.via, scans, anchorStored && anchorStored.tdoc, anchorStored && anchorStored.meetingId, a.anchor.sameListUrl, a.anchoredVia, a.listWithoutAnchorRefused, trashed, typeof a.identityMs, a.listRows],
       [true, 'none', 'report', 1, 'S4-261001', '60780', true, 'anchor', true, 1, 'number', 3]);
-    check('... the job rule passes on it', J.evaluate({ steps: [tj.steps[0]], expect: [{ step: 0, rule: 'anchorEstablished', meetingId: '60780' }] }, { steps: [a] }), []);
-    const b = run1('main2-anchor-ta2', [tj.steps[0]]).steps[0];
+    check('... the job rule passes on it', J.evaluate({ steps: [tj.steps[1]], expect: [{ step: 0, rule: 'anchorEstablished', meetingId: '60780' }] }, { steps: [a] }), []);
+    const b = run1('main2-anchor-ta2', [tj.steps[1]]).steps[0];
     check('... again: the anchor of this meeting is taken (no scan of the report), not rewritten', [b.ok, b.before, b.via, scans, JSON.parse(store.TDOC_LIST_ANCHOR).acceptedAt === anchorStored.acceptedAt], [true, 'this meeting', 'anchor', 1, true]);
     delete store.TDOC_LIST_ANCHOR;
     listRows = ['S4-262101', 'S4-262102'];
-    const w = run1('main2-anchor-ta3', [tj.steps[0], { do: 'snap' }]);
+    const w = run1('main2-anchor-ta3', [tj.steps[1], { do: 'snap' }]);
     check('the list of another meeting (the report\'s TDocs not in it): refused, no anchor stored, the job stops before anything else', [w.steps[0].ok, /could not be shown to be the list of this meeting/.test(w.steps[0].error), 'TDOC_LIST_ANCHOR' in store, w.stoppedAt, w.steps.length], [false, true, false, 1, 1]);
     store.TDOC_LIST_ANCHOR = JSON.stringify({ tdoc: 'S4-261001', meetingId: '86178', tdocListUrl: 'https://example.invalid/list-86178.xlsx' });
     listRows = ['S4-261001', 'S4-261002', 'S4-261003'];
-    const o = run1('main2-anchor-ta4', [tj.steps[0]]).steps[0];
+    const o = run1('main2-anchor-ta4', [tj.steps[1]]).steps[0];
     check('an anchor of another meeting: not used -- established again from the report, for this meeting', [o.ok, o.before, o.via, JSON.parse(store.TDOC_LIST_ANCHOR).meetingId], [true, 'another meeting or list', 'report', '60780']);
     delete store.TDOC_LIST_ANCHOR;
     cfg.AGENDA_TDOC = 'S4-261003';
-    const g = run1('main2-anchor-ta5', [tj.steps[0]]).steps[0];
+    const g = run1('main2-anchor-ta5', [tj.steps[1]]).steps[0];
     check('a report with an agenda TDoc: refused (no anchor is used), nothing stored', [g.ok, /agenda TDoc/.test(g.error), 'TDOC_LIST_ANCHOR' in store], [false, true, false]);
     cfg.AGENDA_TDOC = '';
     notReady = 'Cannot build report yet.';
-    const nr = run1('main2-anchor-ta7', [tj.steps[0]]).steps[0];
+    const nr = run1('main2-anchor-ta7', [tj.steps[1]]).steps[0];
     check('a meeting the update would refuse (its readiness check): refused before the list is read, nothing stored', [nr.ok, /Cannot build report yet/.test(nr.error), 'TDOC_LIST_ANCHOR' in store, nr.downloadMs], [false, true, false, undefined]);
     notReady = '';
     header = ['TDoc', 'Title', 'Uploaded'];
-    const nc = run1('main2-anchor-ta8', [tj.steps[0]]).steps[0];
+    const nc = run1('main2-anchor-ta8', [tj.steps[1]]).steps[0];
     check('a list without its Agenda item column (as the update): not used, nothing stored', [nc.ok, /Could not find TDoc or Agenda item columns/.test(nc.error), 'TDOC_LIST_ANCHOR' in store], [false, true, false]);
     header = ['TDoc', 'Title', 'Agenda item', 'Uploaded'];
     // ended at the time limit inside the check: run again once (retryOnLimit), as an update
-    const kj = { id: 'main2-anchor-ta6', steps: [tj.steps[0], { do: 'props' }] };
+    const kj = { id: 'main2-anchor-ta6', steps: [tj.steps[1], { do: 'props' }] };
     S.IT28_JOB_ = kj;
     const sk = JSON.parse(store.IT28_RUNNER); sk.current = { id: kj.id, next: 0, results: [], startedAt: 'x', release: 'y', inProgress: 0, inProgressAt: Date.now() - 360000 }; store.IT28_RUNNER = JSON.stringify(sk);
     tickUntilDone();
     const kr = results[results.length - 1].r;
     check('tdocListAnchor ended at the limit: run again once, the result says so', [kr.ok, kr.steps[0].endedAtLimitBefore, status.some((x) => /\(tdocListAnchor\) ended at the time limit; run again \(1 of 1\)/.test(x))], [true, 1, true]);
+    // Review of 2026-12-02: a compare with every line keeps at most IT28_ALL_STATE_CHARS_ of them in the runner's state;
+    // all of them go to a record of their own.
+    {
+      const keepLoad = S.it28LoadSnapshot_, keepKeep = S.it28KeepTiming_;
+      const many = (p) => Array.from({ length: 40 }, (x, i) => 'S4-26' + p + String(i).padStart(3, '0'));
+      const snaps = { sa: snapOf(doc({ order: many('1') })), sb: snapOf(doc({ order: many('2') })), sc: snapOf(doc({ order: many('1') })) };
+      S.it28LoadSnapshot_ = (label) => snaps[label];
+      const kept = {};
+      S.it28KeepTiming_ = (name, detail) => { kept[name] = detail; };
+      const big = S.it28RunStep_({ do: 'compare', from: 'sa', to: 'sb', all: true }, { current: { id: 'main2-reference-x', next: 6 } });
+      const small = S.it28RunStep_({ do: 'compare', from: 'sa', to: 'sc', all: true }, { current: { id: 'main2-reference-x', next: 2 } });
+      check('a long difference: the result keeps what fits (at most 1500 characters), says it is incomplete and where all of it is; the record has every line',
+        [big.ok, big.allComplete, big.all.join('').length <= 1500, big.allLines > big.all.length, big.allFile, kept['main2-reference-x diff-7'] && kept['main2-reference-x diff-7'].lines.length === big.allLines, big.first.length <= 3],
+        [true, false, true, true, 'diff-7', true, true]);
+      check('a short one (or none): complete in the result, no record', [small.allComplete, small.allFile, Object.keys(kept).length], [true, undefined, 1]);
+      const none = S.it28RunStep_({ do: 'compare', from: 'sa', to: 'sc', all: true, keep: 0 }, { current: { id: 'main2-reference-x', next: 10 } });
+      check('keep: 0 (the update compare of the reference and s5 -> reference): no line in the result, all of them in the record; the reference job asks for it on both', [none.all.length, none.allComplete, none.allFile, kept['main2-reference-x diff-11'].lines.length === none.allLines, J.makeJob('main2', 'reference', 's').steps.filter((x) => x.keep === 0).length], [0, false, 'diff-11', true, 2]);
+      S.it28LoadSnapshot_ = keepLoad; S.it28KeepTiming_ = keepKeep;
+    }
+    // After final run 3 (2026-12-02): the TDoc list of the reference (sourceList) and the reference itself (markReference).
+    {
+      let dlUrl = cfg.TDOC_LIST_URL;
+      let downloads = 0;
+      S.downloadTdocListXlsx_ = () => { downloads++; return { url: dlUrl, blob: { setName: () => {}, getBytes: () => listRows.map((n) => n.length) } }; };
+      const scansBefore = scans;
+      const anchorBefore = store.TDOC_LIST_ANCHOR;
+      delete store.IT28_LIST_REF; delete store.IT28_REFERENCE;
+      const rec = run1('main2-src-r1', [{ do: 'sourceList', record: true }]).steps[0];
+      const ref = JSON.parse(store.IT28_LIST_REF || 'null');
+      check('sourceList record: the configured list, its digests and rows, this meeting by the anchor (no scan of the report, nothing else stored), recorded as the list of the reference',
+        [rec.ok, rec.recorded, rec.fromConfiguredUrl, rec.listRows, rec.identityVia, rec.meetingId, /^[0-9a-f]{64}$/.test(rec.contentSha), /^[0-9a-f]{64}$/.test(rec.bytesSha), scans === scansBefore, store.TDOC_LIST_ANCHOR === anchorBefore, ref && ref.contentSha === rec.contentSha, ref && ref.url, trashed > 0],
+        [true, true, true, 3, 'anchor', '60780', true, true, true, true, true, cfg.TDOC_LIST_URL, true]);
+      const same = run1('main2-src-r2', [{ do: 'sourceList' }]).steps[0];
+      check('sourceList: the same list again -- the list of the reference; the job rule passes', [same.ok, same.sameAsReference, same.referenceSha === rec.contentSha, J.evaluate({ steps: [{ do: 'sourceList' }], expect: [{ step: 0, rule: 'sameSource' }] }, { steps: [same] })], [true, true, true, []]);
+      listRows = ['S4-261001', 'S4-261002', 'S4-261003', 'S4-261004'];
+      const moved = run1('main2-src-r3', [{ do: 'sourceList' }, { do: 'snap' }]);
+      check('sourceList: the list changed since the reference (a row more) -- the job stops before its next step, no new reference taken',
+        [moved.steps[0].ok, /changed since the reference/.test(moved.steps[0].error), moved.stoppedAt, moved.steps.length, JSON.parse(store.IT28_LIST_REF).contentSha === rec.contentSha], [false, true, 1, 1, true]);
+      listRows = ['S4-262101', 'S4-262102'];
+      const wrong = run1('main2-src-r4', [{ do: 'sourceList' }]).steps[0];
+      check('sourceList: the list of another meeting (no anchor row) -- refused by the identity check', [wrong.ok, /not the TDoc list of this meeting/.test(wrong.error)], [false, true]);
+      listRows = ['S4-261001', 'S4-261002', 'S4-261003'];
+      const keptAnchor = store.TDOC_LIST_ANCHOR;
+      delete store.TDOC_LIST_ANCHOR;
+      const d0 = downloads;
+      const none = run1('main2-src-r5', [{ do: 'sourceList' }]).steps[0];
+      check('sourceList: no anchor of this meeting -- refused before the list is read (no document scan)', [none.ok, /run the tdoc-list-anchor job first/.test(none.error), downloads === d0, scans === scansBefore], [false, true, true, true]);
+      store.TDOC_LIST_ANCHOR = keptAnchor;
+      dlUrl = 'https://example.invalid/alternative.xlsx';
+      delete store.IT28_LIST_REF;
+      const alt = run1('main2-src-r6', [{ do: 'sourceList', record: true }]).steps[0];
+      check('sourceList record: the configured list not readable (an alternative URL used) -- no reference list recorded', [alt.ok, alt.fromConfiguredUrl, 'IT28_LIST_REF' in store], [false, false, false]);
+      dlUrl = cfg.TDOC_LIST_URL;
+      run1('main2-src-r6b', [{ do: 'sourceList', record: true }]);
+      dlUrl = 'https://example.invalid/alternative.xlsx';
+      const altVerify = run1('main2-src-r6c', [{ do: 'sourceList' }]).steps[0];
+      check('sourceList: the same content from an alternative URL instead of the configured one -- not the list of the reference', [altVerify.ok, altVerify.sameAsReference], [false, false]);
+      dlUrl = cfg.TDOC_LIST_URL;
+      delete store.IT28_LIST_REF;
+      const noRef = run1('main2-src-r7', [{ do: 'sourceList' }]).steps[0];
+      check('sourceList: no list of the reference recorded (a resumed plan after the uninstall) -- refused', [noRef.ok, /run the reference job first/.test(noRef.error)], [false, true]);
+      run1('main2-src-r8', [{ do: 'sourceList', record: true }]);
+      const noReference = run1('main2-ref-r0', [{ do: 'snap' }, { do: 'compare', from: 'reference' }]).steps[1];
+      check('compare with the reference before one was made: refused (never s5 or another snapshot instead)', [noReference.ok, /no reference of this plan/.test(noReference.error)], [false, true]);
+      const release = S.SA4_RELEASE_;
+      S.SA4_RELEASE_ = { releaseId: 'T-2026.10.33', codeVersion: '2.28.0 (issue #28 phase A candidate, NOT RELEASED)', gitCommit: '416875b55d49' };
+      const cand = run1('main2-ref-r1', [{ do: 'snap' }, { do: 'markReference' }]);
+      check('markReference under a candidate stage: refused, nothing marked, the job stops', [cand.steps[1].ok, /made by T-2026.10.33 only/.test(cand.steps[1].error), 'IT28_REFERENCE' in store, cand.stoppedAt], [false, true, false, 2]);
+      S.SA4_RELEASE_ = release;
+      const mk = run1('main2-ref-r2', [{ do: 'snap' }, { do: 'markReference' }, { do: 'snap' }, { do: 'compare', from: 'reference' }, { do: 'compare', from: 's5', to: 'reference' }]);
+      const mref = JSON.parse(store.IT28_REFERENCE || 'null');
+      check('markReference under T-2026.10.33: the last snapshot of the job with the list it was made from; compared from and to it by name',
+        [mk.steps[1].ok, mref && mref.snap === mk.steps[0].label, mref && mref.listContentSha === JSON.parse(store.IT28_LIST_REF).contentSha, mk.steps[3].ok, mk.steps[3].compare, mk.steps[4].compare], [true, true, true, true, mk.steps[0].label + ' -> ' + mk.steps[2].label, 's5 -> ' + mk.steps[0].label]);
+      check('the reference and its list are test settings: present until the uninstall (the uninstall below must remove them; the snapshots stay)', ['IT28_REFERENCE' in store, 'IT28_LIST_REF' in store, /^IT28_SNAP_/.test('IT28_REFERENCE')], [true, true, false]);
+    }
     Object.assign(S, keep);
     // The anchor stays for the uninstall below, which must remove it with every other test setting.
     check('the anchor is a document property of the copy until the uninstall', 'TDOC_LIST_ANCHOR' in store, true);

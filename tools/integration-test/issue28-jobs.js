@@ -6,7 +6,8 @@
  * Steps (a fixed list; Issue28Check.js runs nothing else): probe | props | snap | compare {from} | update |
  *   configureMeeting {meetingId, expectType, reportType, overrides} | saveSessions {rows} | setProps {props} |
  *   candidates | expectRevision {decision} | resolveRevision {outcome, reason} | closeReportCheck | meetingControl |
- *   sessionRulePreview | sessionRuleSet {rule} | carryPreview | carrySet {on} | tdocListAnchor | uninstall
+ *   sessionRulePreview | sessionRuleSet {rule} | carryPreview | carrySet {on} | tdocListAnchor | sourceList {record} |
+ *   markReference | uninstall
  */
 
 // Rows typed by hand in a TDoc table: an update or a code change must never change them.
@@ -36,7 +37,13 @@ const AHG_CONFIG = {
   agendaCsvUrl: '', revisionsUrl: '', reportType: '6G', meetingFolder: '', meetingNumber: '', mailingList: '',
   mailingListMode: 'derived', agendaSourceDocId: '', showPreview: false
 };
+// The historical baseline of main2: T-2026.10.33 settled on 2026-11-26 (run 1). Kept as evidence; since 2026-12-02 no
+// longer the reference of the stages (the meeting's TDoc list changed on 2026-12-01 -- see REFERENCE below).
 const SETTLED_REFERENCE = { main2: 's5' };
+// The one difference from s5 the copy may carry (final run 3, 2026-12-02): the 3GPP list of 60780 changed on
+// 2026-12-01 08:13 GMT (S4-262424 and S4-262018 now agreed, agenda item 16.7), and an update of that list emptied
+// this section -- code byte-identical in T-2026.10.33 and Phase A. Nothing else may differ from s5.
+const KNOWN_SINCE_S5 = { section: '11.0.5 Undisposed Documents', counts: ['tables', 'paragraphs'] };
 const AHG_SESSIONS = [
   { id: '', label: 'Call 1', date: '2026-09-22', start: '15:00', end: '18:00' },
   { id: '', label: 'Call 2', date: '2026-10-26', endDate: '2026-10-28', start: '15:00', end: '18:00' }
@@ -44,9 +51,30 @@ const AHG_SESSIONS = [
 
 const snapUpdateTwice = () => [
   { do: 'snap' }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' },
-  { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' }, { do: 'compare', from: 'settled' }
+  { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' }, { do: 'compare', from: 'reference' }
 ];
 const ok = (...steps) => steps.map((s) => ({ step: s, rule: 'ok' }));
+/** The reference job (see JOBS.reference); with a baseline: the start checked against it, and baseline -> reference recorded. */
+function referenceJob(baseline) {
+  const start = baseline ? [{ do: 'snap' }, { do: 'compare', from: baseline, all: true }] : [];
+  const o = start.length;
+  const at = (n) => n + o;
+  // keep: 0 -- every line of these two in a record of their own, none in the runner's state (9 KB; second review 2026-12-02).
+  const core = [{ do: 'sourceList', record: true }, { do: 'snap' }, { do: 'update', retryOnLimit: 1 }, { do: 'snap' }, { do: 'compare', from: 'previous', all: true, keep: 0 },
+    { do: 'update', retryOnLimit: 1 }, { do: 'snap' }, { do: 'compare', from: 'previous' }, { do: 'sourceList' }, { do: 'markReference' }];
+  const steps = start.concat(core, baseline ? [{ do: 'compare', from: baseline, to: 'reference', all: true, keep: 0 }] : []);
+  const expect = (baseline ? ok(0).concat([{ step: 1, rule: 'onlyUnder', section: KNOWN_SINCE_S5.section, counts: KNOWN_SINCE_S5.counts }], ok(steps.length - 1)) : [])
+    .concat(ok(at(1), at(2), at(3), at(5), at(6), at(9)), [{ step: at(0), rule: 'sameSource' }, { step: at(4), rule: 'manualTextKept' }, { step: at(4), rule: 'linksKept' }, { step: at(4), rule: 'noDuplicates' },
+      { step: at(7), rule: 'identical' }, { step: at(8), rule: 'sameSource' }]);
+  return { steps, expect };
+}
+/**
+ * After final run 3 (2026-12-02): a job whose updates read the meeting's TDoc list, between two checks of that list
+ * (sourceList): the list of the reference (same content digest) and of this meeting (the report's identity check),
+ * before the first step and after the last -- else the job stops (the check is a stop step) and the plan cleans up.
+ */
+const guarded = (j) => ({ steps: [{ do: 'sourceList' }].concat(j.steps, [{ do: 'sourceList' }]),
+  expect: [{ step: 0, rule: 'sameSource' }].concat(j.expect.map((e) => Object.assign({}, e, { step: e.step + 1 })), [{ step: j.steps.length + 1, rule: 'sameSource' }]) });
 
 /** The jobs: steps and the checks of their result (index into steps). */
 const JOBS = {
@@ -80,36 +108,49 @@ const JOBS = {
   // was stopped left in it, if anything).
   // After the final run (2026-11-27, an update stopped at the time limit, the copy not verified since): the copy must be
   // identical to s5, else the plan stops here, before anything is written; the differences are in the result, every line.
-  inspect: () => ({ steps: [{ do: 'snap' }, { do: 'compare', from: SETTLED_REFERENCE.main2, all: true }], expect: ok(0, 1).concat([{ step: 1, rule: 'identical' }]) }),
+  // After final run 3 (2026-12-02): s5 or s5 with the one explained difference (KNOWN_SINCE_S5), every line checked.
+  inspect: () => ({ steps: [{ do: 'snap' }, { do: 'compare', from: SETTLED_REFERENCE.main2, all: true }], expect: ok(0, 1).concat([{ step: 1, rule: 'onlyUnder', section: KNOWN_SINCE_S5.section, counts: KNOWN_SINCE_S5.counts }]) }),
+  // After final run 3 (2026-12-02): the reference of the stages, made by T-2026.10.33 itself (the base stage, never a
+  // candidate) from the copy as inspect found it, against the meeting's TDoc list of today: the list recorded (content
+  // digest; the report's identity check through the anchor), updated until an update changes nothing (a killed update
+  // run once more, as the report's trigger would; T-2026.10.33 has no time budget), the list unchanged at the end, and
+  // only then marked (refused unless the running release is T-2026.10.33). s5 -> reference, every line, as evidence.
+  // A first update may bring the copy to today's list (statuses, TDocs registered later); it may not change typed text,
+  // remove a TDoc table, paragraph or tab, lose a link or put a TDoc table in twice.
+  // main2: the copy it starts from must be s5 or s5 with the explained difference (as inspect checks it): a resumed plan
+  // after a candidate wrote to the copy stops here (review 2026-12-02) -- the reference is never made from a candidate's
+  // output. The AHG copy has no such baseline (reference-ahg).
+  reference: () => referenceJob(SETTLED_REFERENCE.main2),
+  'reference-ahg': () => referenceJob(null),
   // Phase A first, on the copy as inspect found it: an update that did not end is recorded (its own journal was lost
   // with the test cleanup of 2026-11-26), the next A update finds it and repairs what it left; then the copy must be
   // the settled s5 again, two further updates change nothing, and each update ends -- complete, or in part with the
   // rest left to the next one -- within 300 s (never at the limit). s5 stays the
   // reference of the stages after it (a repaired document never is).
-  'a-validate': () => ({ steps: [
+  // After final run 3 (2026-12-02): against the reference of the same day and list (not s5), between two list checks.
+  'a-validate': () => guarded({ steps: [
     { do: 'setProps', props: { UPDATE_RUN: JSON.stringify({ startedAt: '2026-11-26T11:56:00.000Z', stage: 'unknown (the journal was removed by the test cleanup of 2026-11-26)' }) } },
-    { do: 'update' }, { do: 'snap' }, { do: 'compare', from: SETTLED_REFERENCE.main2, all: true },
-    { do: 'update' }, { do: 'snap' }, { do: 'compare', from: SETTLED_REFERENCE.main2, all: true },
-    { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' },
-    { do: 'markSettled', label: SETTLED_REFERENCE.main2 }],
-  expect: ok(0, 2, 5, 8, 10).concat([{ step: 1, rule: 'withinBudget' }, { step: 1, rule: 'interruptionFound' }, { step: 3, rule: 'protectedKept' },
+    { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'reference', all: true },
+    { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'reference', all: true },
+    { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' }],
+  expect: ok(0, 2, 5, 8).concat([{ step: 1, rule: 'withinBudget' }, { step: 1, rule: 'interruptionFound' }, { step: 3, rule: 'protectedKept' },
     { step: 4, rule: 'withinBudget' }, { step: 6, rule: 'identical' }, { step: 7, rule: 'withinBudget' }, { step: 9, rule: 'identical' }]) }),
   // The rollback to T-2026.10.33: a stage whose updates are run again once when they end at the time limit, as the
   // report's own trigger would (T-2026.10.33 has no time budget). The candidates keep the strict stage.
-  rollback: () => ({ steps: snapUpdateTwice().map((s) => (s.do === 'update' ? Object.assign({ retryOnLimit: 1 }, s) : s)),
+  rollback: () => guarded({ steps: snapUpdateTwice().map((s) => (s.do === 'update' ? Object.assign({ retryOnLimit: 1 }, s) : s)),
     expect: ok(0, 1, 4).concat([{ step: 3, rule: 'protectedKept' }, { step: 6, rule: 'identical' }, { step: 7, rule: 'protectedKept' }]) }),
   // A stage (A, A+B, A+B+C), from the settled copy: update twice. The second update changes nothing; no update and
   // no stage changes a manual row or removes text, a TDoc table or a tab.
-  stage: () => ({ steps: snapUpdateTwice(),
+  stage: () => guarded({ steps: snapUpdateTwice(),
     expect: ok(0, 1, 4).concat([{ step: 3, rule: 'protectedKept' }, { step: 6, rule: 'identical' }, { step: 7, rule: 'protectedKept' }]) }),
   // Phase A: Heading 2 class lines on, then off again: only the Disposition Summary changes.
-  headings: () => ({ steps: [
+  headings: () => guarded({ steps: [
     { do: 'snap' }, { do: 'setProps', props: { DISPOSITION_CLASS_HEADINGS: 'heading2' } }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' },
     { do: 'setProps', props: { DISPOSITION_CLASS_HEADINGS: null } }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' }],
   expect: ok(1, 2, 5, 6).concat([{ step: 4, rule: 'manualKept' }, { step: 8, rule: 'manualKept' }, { step: 4, rule: 'onlySummary' }, { step: 8, rule: 'onlySummary' }]) }),
   // Phase B: "revision expected" for a TDoc whose successor is never registered blocks Close Report; closed with an
   // outcome and a reason it is information, not blocking; the updates keep everything typed.
-  'phase-b': () => ({ steps: [
+  'phase-b': () => guarded({ steps: [
     { do: 'candidates' }, { do: 'expectRevision', decision: 'noted' }, { do: 'snap' }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' },
     { do: 'closeReportCheck' }, { do: 'resolveRevision', outcome: 'not-submitted', reason: 'Integration test (issue #28): the successor was never registered.' },
     { do: 'closeReportCheck' }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' }],
@@ -124,15 +165,16 @@ const JOBS = {
   // come along -- so its first update read all 140 tables through DocumentApp, 166-305 s, and ran into the limit).
   // Established by the report's own identity check at the release the copy runs (no value given), timed, verified;
   // the document unchanged (still s5). Removed by the uninstall like every test setting.
-  'tdoc-list-anchor': () => ({ steps: [{ do: 'tdocListAnchor', retryOnLimit: 1 }, { do: 'snap' }, { do: 'compare', from: SETTLED_REFERENCE.main2, all: true }, { do: 'props' }],
-    expect: ok(0, 1, 3).concat([{ step: 0, rule: 'anchorEstablished', meetingId: String(MAIN_MEETING.meetingId) }, { step: 2, rule: 'identical' }]) }),
+  // Since final run 3 (2026-12-02) against its own snapshot before the check (the copy need not be s5 any more).
+  'tdoc-list-anchor': () => ({ steps: [{ do: 'snap' }, { do: 'tdocListAnchor', retryOnLimit: 1 }, { do: 'snap' }, { do: 'compare', from: 'previous', all: true }, { do: 'props' }],
+    expect: ok(0, 1, 2, 4).concat([{ step: 1, rule: 'anchorEstablished', meetingId: String(MAIN_MEETING.meetingId) }, { step: 3, rule: 'identical' }]) }),
   // Read-only: the header rows of the tables that are not TDoc tables (why Meeting Control finds no registration).
   'table-headers': () => ({ steps: [{ do: 'tableHeaders' }], expect: ok(0) }),
   // Phase C, main meeting: Meeting Control's data (plenary agenda and schedule sources) is read without errors.
   'meeting-control': () => ({ steps: [{ do: 'meetingControl' }], expect: ok(0) }),
   // Phase C, ad-hoc: Meeting Control; the reservation rule (only if its preview, with the clock check, passes on the live
   // list); carry-forward (only after its preview); both back off; every update keeps what was typed.
-  'phase-c': () => ({ steps: [
+  'phase-c': () => guarded({ steps: [
     { do: 'meetingControl' }, { do: 'snap' },
     { do: 'sessionRulePreview' }, { do: 'sessionRuleSet', rule: 'reservation-6h' }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' },
     { do: 'carryPreview' }, { do: 'carrySet', on: true }, { do: 'update' }, { do: 'snap' }, { do: 'compare', from: 'previous' },
@@ -162,7 +204,7 @@ function evaluate(job, result) {
     const at = 'step ' + (e.step + 1) + ' (' + job.steps[e.step].do + ')';
     if (!r) { if (!result.stoppedAt) failures.push(at + ': no result'); return; }
     if (!r.ok) { failures.push(at + ': ' + (r.error || 'failed')); return; }
-    if (e.rule === 'identical' && !r.identical) failures.push(at + ': expected no difference, got ' + r.lines + ' line(s): ' + (r.first || []).slice(0, 5).join(' | '));
+    if (e.rule === 'identical' && !r.identical) failures.push(at + ': expected no difference, got ' + r.lines + ' line(s): ' + ((r.first && r.first.length ? r.first : r.all) || []).slice(0, 5).join(' | '));
     if (e.rule === 'manualKept') {
       const rows = (r.counters && r.counters.rows) || {};
       const manual = Object.keys(rows).filter((k) => MANUAL_ROWS.test(k.split(' / ')[0]));
@@ -208,6 +250,21 @@ function evaluate(job, result) {
     if (e.rule === 'closeBlocks' && !r.tdocBlocking) failures.push(at + ': the unresolved expected revision of ' + r.tdoc + ' does not block Close Report');
     if (e.rule === 'closeInformation' && (r.tdocBlocking || !r.tdocInformation)) failures.push(at + ': the closed record of ' + r.tdoc + ' is ' + (r.tdocBlocking ? 'still blocking' : 'not listed as information'));
     if (e.rule === 'clean' && !r.clean) failures.push(at + ': cleanup incomplete');
+    if (e.rule === 'noDuplicates' && r.counters && r.counters.duplicates) failures.push(at + ': ' + r.counters.duplicates + ' TDoc table(s) in the document more than once');
+    if (e.rule === 'sameSource' && !(r.sameAsReference === true || (r.recorded === true && r.contentSha))) failures.push(at + ': the TDoc list is not the list of the reference (' + (r.contentSha || '?') + ' / reference ' + (r.referenceSha || '?') + ')');
+    if (e.rule === 'onlyUnder' && !r.identical) {
+      // Every line of the difference: the release line, the counts named in the rule, and paragraphs outside the TDoc
+      // tables of this one section -- nothing in a TDoc table, no heading, summary, tab or title.
+      if (!Array.isArray(r.all)) failures.push(at + ': the difference has no lines (compare with all)');
+      else if (r.allComplete === false) failures.push(at + ': the difference has ' + r.allLines + ' lines, more than the result holds (all of them in ' + r.allFile + '): not checked here');
+      else {
+        const q = '"' + e.section + '"';
+        const allowed = (l) => /^release /.test(l) || (e.counts || []).some((k) => l.indexOf('count ' + k + ': ') === 0) ||
+          l.indexOf('outside the TDoc tables: ' + q + ' (p ') === 0 || l.indexOf('outside the TDoc tables: removed under ' + q + ': ') === 0 || l.indexOf('outside the TDoc tables: added under ' + q + ': ') === 0;
+        const other = r.all.filter((l) => !allowed(l));
+        if (other.length) failures.push(at + ': ' + other.length + ' difference(s) outside ' + q + ': ' + other.slice(0, 5).join(' | '));
+      }
+    }
     if (e.rule === 'anchorEstablished') {
       const a = r.anchor || {};
       if (!a.tdoc || a.meetingId !== e.meetingId || !a.sameListUrl) failures.push(at + ': no anchor of meeting ' + e.meetingId + ' and its TDoc list stored (' + JSON.stringify(a) + ')');
@@ -242,7 +299,7 @@ function assemble(id, files) {
 /** The agreed sequence for each copy: the stage pushed with each job. After the last job the original script goes back. */
 const PLAN = {
   // The clean copy of 2026-11-25 (the first main copy was changed by the killed updates and is kept as evidence).
-  main2: [['base', 'inventory'], ['base', 'inspect'], ['base', 'configure-main'], ['base', 'tdoc-list-anchor'],
+  main2: [['base', 'inventory'], ['base', 'inspect'], ['base', 'configure-main'], ['base', 'tdoc-list-anchor'], ['base', 'reference'],
     ['A', 'a-validate'], ['A', 'headings'], ['B', 'stage'], ['B', 'phase-b'], ['C', 'stage'], ['C', 'meeting-control'],
     ['t33', 'rollback'], ['t33', 'uninstall']],
   main: [['base', 'inventory'], ['base', 'determinism'], ['base', 'configure-main'], ['base', 'stage'],
@@ -251,7 +308,7 @@ const PLAN = {
   // Run 7 (2026-11-26), diagnosis only: Phase A's update with every stage timed, on the copy as Run 6 left it (s5);
   // the same a-validate as Run 6, then the cleanup. No B, no C, no rollback, no Meeting Control.
   'main2:diagnosis': [['base', 'inventory'], ['base', 'inspect'], ['base', 'configure-main'], ['A', 'a-validate'], ['A', 'uninstall']],
-  ahg: [['t33', 'inventory'], ['t33', 'determinism'], ['t33', 'configure-ahg'], ['t33', 'settle'],
+  ahg: [['t33', 'inventory'], ['t33', 'determinism'], ['t33', 'configure-ahg'], ['t33', 'reference-ahg'],
     ['A', 'stage'], ['B', 'stage'], ['C', 'stage'], ['C', 'phase-c'], ['t33', 'stage'], ['t33', 'uninstall']]
 };
 
@@ -268,4 +325,4 @@ function driveRetryable(status, bodyText) {
   return reasons.length > 0 && reasons.every((r) => DRIVE_RATE_LIMIT_REASONS.includes(r));
 }
 
-module.exports = { JOBS, MANUAL_ROWS, PROTECTED_ROWS, MAIN_MEETING, AHG_MEETING, AHG_CONFIG, AHG_SESSIONS, SETTLED_REFERENCE, PLAN, makeJob, evaluate, assemble, driveRetryable };
+module.exports = { JOBS, MANUAL_ROWS, PROTECTED_ROWS, MAIN_MEETING, AHG_MEETING, AHG_CONFIG, AHG_SESSIONS, SETTLED_REFERENCE, KNOWN_SINCE_S5, PLAN, makeJob, evaluate, assemble, driveRetryable };

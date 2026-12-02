@@ -510,7 +510,8 @@ function it28TabDiff_(a, b, P) {
       const y = take(addedAt[x.e.at + '|' + x.e.k]) || take(addedKind[x.e.k]);
       if (y) {
         y.used = true;
-        const ch = it28EntryChanges_(P + '"' + x.e.at + '" (' + x.e.k + ' ' + (x.i + 1) + ')', x.e, y.e);
+        // Paired across sections (review 2026-12-02): both sections named, so a rule on one section cannot take it as its own.
+        const ch = it28EntryChanges_(P + '"' + x.e.at + '"' + (y.e.at !== x.e.at ? ' -> "' + P + y.e.at + '"' : '') + ' (' + x.e.k + ' ' + (x.i + 1) + ')', x.e, y.e);
         // Nothing differs but the place: a move.
         if (ch.length) changed.push.apply(changed, ch); else moved.push({ x: x.e.x.slice(0, 200), from: x.i + 1 + ' (under "' + P + x.e.at + '")', to: y.i + 1 + ' (under "' + P + y.e.at + '")' });
       } else removed.push(x);
@@ -856,6 +857,14 @@ var IT28_RESULT_CHUNK_ = 3000;
 var IT28_FRESH_STEPS_ = ['update', 'meetingControl', 'tdocListAnchor'];
 /** Steps that may be run again when an execution ended inside them (retryOnLimit on the step). */
 var IT28_RETRY_STEPS_ = ['update', 'tdocListAnchor'];
+// After final run 3 (2026-12-02): the reference of the stages and the TDoc list it was made from. Not IT28_SNAP_*: the
+// uninstall removes both, so a later or resumed plan has no reference until its own reference job made one.
+var IT28_REFERENCE_KEY_ = 'IT28_REFERENCE';
+// The lines of a compare with all kept in the runner's state (the rest in a record of its own).
+var IT28_ALL_STATE_CHARS_ = 1500;  // UTF-8 bytes
+var IT28_LIST_REF_KEY_ = 'IT28_LIST_REF';
+// Only T-2026.10.33 (production, unchanged) may make the reference -- never a candidate stage.
+var IT28_REFERENCE_COMMIT_ = 'b7299c12d12befe089070379ba5f50541d5dd929';
 var IT28_STATUS_KEY_ = 'IT28_SNAP_STATUS_FILE';
 
 function it28RunnerTriggers_() {
@@ -912,14 +921,19 @@ function it28CompareResult_(a, b, d) {
     rows[k] = (rows[k] || 0) + 1;
   });
   const n = function (s) { return s ? { changed: s.changed.length, added: s.added.length, removed: s.removed.length, moved: s.moved.length } : null; };
-  return { compare: a + ' -> ' + b, identical: d.identical, release: d.release, lines: lines.length, first: lines.slice(0, 40).map(function (l) { return l.slice(0, 240); }),
+  // The first lines, at most 40 and 2000 characters (review 2026-12-02: the runner's state is one property of at most 9 KB).
+  const first = [];
+  let firstChars = 0;
+  lines.slice(0, 40).map(function (l) { return l.slice(0, 240); }).forEach(function (l) { if (firstChars + l.length <= 2000) { first.push(l); firstChars += l.length; } });
+  return { compare: a + ' -> ' + b, identical: d.identical, release: d.release, lines: lines.length, first: first,
     counters: { tabs: d.tabs ? { added: d.tabs.added.length, removed: d.tabs.removed.length, renamed: d.tabs.renamed.length, moved: d.tabs.moved.length } : null,
-      tdocsAdded: d.tdocsAdded.length, tdocsRemoved: d.tdocsRemoved.length, titles: d.titles.length, rows: rows, headings: d.headings ? { added: d.headings.added.length, removed: d.headings.removed.length } : null,
+      tdocsAdded: d.tdocsAdded.length, tdocsRemoved: d.tdocsRemoved.length, duplicates: d.duplicates.length, titles: d.titles.length, rows: rows, headings: d.headings ? { added: d.headings.added.length, removed: d.headings.removed.length } : null,
       summary: n(d.summary), other: n(d.other), counts: d.counts } };
 }
 
 /** Steps that change something: when one fails, the rest of the job is not run. */
-var IT28_CHANGING_STEPS_ = ['update', 'tdocListAnchor', 'markSettled','configure', 'configureMeeting', 'markStatusDropdowns', 'saveSessions', 'setProps', 'expectRevision', 'resolveRevision', 'sessionRuleSet', 'carrySet', 'uninstall'];
+// sourceList and markReference write a test setting, and a failed list check must stop the job before its updates.
+var IT28_CHANGING_STEPS_ = ['update', 'tdocListAnchor', 'sourceList', 'markReference', 'markSettled','configure', 'configureMeeting', 'markStatusDropdowns', 'saveSessions', 'setProps', 'expectRevision', 'resolveRevision', 'sessionRuleSet', 'carrySet', 'uninstall'];
 
 /**
  * Removes what the tests left in this copy: every trigger of the project, every document property but the snapshot
@@ -979,7 +993,7 @@ function it28JournalSummary_(journal) {
 /** The start of this execution (it28RunnerTick); a flush starts no Drive write past the tick's time from it. */
 var IT28_TICK_STARTED_ = 0;
 var IT28_TIMING_KEY_ = 'IT28_TIMING_';
-var IT28_TIMING_PART_ = 8000;
+var IT28_TIMING_PART_ = 3000;  // characters; a property holds 9 KB of UTF-8 (up to 3 bytes each; second review 2026-12-02)
 
 /** A timeline kept in document properties (one write, no Drive call) until it28FlushTimings_() writes it to Drive. */
 function it28KeepTiming_(name, detail) {
@@ -1042,6 +1056,20 @@ function it28CloseReportSummary_(result, tdoc) {
     informationFirst: (result.informationNotes || []).slice(0, 3).map(function (x) { return String(typeof x === 'string' ? x : JSON.stringify(x)).slice(0, 200); }) };
 }
 
+/** SHA-256 of bytes, hex (Apps Script). */
+function it28BytesDigest_(bytes) {
+  return Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes)
+    .map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('');
+}
+
+/** The snapshot label of the reference of this plan (made by the reference job); refused when there is none. */
+function it28ReferenceLabel_(props) {
+  let ref = null;
+  try { ref = JSON.parse(props.getProperty(IT28_REFERENCE_KEY_) || 'null'); } catch (e) { ref = null; }
+  if (!ref || !ref.snap || !props.getProperty(IT28_SNAP_KEY_ + ref.snap)) throw new Error('no reference of this plan: run the reference job first (the uninstall removes it)');
+  return ref.snap;
+}
+
 /** One step of a job; returns its result (an error is a result). */
 function it28RunStep_(step, state) {
   const started = Date.now();
@@ -1058,15 +1086,91 @@ function it28RunStep_(step, state) {
       state.lastSnaps = (state.lastSnaps || []).concat([name]).slice(-20);
     } else if (step.do === 'compare') {
       const snaps = state.lastSnaps || [];
-      const b = step.to || snaps[snaps.length - 1];
-      const a = step.from === 'baseline' ? it28SnapLabels_(props.getProperties())[0] : step.from === 'settled' ? props.getProperty(IT28_SNAP_KEY_ + 'SETTLED')
+      const b = step.to === 'reference' ? it28ReferenceLabel_(props) : step.to || snaps[snaps.length - 1];
+      const a = step.from === 'reference' ? it28ReferenceLabel_(props) : step.from === 'baseline' ? it28SnapLabels_(props.getProperties())[0] : step.from === 'settled' ? props.getProperty(IT28_SNAP_KEY_ + 'SETTLED')
         : (step.from === 'previous' || !step.from) ? snaps[snaps.length - 2] : step.from;
       if (step.from === 'settled' && !a) throw new Error('no settled snapshot: run the settle job first');
       if (!a || !b) throw new Error('nothing to compare (' + a + ' -> ' + b + ')');
       const d = it28DiffOf_(it28LoadSnapshot_(a), it28LoadSnapshot_(b));
       Object.assign(out, it28CompareResult_(a, b, d));
-      // all: every line of the difference (each cut at 300 characters), for the record of a baseline finding.
-      if (step.all) out.all = it28DiffLines_(d).map(function (l) { return l.slice(0, 300); });
+      // all: every line of the difference (each cut at 300 characters), for the record of a baseline finding. Since
+      // 2026-12-02 (review): the runner's state is one property of at most 9 KB -- in the result only what fits in
+      // IT28_ALL_STATE_CHARS_ (and the first lines not twice); every line in a record of its own ("<job> diff-<step>").
+      if (step.all) {
+        const all = it28DiffLines_(d).map(function (l) { return l.slice(0, 300); });
+        // Counted in UTF-8 bytes (the limit of a property); keep: 0 for a compare no rule reads line by line (second review).
+        const cap = typeof step.keep === 'number' ? step.keep : IT28_ALL_STATE_CHARS_;
+        const kept = [];
+        let size = 0;
+        for (let i = 0; i < all.length; i++) {
+          const n = unescape(encodeURIComponent(all[i])).length;
+          if (size + n > cap) break;
+          kept.push(all[i]); size += n;
+        }
+        out.all = kept;
+        out.allLines = all.length;
+        out.allComplete = kept.length === all.length;
+        out.first = [];
+        if (!out.allComplete) {
+          out.allFile = 'diff-' + (state.current ? state.current.next + 1 : 0);
+          try { it28KeepTiming_((state.current ? state.current.id : 'job') + ' ' + out.allFile, { compare: out.compare, lines: all }); } catch (e) { out.allFileError = String(e.message || e).slice(0, 200); }
+        }
+      }
+    } else if (step.do === 'sourceList') {
+      // After final run 3 (2026-12-02; the meeting's list changed on 2026-12-01 under a running validation): the TDoc
+      // list an update of this copy reads -- the configured list, downloaded as the update downloads it -- with its
+      // identity (bytes and content digests, rows) and the report's own identity check (read only: the anchor, or the
+      // agenda TDoc; no document scan, nothing stored). record: this list is the list of the reference. Else: it must be
+      // the list of the reference (same content), or the job stops before (or after) its updates.
+      it28Document_();
+      const cfg = getReportConfig_();
+      const saved = props.getProperty(TDOC_LIST_ANCHOR_KEY_);
+      if (!parseExactSA4DocumentId_(String(cfg.AGENDA_TDOC || '').trim()).isValid && !tdocListAnchorFor_(saved, cfg)) throw new Error('no TDoc-list anchor of this meeting: run the tdoc-list-anchor job first');
+      const t = Date.now();
+      const dl = downloadTdocListXlsx_(cfg.TDOC_LIST_URL);
+      const bytes = dl.blob.getBytes();
+      dl.blob.setName('TDoc_List_Temp.xlsx');
+      const tempFile = DriveApp.createFile(dl.blob);
+      let data;
+      try { data = SpreadsheetApp.open(tempFile).getSheets()[0].getDataRange().getValues(); } finally { try { tempFile.setTrashed(true); } catch (e) { /* as the update */ } }
+      out.downloadMs = Date.now() - t;
+      out.fromConfiguredUrl = String(dl.url) === String(cfg.TDOC_LIST_URL);
+      out.bytes = bytes.length;
+      out.bytesSha = it28BytesDigest_(bytes);
+      out.listRows = Math.max(0, data.length - 1);
+      if (!data.length || data[0].indexOf('TDoc') === -1 || data[0].indexOf('Agenda item') === -1) throw new Error('Could not find TDoc or Agenda item columns in TDOC list');
+      out.contentSha = it28IdDigest_(JSON.stringify(data));
+      out.meetingId = String(cfg.MEETING_ID || '');
+      const identity = evaluateTdocListIdentity_(data, cfg, saved, [], 'read');
+      out.identityVia = identity.via || '';
+      if (!identity.ok) throw new Error('not the TDoc list of this meeting: ' + identity.error);
+      if (step.record) {
+        if (!out.fromConfiguredUrl) throw new Error('the configured list could not be read (an alternative was used): no reference made from it');
+        props.setProperty(IT28_LIST_REF_KEY_, JSON.stringify({ contentSha: out.contentSha, bytesSha: out.bytesSha, bytes: out.bytes, listRows: out.listRows, meetingId: out.meetingId, url: String(cfg.TDOC_LIST_URL), at: new Date().toISOString() }));
+        out.recorded = true;
+      } else {
+        let ref = null;
+        try { ref = JSON.parse(props.getProperty(IT28_LIST_REF_KEY_) || 'null'); } catch (e) { ref = null; }
+        if (!ref || !ref.contentSha) throw new Error('no TDoc list of the reference recorded: run the reference job first (the uninstall removes it)');
+        out.referenceSha = ref.contentSha;
+        out.sameAsReference = out.fromConfiguredUrl && ref.contentSha === out.contentSha && ref.meetingId === out.meetingId && ref.url === String(cfg.TDOC_LIST_URL);
+        if (!out.sameAsReference) throw new Error('the TDoc list changed since the reference (' + String(ref.contentSha).slice(0, 16) + ', ' + ref.listRows + ' rows -> ' + out.contentSha.slice(0, 16) + ', ' + out.listRows + ' rows): stopped, no new reference taken');
+      }
+    } else if (step.do === 'markReference') {
+      // The last snapshot of this job, after T-2026.10.33's updates of the recorded list (the job checks the rest):
+      // the reference of the stages. Refused under any other release, or without the recorded list.
+      let commit = '';
+      try { commit = String(SA4_RELEASE_.gitCommit || ''); } catch (e) { commit = ''; }
+      if (commit.length < 7 || IT28_REFERENCE_COMMIT_.indexOf(commit) !== 0) throw new Error('the reference is made by T-2026.10.33 only (running ' + it28Release_() + ')');
+      const listRef = props.getProperty(IT28_LIST_REF_KEY_);
+      if (!listRef) throw new Error('no TDoc list recorded for the reference');
+      const snaps = state.lastSnaps || [];
+      const label = snaps[snaps.length - 1];
+      if (!label || !props.getProperty(IT28_SNAP_KEY_ + label)) throw new Error('no snapshot to mark as the reference (' + label + ')');
+      const meta = JSON.parse(props.getProperty(IT28_SNAP_KEY_ + label));
+      const list = JSON.parse(listRef);
+      props.setProperty(IT28_REFERENCE_KEY_, JSON.stringify({ snap: label, contentSha: meta.contentSha, release: meta.release, listContentSha: list.contentSha, at: new Date().toISOString() }));
+      out.reference = label; out.contentSha = String(meta.contentSha).slice(0, 16); out.release = meta.release; out.listContentSha = String(list.contentSha).slice(0, 16);
     } else if (step.do === 'markSettled') {
       // The reference of the stages: the last snapshot, taken after an update that changed nothing (the job checks
       // that). A completed report is not a fixed point of its own release: its first update on a copy brings it to

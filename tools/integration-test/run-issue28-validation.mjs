@@ -18,6 +18,7 @@ import path from 'path';
 import { createRequire } from 'module';
 import { execFileSync, spawnSync } from 'child_process';
 import zlib from 'zlib';
+import crypto from 'crypto';
 
 const require = createRequire(import.meta.url);
 const J = require('./issue28-jobs.js');
@@ -114,6 +115,14 @@ async function waitFor(job, target) {
           if (journal) fs.writeFileSync(path.join(dir, file), JSON.stringify(journal, null, 1));
           else lateTimings.push({ dir, name: job.id + ' ' + s.journalFile, file });
         }
+        // A compare with every line that did not fit into the result (since 2026-12-02): every line, a record of its own.
+        if (s.allFile) {
+          const diff = J.assemble(job.id + ' ' + s.allFile, files);
+          const file = job.id + '.' + s.allFile + '.json';
+          console.log('  every line of step ' + (i + 1) + ' (' + s.allLines + '): ' + (diff ? 'saved (' + file + ')' : 'its record is not written yet'));
+          if (diff) fs.writeFileSync(path.join(dir, file), JSON.stringify(diff, null, 1));
+          else lateTimings.push({ dir, name: job.id + ' ' + s.allFile, file });
+        }
         if (!s.timing || !s.timing.file) return;
         const timing = J.assemble(job.id + ' ' + s.timing.file, files);
         const t = s.timing;
@@ -189,6 +198,12 @@ const precheck = async (t) => {
   try { strings = zipFile(b, 'xl/sharedStrings.xml'); } catch (e) { strings = null; }
   const ok = r.ok && !!strings && strings.toString('utf8').indexOf(l.must) !== -1;
   console.log('TDoc list precheck (' + t + '): HTTP ' + r.status + ', ' + b.length + ' bytes, ' + (ok ? 'contains ' + l.must : 'does NOT contain ' + l.must + ' -- the plan does not start'));
+  // After final run 3 (2026-12-02): the version of the list the plan starts on (the jobs check its content themselves).
+  const source = { target: t, url: l.url, status: r.status, bytes: b.length, lastModified: r.headers.get('last-modified') || '', etag: r.headers.get('etag') || '', sha256: crypto.createHash('sha256').update(b).digest('hex'), at: new Date().toISOString() };
+  console.log('  source: ' + l.url + ', Last-Modified ' + (source.lastModified || '-') + ', ETag ' + (source.etag || '-') + ', SHA-256 ' + source.sha256);
+  const dir = path.join(ROOT, 'dist', 'integration-test', 'i28-copies', t);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'source-list-' + source.at.replace(/[-:]/g, '').slice(0, 15) + '.json'), JSON.stringify(source, null, 1));
   return ok;
 };
 // --from <n>: resume the plan at its n-th job (1 = the first), after jobs that already passed.
