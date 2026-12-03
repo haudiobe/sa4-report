@@ -23,7 +23,7 @@ T-2026.10.36 code (tests/i36-linked-meetings.test.js, A).
 |---|---|---|
 | `LINKED_MEETINGS` | `{ v: 1, nextKey, sources: [record], sessionSources: { sessionId: key } }` (`nextKey` only grows: a key is never reused) | Linked Meetings… (accept, remove, sessions) |
 | `LINKED_DUPLICATES` | `{ tdoc: sourceKey }`: the choice for a TDoc number listed by two meetings | accept, *decideLinkedDuplicates* |
-| `LINKED_TDOC_SOURCES` | `{ v: 1, at, tdocs: { tdoc: key }, skipped: [...] }`: provenance, **cumulative** (a TDoc keeps its source when its list later moves it out of the report's agenda) | an update or a build, after every list passed |
+| `LINKED_TDOC_SOURCES` | `{ v: 1, at, tdocs: { tdoc: key }, skipped: [...], skippedTotal }`: provenance of the TDocs of **linked** meetings (a number not listed is the report's own meeting's), **cumulative** (a TDoc keeps its source when its list later moves it out of the report's agenda). Of the TDocs not placed, those not excluded on purpose, at most 40, with their total. Over 8,500 characters the update stops before any change (one property holds 9 KB) | an update or a build, after every list passed |
 
 A record holds:
 - `key` (`L1`, `L2`, …; a sequence number, never a year or a prefix);
@@ -159,15 +159,25 @@ These are the defaults chosen. Each can be changed before the release.
    meetings.
 5. **CENTRAL background updates fail closed for a linked report** (owner review, 2026-12-03). CENTRAL cannot read
    the report's document properties, so linking marks the report **document** with a named range
-   (`SA4_LINKED_MEETINGS`), invisible in the text. The mark is set when a meeting is linked, kept by every update and
-   build of the report itself, and removed with the last linked meeting.
+   (`SA4_LINKED_MEETINGS`) on the first paragraph, invisible in the text.
+   - Linking sets the mark **first**; when it cannot be set, the meeting is not linked.
+   - Every update and build of the report itself makes the mark follow the configuration: set again when it is
+     missing (Build from Scratch clears the body and with it the mark; a deleted first paragraph takes it too), removed
+     when the report has no linked meetings (a copy of a linked report keeps the named range but not the properties).
+     A mark that cannot be set is said by Update Report Now, the build result, Report Status Summary and the dialog.
+   - Removing the last linked meeting removes it.
+   - Between a deleted first paragraph and the report's next own update, the mark is missing (residual risk; the
+     report's own scheduler closes it at its next run).
    - `continuousUpdateForDocument_` (the CENTRAL scheduler's entry) refuses before `continuousUpdateCore_` starts when
-     the document has the mark, or when `LINKED_MEETINGS` reached the central state. The message is "…a background
+     the document has the mark, **or when the mark cannot be read** (fail closed). A linked configuration in the
+     central state would refuse too; `LINKED_MEETINGS` is not an adoption key, so that is a second line only. The message is "…a background
      update by the CENTRAL add-on would read only one of their TDoc lists, so it is refused and nothing was changed.
      The report is updated by its own automatic updates (🔄 Automatic Updates…) or by Update Report Now." No write is
      made and `lastRunAt` is not advanced.
    - Every list read of a background run (`downloadAndGroupTdocs_`) refuses the same way, as a second line of
      defence.
+   - "Enable Automatic Updates" of the add-on refuses a linked report (the mark, or a mark that cannot be read):
+     nothing is adopted or registered.
    - **This works only once CENTRAL runs Code.js 2.32.0 or later.** An older CENTRAL does not know the mark. Linking
      therefore needs an explicit confirmation in the dialog: "This report is not updated by the CENTRAL add-on in the
      background, or CENTRAL runs Code.js 2.32.0 or later".
@@ -186,8 +196,23 @@ An independent review found 11 issues. Nine are fixed and tested (section L of t
 in the dialog, cumulative provenance, no anchor from a refused linked build, session ties that keep current sessions,
 the rule preview, the first-use anchor, comparing with every live list, key reuse, the lock on the duplicate choice,
 and the web import. Two are documented, not changed: the linked drafts folders depend on the report's own folder
-(rule 6), and the CENTRAL add-on's background updates read one list (decision 5). An ordinary report reads one more document property per list read and per resolver (cost
-only, no change in output).
+(rule 6), and the CENTRAL add-on's background updates read one list (since resolved by decision 5). An ordinary report
+reads one more document property per list read and per resolver (cost only, no change in output).
+
+A second independent review (of the owner-review changes) found 9 issues; all are fixed and tested (section N):
+- Build from Scratch cleared the mark it had just set: the mark is set again once the body is written.
+- A mark that could not be read let the background run go on: it now refuses.
+- A mark that could not be set was silent: linking is refused, and an update or build says so.
+- A copy of a linked report kept a mark nobody could remove: the report's own update removes it.
+- "Enable Automatic Updates" of the add-on registered a linked report: refused.
+- The central-state check could not see an adopted `LINKED_MEETINGS` (not an adoption key): documented as a second line.
+- The stored TDocs not placed were cut at 200 before the excluded ones were taken out, and the provenance could pass
+  9 KB: only linked TDocs and TDocs not placed are stored (40, with the total); too large stops before any change.
+- Update Report Now did not mention TDocs not placed when another part had failed: it is added to every message.
+- After Save in the dialog the banner listed the items just mapped: they are no longer listed; a target named like an
+  object property ("toString") is refused.
+
+An ordinary (single-meeting) report: its update and build read the document's named ranges once more (no output change).
 
 ## Tests
 
@@ -206,6 +231,8 @@ list of each meeting by its ID.
 | Sessions | Upload and reservation rules filtered by source; unchanged without ties |
 | Revisions | Linked folder for its own TDocs only; shared folder not read twice; unreadable folder only logged |
 | Dialog | Preview is read-only; stale token, undecided duplicate and unmapped item are refused; link; remove blocked or allowed; first-use anchor; escaped page |
+| CENTRAL | Background run of a linked report refused before the update starts, nothing written, `lastRunAt` not advanced; mark lost by Build from Scratch set again; deleted mark reported and set again; unreadable mark refused; mark that cannot be set refuses linking; stale mark of a copy removed; add-on registration refused |
+| Not placed | Update Report Now (also with other failures), build result, Status, dialog banner; Save takes them out; 45 not placed: 40 stored, total 45 |
 
 The ledger layer `codeWithoutIssue36` / `creatorWithoutIssue36` (tests/helpers/before-structure-fix.js) gives back
 T-2026.10.36 byte for byte. It is taken out before the older layers.

@@ -1574,9 +1574,11 @@ function continuousUpdateCore_(context) {
       result.notUpdated = true;
       throw e;
     }
-    // Issue #36: TDocs of linked meetings not placed (agenda item not in the report) -- the update is not complete (ISSUE 36 section).
-    const linkedNotPlaced = linkedSkippedForStatus_(context);
-    if (linkedNotPlaced.length) result.linkedSkipped = linkedNotPlaced;
+    // Issue #36: TDocs of linked meetings not placed (agenda item not in the report) -- the update is not complete; and the
+    // document mark that stops CENTRAL follows the configuration (ISSUE 36 section).
+    const linkedNotPlaced = linkedSkippedSummary_(context);
+    if (linkedNotPlaced.total) { result.linkedSkipped = linkedNotPlaced.list; result.linkedSkippedTotal = linkedNotPlaced.total; }
+    if (!refreshLinkedMeetingsMarker_(context)) result.linkedMarkMissing = true;
     // After T-2026.10.31: a TDoc the meeting-room server has is no longer taken as reserved (UNDISPOSED DOCUMENTS section).
     perfTimed_('meeting-room availability (applyLocalDocsAvailabilitySafely_)', () => applyLocalDocsAvailabilitySafely_(tdocGroups, context));
     // After issue 28 A: what an interrupted update may have left, before the report is scanned (ISSUE 28 A section).
@@ -2245,6 +2247,12 @@ function enableAutomaticUpdatesForAddon() {
   const context = { documentId: documentId, mode: 'addon-interactive' };
 
   withAddonScriptLock_(function () {
+    // Issue #36: a report with linked meetings is not registered for background updates (ISSUE 36 section).
+    const linkedRefusal = linkedMeetingsAddonRefusal_(context);
+    if (linkedRefusal) {
+      ui.alert('Could Not Enable Automatic Updates', linkedRefusal, ui.ButtonSet.OK);
+      return;
+    }
     // ADDON-005 (live-test follow-up): always (re-)adopt, not just when
     // never-before-registered. adoptReportDocumentForAddon_() is
     // idempotent (ADDON-003) -- re-running it on an already-adopted
@@ -13477,6 +13485,8 @@ function buildSkeletonWithTdocTables(options) {
   // verified record of this report). Nothing is created or shared here, and Drive is not asked.
   if (templateRuntimeRelease_() && typeof finishSharedMinutesRebuild_ === 'function') reallocationRestoreNote += finishSharedMinutesRebuild_(body);
   reallocationRestoreNote += dispositionSummaryNote;
+  // Issue #36: the mark that stops CENTRAL again (the body was cleared), and TDocs of linked meetings not placed (ISSUE 36 section).
+  reallocationRestoreNote += finishLinkedMeetingsBuild_();
 
   // TEMPLATE-002C: Full Build formats once, after its enrichment phases.
   if (!(options && options.skipFormatting)) removeRowHeightAndSpacing();
@@ -33513,6 +33523,9 @@ function discussionSubjectClientScript_() {
 const LINKED_MEETINGS_KEY_ = 'LINKED_MEETINGS';
 const LINKED_DUPLICATES_KEY_ = 'LINKED_DUPLICATES';
 const LINKED_TDOC_SOURCES_KEY_ = 'LINKED_TDOC_SOURCES';
+// The provenance is one property (9 KB at most): the TDocs not placed are kept up to this many, with their total.
+const LINKED_SKIPPED_STORED_ = 40;
+const LINKED_PROVENANCE_MAX_CHARS_ = 8500;
 const LINKED_PRIMARY_KEY_ = 'primary';
 const LINKED_MEETINGS_ERROR_ = 'Linked meetings';
 // A named range of the report document: the mark a background run (the CENTRAL add-on, which cannot read the report's
@@ -33574,14 +33587,74 @@ function hasLinkedMeetings_(context) {
   return !parsed.ok || parsed.config.sources.length > 0;
 }
 
-/** Whether the report document carries the linked-meetings mark. Never throws (false when it cannot be read). */
-function hasLinkedMeetingsMarker_(context) {
+/**
+ * Whether the report document carries the linked-meetings mark. `strict` (the background check): a document or mark that
+ * cannot be read throws, so the run is refused (fail closed). Otherwise never throws (false). A document object without
+ * named ranges at all (only test fakes) has no mark.
+ */
+function hasLinkedMeetingsMarker_(context, strict) {
+  let doc;
   try {
+    doc = getReportDocument_(context);
+  } catch (e) {
+    if (strict) throw e;
+    return false;
+  }
+  if (!doc || typeof doc.getNamedRanges !== 'function') return false;
+  try {
+    return doc.getNamedRanges(LINKED_MEETINGS_MARKER_).length > 0;
+  } catch (e) {
+    if (strict) throw linkedMeetingsError_('the document mark of linked meetings could not be read (' + e.message + '), so a background update by the CENTRAL add-on is refused and nothing was changed');
+    return false;
+  }
+}
+
+/**
+ * A report's own update or build (never a background run): the mark follows the configuration -- set when the report has
+ * linked meetings, removed when it has none (a copy of a linked report keeps the named range but not the properties).
+ * true when the mark is as it should be afterwards. Never throws.
+ */
+function refreshLinkedMeetingsMarker_(context) {
+  if (context && context.mode === 'addon-background') return true;
+  let linked;
+  try { linked = hasLinkedMeetings_(context); } catch (e) { return true; }
+  let doc;
+  try { doc = getReportDocument_(context); } catch (e) { return !linked; }
+  if (!doc || typeof doc.getNamedRanges !== 'function') return true;
+  let have;
+  try { have = doc.getNamedRanges(LINKED_MEETINGS_MARKER_).length > 0; } catch (e) { return !linked; }
+  if (have === linked) return true;
+  const done = setLinkedMeetingsMarker_(linked, context);
+  if (done) Logger.log('Linked meetings: the document mark was ' + (linked ? 'set again' : 'removed (no linked meetings)'));
+  return done || !linked;
+}
+
+/** Whether the mark is missing on a linked report (Status, dialog). false when it cannot be told. Never throws. */
+function linkedMeetingsMarkerMissing_(context) {
+  try {
+    if (!hasLinkedMeetings_(context)) return false;
     const doc = getReportDocument_(context);
-    return !!(doc && typeof doc.getNamedRanges === 'function' && doc.getNamedRanges(LINKED_MEETINGS_MARKER_).length);
+    if (!doc || typeof doc.getNamedRanges !== 'function') return false;
+    return doc.getNamedRanges(LINKED_MEETINGS_MARKER_).length === 0;
   } catch (e) {
     return false;
   }
+}
+
+/**
+ * Build from Scratch cleared the body, and with it the mark: set again once the body is written, and the TDocs of linked
+ * meetings not placed. The note of the build result ('' when there is nothing to say).
+ */
+function finishLinkedMeetingsBuild_() {
+  let note = '';
+  if (!refreshLinkedMeetingsMarker_(null)) note += '\n\n⚠ Linked meetings: the document mark for the CENTRAL add-on could not be set. Run Update Report Now to set it.';
+  const skipped = linkedSkippedSummary_(null);
+  if (skipped.total) {
+    note += '\n\n🚩 ' + skipped.total + ' TDoc(s) of linked meetings were NOT placed (their agenda item is not in the report): ' +
+      skipped.list.slice(0, 10).map(function (x) { return x.tdoc + ' (' + x.source + ', ' + x.item + ')'; }).join(', ') + (skipped.total > 10 ? ', ...' : '') +
+      '. Map or exclude them in Linked Meetings… (🗓 menu).';
+  }
+  return note;
 }
 
 /** Sets (on) or removes the mark. A failure is logged: the configuration itself is the authority in the report. */
@@ -33600,16 +33673,35 @@ function setLinkedMeetingsMarker_(on, context) {
 
 /**
  * A background run (CENTRAL) on a report with linked meetings: refused before anything is read or written. The mark of
- * the document, or a LINKED_MEETINGS that reached the central state, is enough. Interactive and bound runs pass.
+ * the document is what CENTRAL can see (it cannot read the report's own properties). A mark that cannot be read refuses
+ * too. A linked configuration in the central state would also refuse; LINKED_MEETINGS is not an adoption key today, so
+ * that is a second line only. Interactive and bound runs pass.
  */
 function assertLinkedMeetingsNotInBackground_(context) {
   if (!context || context.mode !== 'addon-background') return;
   let central = false;
-  try { central = !!String(getReportStateStore_(context).getProperty(LINKED_MEETINGS_KEY_) || '').trim(); } catch (e) { central = false; }
-  if (central || hasLinkedMeetingsMarker_(context)) {
+  try { central = hasLinkedMeetings_(context); } catch (e) { central = false; /* the run fails on its own state */ }
+  if (central || hasLinkedMeetingsMarker_(context, true)) {
     Logger.log('Linked meetings: background update refused');
     throw linkedMeetingsError_(LINKED_MEETINGS_BACKGROUND_ERROR_);
   }
+}
+
+/**
+ * "Enable Automatic Updates" of the add-on on a report with linked meetings: the refusal text, or '' to go on. The mark of
+ * the document decides (the add-on cannot read the report's own properties); a mark that cannot be read refuses.
+ */
+function linkedMeetingsAddonRefusal_(context) {
+  let linked;
+  try { linked = hasLinkedMeetings_(context); } catch (e) { linked = false; /* adoption reads the same state and fails on it */ }
+  if (!linked) {
+    let doc = null;
+    try { doc = getReportDocument_(context); } catch (e) { doc = null; /* not open: adoption fails on its own */ }
+    if (doc && typeof doc.getNamedRanges === 'function') {
+      try { linked = doc.getNamedRanges(LINKED_MEETINGS_MARKER_).length > 0; } catch (e) { linked = true; /* the mark cannot be read: fail closed */ }
+    }
+  }
+  return linked ? 'This report has linked meetings (Linked Meetings…). A background update by the CENTRAL add-on would read only one of their TDoc lists, so it is not registered. Use the report\'s own automatic updates (🔄 Automatic Updates…) instead.' : '';
 }
 
 /** A linked-meetings error that stops the run before anything changes. */
@@ -33658,7 +33750,8 @@ function assertLinkedSourceIdentity_(data, linkedSource) {
 
 /** Pure: the agenda item numbers the report has: PARSED_AGENDA and the items of the primary list. */
 function linkedReportAgendaItems_(parsedAgendaText, primaryGroups) {
-  const items = {};
+  // No prototype: an item named "constructor" or "toString" is not taken as present.
+  const items = Object.create(null);
   try {
     const parsed = JSON.parse(parsedAgendaText || '[]');
     if (Array.isArray(parsed)) parsed.forEach(function (it) { const n = String((it && it.number) || '').trim(); if (n) items[n] = true; });
@@ -33699,7 +33792,7 @@ function mergeLinkedTdocGroups_(primary, additional, reportItems, duplicates) {
     return { ok: false, groups: {}, tdocs: {}, skipped: [], undecided: undecided,
       error: undecided.length + ' TDoc number(s) are in the lists of two meetings and no source was chosen for them (' + undecided.slice(0, 5).map(function (u) { return u.tdoc + ': ' + u.sources.join('/'); }).join(', ') + (undecided.length > 5 ? ', ...' : '') + ') -- choose one in Linked Meetings…' };
   }
-  const groups = {};
+  const groups = Object.create(null);
   const tdocs = {};
   const skipped = [];
   const put = function (item, td, key) {
@@ -33771,32 +33864,58 @@ function downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use) 
   if (use === 'update' || use === 'build') {
     // Cumulative: a TDoc once placed keeps its source, also when its list later moves it to an item the report does not have
     // (its table stays in the report, so its meeting cannot be removed). This run's placement wins.
-    const before = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_)).tdocs || {};
-    store.setProperty(LINKED_TDOC_SOURCES_KEY_, JSON.stringify({ v: 1, at: new Date().toISOString(), tdocs: Object.assign({}, before, merged.tdocs), skipped: merged.skipped.slice(0, 200) }));
+    // Only TDocs of linked meetings are kept (a number not listed is the report's own meeting's), and of the TDocs not
+    // placed only those not excluded on purpose, at most LINKED_SKIPPED_STORED_, with their total: one property holds 9 KB.
+    const all = Object.assign({}, loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_)).tdocs || {}, merged.tdocs);
+    const tdocs = {};
+    Object.keys(all).sort().forEach(function (t) { if (all[t] !== LINKED_PRIMARY_KEY_) tdocs[t] = all[t]; });
+    const notPlaced = merged.skipped.filter(function (x) { return x.reason !== 'excluded'; });
+    const text = JSON.stringify({ v: 1, at: new Date().toISOString(), tdocs: tdocs, skipped: notPlaced.slice(0, LINKED_SKIPPED_STORED_), skippedTotal: notPlaced.length });
+    if (text.length > LINKED_PROVENANCE_MAX_CHARS_) {
+      throw linkedMeetingsError_('the record of which meeting each TDoc came from (' + Object.keys(tdocs).length + ' TDocs of linked meetings) is too large to be stored -- nothing was changed');
+    }
+    store.setProperty(LINKED_TDOC_SOURCES_KEY_, text);
   }
   if ((use === 'update' || use === 'build') && !(context && context.mode === 'addon-background') && !hasLinkedMeetingsMarker_(context)) setLinkedMeetingsMarker_(true, context);
   Logger.log('Linked meetings: ' + Object.keys(merged.tdocs).length + ' TDocs from ' + (config.sources.length + 1) + ' meetings, ' + merged.skipped.length + ' not placed');
   return merged.groups;
 }
 
-/** The TDocs of linked meetings the last update did not place (not those excluded on purpose). [] without linked meetings. */
-function linkedSkippedForStatus_(context) {
+/**
+ * The TDocs of linked meetings the last update did not place (not those excluded on purpose): { list, total }. An item
+ * mapped or excluded since (Linked Meetings…) is no longer listed; the next update places it. Never throws.
+ */
+function linkedSkippedSummary_(context) {
   try {
-    if (!hasLinkedMeetings_(context)) return [];
+    if (!hasLinkedMeetings_(context)) return { list: [], total: 0 };
     const prov = loadJsonObject_(getReportStateStore_(context).getProperty(LINKED_TDOC_SOURCES_KEY_));
-    return (prov.skipped || []).filter(function (x) { return x && x.reason !== 'excluded'; }).map(function (x) { return { tdoc: x.tdoc, source: x.source, item: x.item, reason: x.reason }; });
+    const maps = {};
+    readLinkedMeetings_(context).sources.forEach(function (x) { maps[x.key] = x.agendaMap || {}; });
+    const stored = (prov.skipped || []).filter(function (x) { return x && x.reason !== 'excluded'; });
+    const list = stored.filter(function (x) { return !Object.prototype.hasOwnProperty.call(maps[x.source] || {}, x.item); })
+      .map(function (x) { return { tdoc: x.tdoc, source: x.source, item: x.item, reason: x.reason }; });
+    const total = Math.max(list.length, (typeof prov.skippedTotal === 'number' ? prov.skippedTotal : stored.length) - (stored.length - list.length));
+    return { list: list, total: total };
   } catch (e) {
-    return [];
+    return { list: [], total: 0 };
   }
+}
+
+/** The TDocs of linked meetings not placed, as a list (see linkedSkippedSummary_()). [] without linked meetings. */
+function linkedSkippedForStatus_(context) {
+  return linkedSkippedSummary_(context).list;
 }
 
 /** Report Status Summary: the warning lines, first. [] when nothing is missing. */
 function linkedSkippedStatusLines_(context) {
-  const skipped = linkedSkippedForStatus_(context);
-  if (!skipped.length) return [];
-  return ['\n🚩 LINKED MEETINGS: ' + skipped.length + ' TDoc(s) NOT in the report -- their agenda item is not in it:']
+  const mark = linkedMeetingsMarkerMissing_(context)
+    ? ['\n⚠ LINKED MEETINGS: the document mark that stops CENTRAL background updates is missing. Run Update Report Now to set it.\n'] : [];
+  const summary = linkedSkippedSummary_(context);
+  const skipped = summary.list;
+  if (!summary.total) return mark;
+  return mark.concat(['\n🚩 LINKED MEETINGS: ' + summary.total + ' TDoc(s) NOT in the report -- their agenda item is not in it:'])
     .concat(skipped.slice(0, 15).map(function (x) { return '   - ' + x.tdoc + ' (' + x.source + ', agenda item ' + x.item + ')'; }))
-    .concat(skipped.length > 15 ? ['   - ...'] : [])
+    .concat(summary.total > skipped.slice(0, 15).length ? ['   - ...'] : [])
     .concat(['   Map or exclude them: 🗓 Sessions and Attendance › Linked Meetings…. The report is not complete until then.\n']);
 }
 
@@ -34086,8 +34205,9 @@ function acceptLinkedMeeting(meetingId, token, decisions) {
     const dups = loadJsonObject_(store.getProperty(LINKED_DUPLICATES_KEY_));
     Object.keys(settled.duplicates).forEach(function (t) { dups[t] = settled.duplicates[t]; });
     if (Object.keys(settled.duplicates).length) store.setProperty(LINKED_DUPLICATES_KEY_, JSON.stringify(dups));
+    // The mark first: a linked report CENTRAL could not recognize is not created.
+    if (!setLinkedMeetingsMarker_(true, null)) return { ok: false, error: 'The document mark that stops CENTRAL background updates could not be set, so the meeting was not linked. Try again.' };
     store.setProperty(LINKED_MEETINGS_KEY_, JSON.stringify(config));
-    setLinkedMeetingsMarker_(true, null);
     Logger.log('Linked meetings: ' + record.key + ' = meeting ' + record.meetingId + ' linked');
     return { ok: true, key: record.key, message: 'Meeting ' + record.meetingId + ' (' + record.name + ') is linked as ' + record.key + '. Its TDocs are added at the next update.' };
   } finally {
@@ -34217,12 +34337,14 @@ function mapLinkedAgendaItems(mapping) {
     const config = readLinkedMeetings_(null);
     const items = linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {});
     let n = 0;
+    // An agenda item of the report's agenda (no prototype names). An item only the report's own TDoc list has is not offered.
+    const known = function (target) { return target in items; };
     for (const key in (mapping || {})) {
       const record = config.sources.filter(function (x) { return x.key === key; })[0];
       if (!record) return { ok: false, error: 'No linked meeting ' + key + '.' };
       for (const item in mapping[key]) {
         const target = String(mapping[key][item] || '');
-        if (target !== 'exclude' && !items[target]) return { ok: false, error: 'Agenda item ' + target + ' is not in the report.' };
+        if (target !== 'exclude' && !known(target)) return { ok: false, error: 'Agenda item ' + target + ' is not in the report.' };
         record.agendaMap = Object.assign({}, record.agendaMap || {}, { [item]: target });
         n++;
       }
@@ -34259,7 +34381,8 @@ function linkedMeetingsData() {
   const prov = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_));
   const counts = {};
   Object.keys(prov.tdocs || {}).forEach(function (t) { counts[prov.tdocs[t]] = (counts[prov.tdocs[t]] || 0) + 1; });
-  out.provenance = { at: prov.at || '', counts: counts, skipped: (prov.skipped || []).length };
+  out.provenance = { at: prov.at || '', counts: counts,
+    skipped: typeof prov.skippedTotal === 'number' ? prov.skippedTotal : (prov.skipped || []).filter(function (x) { return x && x.reason !== 'excluded'; }).length };
   out.sources = parsed.config.sources.map(function (s) {
     return { key: s.key, meetingId: s.meetingId, name: s.name, startDate: s.startDate, endDate: s.endDate, tdocListUrl: s.tdocListUrl, agendaTdoc: s.agendaTdoc,
       anchor: s.anchor ? s.anchor.tdoc : '', revisionsUrl: s.revisionsUrl, agendaMap: s.agendaMap || {}, linkedAt: s.linkedAt || '', tdocs: counts[s.key] || 0 };
@@ -34268,6 +34391,8 @@ function linkedMeetingsData() {
   out.sessionSources = parsed.config.sessionSources;
   out.duplicates = loadJsonObject_(store.getProperty(LINKED_DUPLICATES_KEY_));
   out.skipped = linkedSkippedForStatus_(null);
+  out.skippedTotal = linkedSkippedSummary_(null).total;
+  out.markMissing = linkedMeetingsMarkerMissing_(null);
   out.reportItems = Object.keys(linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {})).sort();
   return out;
 }
@@ -34294,9 +34419,10 @@ function linkedMeetingsHtml_() {
     'function show(d){data=d;var h="";if(!d.adhoc)h+="<p class=err>This is not an ad-hoc report: linked meetings are not available.</p>";if(d.error)h+="<p class=err>"+esc(d.error)+"</p>";' +
     'h+="<table><tr><th>Source</th><th>Meeting</th><th>Identity</th><th>Drafts</th><th>TDocs</th><th></th></tr>";' +
     'h+="<tr><td>primary</td><td>"+esc(d.primary.meetingId)+"</td><td>"+(d.primary.agendaTdoc?"agenda "+esc(d.primary.agendaTdoc):(d.primary.anchor?"anchor "+esc(d.primary.anchor):"<span class=err>none yet</span>"))+"</td><td></td><td>"+(d.provenance.counts.primary||0)+"</td><td></td></tr>";' +
-    'if(d.skipped&&d.skipped.length){var g={};d.skipped.forEach(function(x){var k=x.source+"|"+x.item;(g[k]=g[k]||[]).push(x.tdoc);});h="<div style=\'border:2px solid #b00020;padding:6px;margin-bottom:8px\'><b class=err>"+d.skipped.length+" TDoc(s) of linked meetings are NOT in the report</b> (their agenda item is not in it). Place them under an agenda item of the report, or exclude them:<table><tr><th>Meeting</th><th>Item</th><th>TDocs</th><th>Place under</th></tr>"+Object.keys(g).map(function(k){var p=k.split("|");return "<tr><td>"+esc(p[0])+"</td><td>"+esc(p[1])+"</td><td>"+g[k].map(esc).join(", ")+"</td><td><select data-m=\'"+esc(k)+"\'><option value=\'\'>choose…</option><option value=exclude>exclude</option>"+d.reportItems.map(function(i){return "<option>"+esc(i)+"</option>";}).join("")+"</select></td></tr>";}).join("")+"</table><button onclick=\'saveMap()\'>Save</button></div>"+h;}' +
+    'if(d.markMissing){h+="<p class=err>The document mark that stops background updates by the CENTRAL add-on is missing. Run Update Report Now to set it.</p>";}' +
+    'if(d.skipped&&d.skipped.length){var g={};d.skipped.forEach(function(x){var k=x.source+"|"+x.item;(g[k]=g[k]||[]).push(x.tdoc);});h="<div style=\'border:2px solid #b00020;padding:6px;margin-bottom:8px\'><b class=err>"+(d.skippedTotal||d.skipped.length)+" TDoc(s) of linked meetings are NOT in the report</b> (their agenda item is not in it). Place them under an agenda item of the report, or exclude them:<table><tr><th>Meeting</th><th>Item</th><th>TDocs</th><th>Place under</th></tr>"+Object.keys(g).map(function(k){var p=k.split("|");return "<tr><td>"+esc(p[0])+"</td><td>"+esc(p[1])+"</td><td>"+g[k].map(esc).join(", ")+"</td><td><select data-m=\'"+esc(k)+"\'><option value=\'\'>choose…</option><option value=exclude>exclude</option>"+d.reportItems.map(function(i){return "<option>"+esc(i)+"</option>";}).join("")+"</select></td></tr>";}).join("")+"</table><button onclick=\'saveMap()\'>Save</button></div>"+h;}' +
     'd.sources.forEach(function(s){h+="<tr><td>"+esc(s.key)+"</td><td>"+esc(s.meetingId)+" "+esc(s.name)+"<br><span class=note>"+esc(s.startDate||"")+" – "+esc(s.endDate||"")+"</span></td><td>"+(s.agendaTdoc?"agenda "+esc(s.agendaTdoc):"anchor "+esc(s.anchor))+"</td><td>"+(s.revisionsUrl?esc(s.revisionsUrl):"<span class=note>not set</span>")+"</td><td>"+s.tdocs+"</td><td><button onclick=\\"removeSrc(\'"+esc(s.key)+"\')\\">Remove</button></td></tr>";});' +
-    'h+="</table><p class=note>Updates by the CENTRAL add-on in the background read the report\'s own list only: for a report with linked meetings use the report\'s own automatic updates.</p>";' +
+    'h+="</table><p class=note>The CENTRAL add-on (Code.js 2.32.0 or later) refuses background updates of a report with linked meetings and changes nothing: use the report\'s own automatic updates.</p>";' +
     'h+="<p><button onclick=\'checkLists()\'>Check the lists now</button> <span id=chk></span></p>";' +
     'h+="<p class=note>Last update: "+esc(d.provenance.at||"never")+(d.provenance.skipped?"; "+d.provenance.skipped+" TDoc(s) not placed (agenda item not in the report; see the log)":"")+"</p>";' +
     'if(d.sources.length&&d.sessions.length){h+="<section><b>Sessions</b> (automatic assignment only; manual ones stay)<table><tr><th>Session</th><th>Meeting</th></tr>";' +
