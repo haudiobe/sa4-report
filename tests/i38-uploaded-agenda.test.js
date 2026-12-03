@@ -327,9 +327,9 @@ console.log('G. Override of a Portal agenda; back to the Portal');
   check('... an update never renames, moves or adds a heading', headings(r), portalHeads);
   r.build();
   check('Build from Scratch: the uploaded agenda', [headings(r)[0], r.order()], ['1.0 Audio SWG meeting', ['S4aA260218']]);
-  check('back to the Portal agenda: the mark goes, the workbook stays stored', [r.exec(() => r.s.useUploadedAgendaSource(false)).ok, r.marks(), r.docProps.getProperty('AGENDA_SOURCE'), !!r.docProps.getProperty('UPLOADED_AGENDA')], [true, [], 'portal', true]);
+  check('back to the Portal agenda: the workbook stays stored; the mark stays until Build from Scratch (the report keeps the uploaded agenda until then)', [r.exec(() => r.s.useUploadedAgendaSource(false)).ok, r.marks(), r.docProps.getProperty('AGENDA_SOURCE'), !!r.docProps.getProperty('UPLOADED_AGENDA')], [true, ['SA4_UPLOADED_AGENDA'], 'portal', true]);
   r.build();
-  check('... Build from Scratch: the Portal agenda again', headings(r).slice(0, 3), portalHeads.slice(0, 3));
+  check('... Build from Scratch: the Portal agenda again; the mark and the selection in effect end', [headings(r).slice(0, 3), r.marks(), r.docProps.getProperty('UPLOADED_AGENDA_SELECTION')], [portalHeads.slice(0, 3), [], null]);
   check('the stored agenda again (no new upload): the mark first', [r.exec(() => r.s.useUploadedAgendaSource(true)).ok, r.marks(), r.docProps.getProperty('AGENDA_SOURCE')], [true, ['SA4_UPLOADED_AGENDA'], 'uploaded']);
 }
 
@@ -478,7 +478,8 @@ console.log('K. CENTRAL fails closed');
   check('the paragraph of the mark deleted: Report Status Summary says so', /mark that stops CENTRAL background updates is missing/.test(m.exec(() => m.s.uploadedAgendaStatusLines_(null)).join('')), true);
   check('... the next own update sets it again', [m.update().success, m.marks()], [true, ['SA4_UPLOADED_AGENDA']]);
   m.docProps.setProperty('AGENDA_SOURCE', 'portal');
-  check('a stale mark (the source is the Portal now, e.g. a copy): the next own update removes it', [m.update().success, m.marks()], [true, []]);
+  m.docProps.deleteProperty('UPLOADED_AGENDA_SELECTION');
+  check('a stale mark (Portal source, no uploaded selection in effect, e.g. a copy): the next own update removes it', [m.update().success, m.marks()], [true, []]);
 }
 
 // ---------------------------------------------------------------- L
@@ -526,9 +527,29 @@ console.log('N. Independent review: the selection takes effect at the build; fai
   const bad = r.update();
   check('a selection in effect that cannot be read: the update is refused, the report unchanged (never every item)', [bad.success, /agenda selection of the uploaded agenda cannot be read/.test(bad.error), snapshot(r.body) === doc], [false, true, true]);
   check('... Report Status Summary says so', /selection in effect cannot be read/.test(r.exec(() => r.s.uploadedAgendaStatusLines_(null)).join('')), true);
-  check('... Build from Scratch is refused as well (apply again first)', r.build().ok, false);
-  r.docProps.deleteProperty('UPLOADED_AGENDA_SELECTION');
-  check('... no selection in effect (no Build from Scratch with the uploaded agenda yet): the default selector of the agenda the report was built with', r.exec(() => r.s.uploadedAgendaSelector_(null)), null);
+  check('... the remedy: Apply again removes it', [r.apply({ roots: ['1', '3'] }).ok, r.docProps.getProperty('UPLOADED_AGENDA_SELECTION')], [true, null]);
+  const rebuilt = r.build();
+  check('... and Build from Scratch writes a new one; updates go on', [rebuilt.ok, JSON.parse(r.docProps.getProperty('UPLOADED_AGENDA_SELECTION')).length, r.update().success], [true, 16, true]);
+  // B. Built with the upload, switched to the Portal, not built again: updates keep the uploaded selection; so does the mark.
+  const sw = report({ [PRIMARY_ID]: Object.assign(AUDIO_LIST(), { agenda: 'S4aA260090' }) }, { noBuild: true });
+  sw.apply({ roots: ['1'] });
+  sw.build();
+  const swHeads = headings(sw);
+  check('switched to the Portal after a build with the upload', sw.exec(() => sw.s.useUploadedAgendaSource(false)).ok, true);
+  const swU = sw.update();
+  check('... an update keeps the uploaded selection: no new heading, the other TDocs named', [swU.success, JSON.stringify(headings(sw)) === JSON.stringify(swHeads), swU.agendaOutside && swU.agendaOutside.total], [true, true, 2]);
+  check('... the CENTRAL mark stays while that selection is in effect', sw.marks(), ['SA4_UPLOADED_AGENDA']);
+  check('... Report Status Summary says the report keeps the uploaded agenda until Build from Scratch', /keeps the uploaded agenda it was built with/.test(sw.exec(() => sw.s.uploadedAgendaStatusLines_(null)).join('')), true);
+  const swB = sw.build();
+  const fresh = report({ [PRIMARY_ID]: Object.assign(AUDIO_LIST(), { agenda: 'S4aA260090' }) }, { noBuild: true, code: codeWithoutIssue38(fs.readFileSync(CODE_JS_PATH, 'utf8')).code });
+  fresh.build();
+  check('... Build from Scratch from the Portal agenda: the document of a Portal build by the PR #37 code; the selection and the mark end', [swB.ok, JSON.stringify(headings(sw)) === JSON.stringify(headings(fresh)), JSON.stringify(sw.order()) === JSON.stringify(fresh.order()), sw.docProps.getProperty('UPLOADED_AGENDA_SELECTION'), sw.marks()],
+    [true, true, true, null, []]);
+  // C. Applied before the first build (with a Portal agenda TDoc): an update already uses the applied selection.
+  const pre = report({ [PRIMARY_ID]: Object.assign(AUDIO_LIST(), { agenda: 'S4aA260090' }) }, { noBuild: true });
+  pre.apply({ roots: ['1'] });
+  const preU = pre.update();
+  check('applied, not built yet: an update places only the selection and names the rest', [preU.success, pre.order().sort(), headings(pre).filter((h) => /^(3\.3|5\.5\.8) /.test(h)), preU.agendaOutside && preU.agendaOutside.total], [true, ['S4aA260218', 'S4aA260219'], [], 2]);
   // 3. Build from Scratch: the marks are set again right after the body is cleared (a build that fails later keeps them).
   const m = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
   m.apply({ roots: ['1'] });
@@ -550,6 +571,12 @@ console.log('N. Independent review: the selection takes effect at the build; fai
   check('80,000 unclosed rows: refused as not well-formed, in well under a second', [hostile.ok, /not well-formed/.test(hostile.error), Date.now() - started < 1000], [false, true, true]);
   const cells = m.preview({ base64: B64({ sheets: [{ name: 'Feuil1', xml: '<worksheet><sheetData><row r="1">' + '<c r="A1">'.repeat(50000) + '</row></sheetData></worksheet>' }] }), fileName: 'x.xlsx' });
   check('unclosed cells: refused the same way', /not well-formed/.test(cells.error), true);
+  const started2 = Date.now();
+  const reordered = m.preview({ base64: B64({ sheets: [{ name: 'Feuil1', xml: '<worksheet><sheetData>' + '</row>'.repeat(40000) + '<row>'.repeat(40000) + '</sheetData></worksheet>' }] }), fileName: 'x.xlsx' });
+  check('end tags before their start tags (equal counts): refused as well, at once', [/not well-formed/.test(reordered.error), Date.now() - started2 < 1000], [true, true]);
+  const nested = m.exec(() => m.s.uploadedAgendaXmlBalanced_('<row><row></row></row>', ['row']));
+  const fine = m.exec(() => m.s.uploadedAgendaXmlBalanced_('<si><t xml:space="preserve">a</t><rPh sb="0"><t>b</t></rPh></si><si/><row r="1"/><row><c r="B2"/><c><f t="shared" si="0"/><v>1</v></c></row><tabColor rgb="x"/>', ['si', 't', 'rPh', 'row', 'c', 'f', 'v']));
+  check('... a nested row refused; self-closing tags, xml:space and look-alike tags (tabColor) accepted', [nested, fine], [false, true]);
   const sst = m.exec(() => m.s.readUploadedAgendaWorkbook_(signed(xlsx({ parts: [] })))).ok;
   check('a normal workbook still reads', sst, true);
   // 6. Too large to store: refused in the preview, before any mark, Drive copy or write.

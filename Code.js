@@ -33622,12 +33622,17 @@ function uploadedAgendaRunText_(xml) {
 function uploadedAgendaXmlBalanced_(xml, tags) {
   const text = String(xml || '');
   return tags.every(function (tag) {
-    let open = 0;
-    const re = new RegExp('<' + tag + '(?=[\\s/>])[^>]*>', 'g');
+    // Every start and end tag of `tag`, in document order: each start is closed before the next start, never a stray end.
+    const re = new RegExp('<(/?)' + tag + '(?=[\\s/>])[^>]*>', 'g');
+    let open = false;
     let m;
-    while ((m = re.exec(text)) !== null) if (m[0].charAt(m[0].length - 2) !== '/') open++;
-    const close = text.split('</' + tag + '>').length - 1;
-    return open === close;
+    while ((m = re.exec(text)) !== null) {
+      if (m[1]) { if (!open) return false; open = false; continue; }
+      if (m[0].charAt(m[0].length - 2) === '/') continue;
+      if (open) return false;
+      open = true;
+    }
+    return !open;
   });
 }
 
@@ -34032,12 +34037,36 @@ function readUploadedAgendaEffectiveSelection_(store) {
  * previous agenda). A selection in effect that cannot be read THROWS: never a silent fall-back to every agenda item.
  */
 function uploadedAgendaSelector_(context) {
+  if (uploadedAgendaPortalBuild_.on && !context) return null;
   let store;
   try { store = getReportStateStore_(context); } catch (e) { return null; }
-  if (String(store.getProperty(AGENDA_SOURCE_KEY_) || '') !== 'uploaded') return null;
+  // The selection in effect holds whatever the source is now: the report keeps the agenda it was built with until
+  // the next Build from Scratch (one from the Portal agenda ends it).
   const effective = readUploadedAgendaEffectiveSelection_(store);
   if (effective.status === 'invalid') throw new Error('The agenda selection of the uploaded agenda cannot be read, so nothing was changed. Open 🗓 Sessions and Attendance › Agenda Source…, apply the agenda again and run Build from Scratch.');
-  return effective.status === 'ok' ? normalizeAgendaSelector_({ mode: 'itemList', value: effective.numbers }) : null;
+  if (effective.status === 'ok') return normalizeAgendaSelector_({ mode: 'itemList', value: effective.numbers });
+  if (String(store.getProperty(AGENDA_SOURCE_KEY_) || '') !== 'uploaded' || uploadedAgendaBuilt_(store)) return null;
+  // Not built yet: the applied selection (there are no headings of another agenda to keep).
+  const stored = readUploadedAgenda_(store);
+  return stored.status === 'ok' ? normalizeAgendaSelector_({ mode: 'itemList', value: stored.record.selection }) : null;
+}
+
+/**
+ * Set by prepareUploadedAgendaForBuild_() for the Build from Scratch running now when it builds from the Portal agenda
+ * while an uploaded selection is in effect; cleared when that build is done (one execution).
+ */
+const uploadedAgendaPortalBuild_ = { on: false };
+
+/**
+ * Whether the report runs with an uploaded agenda: chosen as the source, or its selection still in effect (built with
+ * it, switched to the Portal, not built again). The CENTRAL mark and the "outside" record follow this. Never throws.
+ */
+function uploadedAgendaInEffect_(store) {
+  try {
+    return String(store.getProperty(AGENDA_SOURCE_KEY_) || '') === 'uploaded' || readUploadedAgendaEffectiveSelection_(store).status !== 'absent';
+  } catch (e) {
+    return false;
+  }
 }
 
 /**
@@ -34047,9 +34076,14 @@ function uploadedAgendaSelector_(context) {
 function uploadedAgendaBuildSelector_(use) {
   if (use !== 'build') return null;
   const state = uploadedAgendaState_(null);
-  if (!state.active) return null;
-  if (!state.ok) assertUploadedAgendaUsable_(null);
-  return normalizeAgendaSelector_({ mode: 'itemList', value: state.record.selection });
+  if (state.active) {
+    if (!state.ok) assertUploadedAgendaUsable_(null);
+    return normalizeAgendaSelector_({ mode: 'itemList', value: state.record.selection });
+  }
+  // A build from the Portal agenda of an ad-hoc report whose uploaded selection is still in effect: the released
+  // 'all' (this build ends that selection), never the old selection.
+  if (getMeetingIdentityConfig_().MEETING_TYPE === 'adhoc' && readUploadedAgendaEffectiveSelection_(getReportStateStore_(null)).status !== 'absent') return normalizeAgendaSelector_({ mode: 'all' });
+  return null;
 }
 
 /** Readiness: the value of the uploadedAgenda field ('uploaded' when the source is usable, else ''). */
@@ -34061,9 +34095,6 @@ function uploadedAgendaReadinessValue_(context) {
 /** Build and update: an uploaded agenda that is chosen but cannot be read stops the run before anything changes. */
 function assertUploadedAgendaUsable_(context) {
   const state = uploadedAgendaState_(context);
-  if (state.active && state.ok && readUploadedAgendaEffectiveSelection_(getReportStateStore_(context)).status === 'invalid') {
-    throw new Error('Cannot build report yet.\n\n• The agenda selection of the uploaded agenda cannot be read.\n\nOpen 🗓 Sessions and Attendance › Agenda Source…, apply the agenda again and run Build from Scratch.');
-  }
   if (state.active && !state.ok) {
     throw new Error('Cannot build report yet.\n\n• ' + state.error + '\n\nOpen 🗓 Sessions and Attendance › Agenda Source… and upload the agenda again, or use the Portal agenda.');
   }
@@ -34075,10 +34106,16 @@ function assertUploadedAgendaUsable_(context) {
  * point to an item of the selection.
  */
 function prepareUploadedAgendaForBuild_(cfg, reallocations) {
+  uploadedAgendaPortalBuild_.on = false;
   const identity = getMeetingIdentityConfig_();
   if (identity.MEETING_TYPE !== 'adhoc') return null;
   const state = uploadedAgendaState_(null);
-  if (!state.active) return null;
+  if (!state.active) {
+    // A build from the Portal agenda while an uploaded selection is still in effect: this build reads the Portal
+    // agenda and every TDoc (the released 'all'); it ends that selection when it is done.
+    if (readUploadedAgendaEffectiveSelection_(getReportStateStore_(null)).status !== 'absent') uploadedAgendaPortalBuild_.on = true;
+    return null;
+  }
   if (!state.ok) assertUploadedAgendaUsable_(null);
   const items = uploadedAgendaReportItems_(state.record.items.map(function (x) { return { number: x[0], title: x[1] }; }), state.record.selection);
   const problems = findReallocationBuildProblems_(reallocations, null, items.map(function (it) { return it.number; }));
@@ -34099,7 +34136,7 @@ function recordTdocsOutsideUploadedAgenda_(outside, use, linkedSource, context) 
   if (context && context.mode === 'addon-background') return;
   try {
     const store = getReportStateStore_(context);
-    if (String(store.getProperty(AGENDA_SOURCE_KEY_) || '') !== 'uploaded') {
+    if (!uploadedAgendaInEffect_(store)) {
       if (store.getProperty(UPLOADED_AGENDA_OUTSIDE_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_OUTSIDE_KEY_);
       return;
     }
@@ -34124,7 +34161,7 @@ function recordTdocsOutsideUploadedAgenda_(outside, use, linkedSource, context) 
 function uploadedAgendaOutsideSummary_(context) {
   try {
     const store = getReportStateStore_(context);
-    if (String(store.getProperty(AGENDA_SOURCE_KEY_) || '') !== 'uploaded') return { total: 0, items: {}, tdocs: [] };
+    if (!uploadedAgendaInEffect_(store)) return { total: 0, items: {}, tdocs: [] };
     const v = loadJsonObject_(store.getProperty(UPLOADED_AGENDA_OUTSIDE_KEY_));
     return { total: typeof v.total === 'number' ? v.total : 0, items: v.items || {}, tdocs: Array.isArray(v.tdocs) ? v.tdocs : [] };
   } catch (e) {
@@ -34169,7 +34206,9 @@ function uploadedAgendaStatusLines_(context) {
   const pending = state.active && state.ok ? uploadedAgendaPending_(context, state.record) : '';
   if (pending === 'invalid') lines.push('\n🚩 UPLOADED AGENDA: the agenda selection in effect cannot be read. Updates are refused; apply the agenda again and run Build from Scratch.\n');
   else if (pending) lines.push('\nℹ UPLOADED AGENDA: the applied agenda takes effect at the next Build from Scratch; until then updates keep the agenda the report was built with.\n');
-  if (state.active && uploadedAgendaMarkerMissing_(context)) lines.push('\n⚠ UPLOADED AGENDA: the document mark that stops CENTRAL background updates is missing. Run Update Report Now to set it.\n');
+  const inEffect = (function () { try { return uploadedAgendaInEffect_(getReportStateStore_(context)); } catch (e) { return false; } })();
+  if (!state.active && inEffect) lines.push('\nℹ UPLOADED AGENDA: the Portal agenda is the source; the report keeps the uploaded agenda it was built with until the next Build from Scratch.\n');
+  if (inEffect && uploadedAgendaMarkerMissing_(context)) lines.push('\n⚠ UPLOADED AGENDA: the document mark that stops CENTRAL background updates is missing. Run Update Report Now to set it.\n');
   const text = uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(context));
   if (text) lines.push('\n🚩 UPLOADED AGENDA: ' + text + '\n');
   return lines;
@@ -34177,6 +34216,7 @@ function uploadedAgendaStatusLines_(context) {
 
 /** Build from Scratch: the mark again (the body was cleared), and the TDocs outside the selection. The note ('' when nothing). */
 function finishUploadedAgendaBuild_() {
+  uploadedAgendaPortalBuild_.on = false;
   let note = '';
   // The selection this build used is now the one in effect (updates use it); a build from another source ends it.
   try {
@@ -34225,7 +34265,8 @@ function setUploadedAgendaMarker_(on, context) {
 /** The report's own update or build: the mark follows AGENDA_SOURCE. true when it is as it should be. Never throws. */
 function refreshUploadedAgendaMarker_(context) {
   if (context && context.mode === 'addon-background') return true;
-  const active = uploadedAgendaState_(context).active;
+  let active;
+  try { active = uploadedAgendaInEffect_(getReportStateStore_(context)); } catch (e) { active = false; }
   let doc;
   try { doc = getReportDocument_(context); } catch (e) { return !active; }
   if (!doc || typeof doc.getNamedRanges !== 'function') return true;
@@ -34250,7 +34291,7 @@ function uploadedAgendaMarkerMissing_(context) {
 function assertUploadedAgendaNotInBackground_(context) {
   if (!context || context.mode !== 'addon-background') return;
   let central = false;
-  try { central = String(getReportStateStore_(context).getProperty(AGENDA_SOURCE_KEY_) || '') === 'uploaded'; } catch (e) { central = false; }
+  try { central = uploadedAgendaInEffect_(getReportStateStore_(context)); } catch (e) { central = false; }
   if (central || hasUploadedAgendaMarker_(context, true)) {
     Logger.log('Uploaded agenda: background update refused');
     const error = new Error(UPLOADED_AGENDA_BACKGROUND_ERROR_);
@@ -34262,7 +34303,7 @@ function assertUploadedAgendaNotInBackground_(context) {
 /** "Enable Automatic Updates" of the add-on: the refusal text for a report with an uploaded agenda, or ''. */
 function uploadedAgendaAddonRefusal_(context) {
   let marked = false;
-  try { marked = String(getReportStateStore_(context).getProperty(AGENDA_SOURCE_KEY_) || '') === 'uploaded'; } catch (e) { marked = false; }
+  try { marked = uploadedAgendaInEffect_(getReportStateStore_(context)); } catch (e) { marked = false; }
   if (!marked) {
     let doc = null;
     try { doc = getReportDocument_(context); } catch (e) { doc = null; }
@@ -34471,6 +34512,7 @@ function applyUploadedAgenda(request) {
     if (!setUploadedAgendaMarker_(true, null)) return { ok: false, error: 'The document mark that stops CENTRAL background updates could not be set, so nothing was changed. Try again.' };
     const file = wb.stored ? Object.assign({}, wb.file) : { name: wb.file.name, bytes: wb.file.bytes, sha256: wb.file.sha256, sheet: preview.sheet, uploadedAt: now, driveFileId: driveFileId };
     writeUploadedAgenda_(store, { v: 1, file: file, items: sheet.items.map(function (it) { return [it.number, it.title]; }), selection: preview.numbers, appliedAt: now });
+    if (readUploadedAgendaEffectiveSelection_(store).status === 'invalid') store.deleteProperty(UPLOADED_AGENDA_SELECTION_KEY_);
     store.setProperty(AGENDA_SOURCE_KEY_, 'uploaded');
     Logger.log('Uploaded agenda: ' + preview.numbers.length + ' items of ' + JSON.stringify(file.name) + ' (sha256 ' + file.sha256.slice(0, 12) + ') applied');
     return { ok: true, message: 'The uploaded agenda is the agenda source of this report (' + preview.numbers.length + ' agenda items). ' +
@@ -34496,8 +34538,10 @@ function useUploadedAgendaSource(on) {
       return { ok: true, message: 'The stored uploaded agenda is the agenda source again. Build from Scratch writes its headings.' };
     }
     store.setProperty(AGENDA_SOURCE_KEY_, 'portal');
-    setUploadedAgendaMarker_(false, null);
-    if (store.getProperty(UPLOADED_AGENDA_OUTSIDE_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_OUTSIDE_KEY_);
+    if (!uploadedAgendaInEffect_(store)) {
+      setUploadedAgendaMarker_(false, null);
+      if (store.getProperty(UPLOADED_AGENDA_OUTSIDE_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_OUTSIDE_KEY_);
+    }
     return { ok: true, message: 'The Portal agenda is the agenda source again (the uploaded workbook stays stored). Build from Scratch writes its headings; until then updates keep the agenda the report was built with.' };
   } finally {
     lock.releaseLock();

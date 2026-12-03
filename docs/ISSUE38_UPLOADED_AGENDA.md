@@ -83,14 +83,17 @@ The upload happens in the report, not in the master template. Its configuration 
 5. **Apply changes neither the document nor what updates do.** An applied selection takes effect at the next **Build
    from Scratch**, which writes its headings and stores it as the selection in effect (`UPLOADED_AGENDA_SELECTION`).
    Until then:
-   - updates use the selection of the last build. Before the first build with an uploaded agenda they use the
-     released 'all', as before Apply;
+   - updates use the selection of the last build;
+   - a report built from another agenda keeps the released 'all';
+   - a report not built yet uses the applied selection;
    - Report Status Summary and the dialog say that a selection is pending.
 
    An update never renames, moves or removes a heading, and never creates a heading for an item outside the selection
    in effect.
-6. **Use the Portal agenda again** keeps the stored workbook, removes the mark and sets `AGENDA_SOURCE = 'portal'`.
-   A Build from Scratch from the Portal agenda then ends the selection in effect. **Use the stored uploaded agenda
+6. **Use the Portal agenda again** keeps the stored workbook and sets `AGENDA_SOURCE = 'portal'`. Until the next Build
+   from Scratch the report keeps the uploaded agenda it was built with: the same selector, the same mark, and the same
+   "outside" warning. That Build from Scratch reads the Portal agenda and every TDoc, then ends the selection and the
+   mark. **Use the stored uploaded agenda
    again** (ad-hoc reports only) sets the mark first.
 
 ### Reading the workbook (security)
@@ -101,7 +104,7 @@ evaluated, nothing is fetched and no Drive conversion is done.
 | Refused | Why |
 |---|---|
 | more than 2 MB (before decoding), more than 200 parts, more than 20 MB unpacked, a part over 5 MB, more than 30 sheets, 3,000 rows, 400 items | size and zip bombs |
-| a sheet or the shared strings with an element that is opened but not closed | not well-formed. It would also make the lazy patterns scan quadratically: 80,000 unclosed rows would take minutes |
+| a sheet or the shared strings whose tags are not in order: one element opened inside another of the same tag, a start without its end, an end before its start | not well-formed. It would also make the lazy patterns scan quadratically: 80,000 unclosed rows would take minutes. The check walks the tags once, so it is linear |
 | `vbaProject.bin`, any `xl/*.bin`, `xl/activeX/`, `xl/embeddings/`, a macro-enabled content type | macros and embedded objects |
 | a formula in column A or B | not evaluated: "paste the values" |
 | an error cell, a reference to a shared string that does not exist | broken content |
@@ -129,7 +132,7 @@ The column layout is A = number, B = title, on any sheet (the first sheet with i
 | `AGENDA_SOURCE` | `'uploaded'` or `'portal'`; absent: Portal (2.31.0) |
 | `UPLOADED_AGENDA` | the index `{ v: 1, gen, n, len, hash, file, selected }` |
 | `UPLOADED_AGENDA_<gen>_<i>` | the record in chunks of 2,500 characters (a chunk never splits a surrogate pair) |
-| `UPLOADED_AGENDA_SELECTION` | the selection **in effect**: written by a Build from Scratch with the uploaded agenda, removed by one from another source. It is the agenda selector of updates; if it cannot be read, updates and builds are refused (never 'all') |
+| `UPLOADED_AGENDA_SELECTION` | the selection **in effect**: written by a Build from Scratch with the uploaded agenda, removed by one from another source. While it exists it is the report's agenda selector, whatever `AGENDA_SOURCE` says. If it cannot be read, every reader of the agenda selector refuses (never 'all'); Apply removes it and Build from Scratch writes a new one |
 | `UPLOADED_AGENDA_OUTSIDE` | the TDocs of the own list the last update or build left out: `{ v: 1, at, total, items (at most 40), tdocs (at most 40) }`. If it cannot be written, the run stops before it changes the report |
 
 The record: `{ v: 1, file: { name, bytes, sha256, sheet, uploadedAt, driveFileId }, items: [[number, title]],
@@ -183,7 +186,9 @@ read the report's properties, so:
   (fail closed). Nothing runs and `lastRunAt` is not advanced.
 - `downloadAndGroupTdocs_()` refuses in background mode as a second line.
 - The add-on's Enable Automatic Updates refuses such a report.
-- The add-on also refuses when the report's `AGENDA_SOURCE` is 'uploaded' and the mark is missing.
+- The mark, the background check and the add-on refusal apply while an uploaded agenda is **in effect**: the source is
+  'uploaded', or its selection still holds after a switch to the Portal. The add-on also reads the report's properties,
+  so it refuses even when the mark is missing.
 - Build from Scratch sets the marks (#36 and #38) again **right after it clears the body**, not only at its end. A
   build that stops half-way therefore leaves the marks in place.
 - The report's own update and build set the mark again when it is missing and remove a stale one, for example in a
@@ -234,9 +239,23 @@ An independent review of the first version (ce34f48) found 5 important and 8 min
 12. A number cell with binary noise was refused. Now it reads as Excel shows it.
 13. Cost: each preview and Apply reads every TDoc list once. This is accepted and documented.
 
+A second pass verified these fixes and found four gaps. All are fixed and tested in N:
+
+- **A.** An unreadable selection in effect also blocked the build that was its remedy. Now Apply removes it, and the
+  build writes a new one.
+- **B.** After a switch to the Portal without a rebuild, updates ran with 'all'. Now the selection in effect holds until
+  the next Build from Scratch, and so does the mark. That Portal build reads the Portal agenda and every TDoc, then ends
+  both. The tests compare it with a Portal build by the PR #37 code.
+- **C.** Apply before the first build left updates with 'all'. Now they use the applied selection.
+- **D.** The XML check compared counts only, so tags reordered with equal counts passed. Now it checks their order.
+
+What is left: while a selection in effect cannot be read, every reader of the agenda selector refuses. That includes
+the mailing list and the revision URLs, not only list reads. This is deliberate: it fails closed, and the status names
+the remedy.
+
 ## Tests
 
-`tests/i38-uploaded-agenda.test.js`, 166 checks, on the real build, update, status and Configure Meeting. The fixtures
+`tests/i38-uploaded-agenda.test.js`, 174 checks, on the real build, update, status and Configure Meeting. The fixtures
 are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the structure of the shared agenda.
 
 | Section | Covers |
@@ -253,7 +272,7 @@ are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the
 | J | failed uploads, a stale or foreign token, a Drive copy or a mark that cannot be written, corrupt storage |
 | K | CENTRAL background run and add-on registration refused; an unreadable mark; the mark follows the configuration |
 | L | chunks with characters outside the BMP, tampering, size limit, an invalid selection |
-| N | the independent review: selection in effect, refusals instead of 'all', the mark after a half-done build, add-on refusal, hostile XML, size, approvals, a failed record, number cells, Configure Meeting of a main meeting |
+| N | the independent review:<br>• the selection in effect: before the first build, after a switch to the Portal, and the Portal build that ends it<br>• refusals instead of 'all', and the remedy<br>• the mark after a half-done build; add-on refusal<br>• hostile and reordered XML<br>• size, approvals, a failed record, number cells<br>• Configure Meeting of a main meeting |
 | M | what changed: the section's functions, the hooks, the creator changes, escaping in the page |
 
 The ledger layer of `tests/helpers/before-structure-fix.js` (`codeWithoutIssue38`, `creatorWithoutIssue38`) gives back
