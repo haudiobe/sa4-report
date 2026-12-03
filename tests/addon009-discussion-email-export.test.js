@@ -54,9 +54,11 @@ const FS_6G_MED = {
 
 const MBS_TITLE = '26501-CR0124-B "Implementing stage-2 conclusions on slicing"';
 // TEMPLATE-002C: the subject has no list tag any more; agenda item and deadline each have their own bracket.
-const MBS_SUBJECT = '[2.5][26-10-15-1500CEST][S4aI260082] Discussion: ' + MBS_TITLE;
+// Issue #34: the default subject of 2.31.0 is "[<TDoc>] Discussion: <title>"; the 2.30.0 form (agenda item and deadline
+// brackets) is the layout 'brackets' (tests/i34-discussion-subject.test.js).
+const MBS_SUBJECT = '[S4aI260082] Discussion: ' + MBS_TITLE;
 const FS6G_TITLE = '[FS_6G_MED] pCR on Editorial Updates to TR 26.870';
-const FS6G_SUBJECT = '[5.4][26-10-15-1500CEST][S4aP260069] Discussion: ' + FS6G_TITLE;
+const FS6G_SUBJECT = '[S4aP260069] Discussion: ' + FS6G_TITLE;
 
 // A report TDoc table with plain-text cells (label/value rows).
 function table(rows) {
@@ -152,7 +154,11 @@ console.log('D/I. Legacy example: S4aP260069, agenda item 5.4, FS_6G_MED');
 {
   const env = setup(FS_6G_MED, [tdocTable('S4aP260068', 'T', '5.10')]);
   env.run([sel(0)]);
-  check('agenda item "5.10" is kept textually (never 5.1)', header(env.emls()[0].text, 'Subject'), '[5.10][26-10-15-1500CEST][S4aP260068] Discussion: T');
+  check('agenda item "5.10" is kept textually (never 5.1)', header(env.emls()[0].text, 'Subject'), '[S4aP260068] Discussion: T');
+  // Issue #34: with the agenda item switched on it is still kept textually.
+  const env2 = setup(FS_6G_MED, [tdocTable('S4aP260068', 'T', '5.10')]);
+  env2.s.generateTdocDiscussionEmails([sel(0)], { subjectSettings: { layout: 'brackets', agendaItem: true, deadline: true } });
+  check('agenda item "5.10" switched on: kept textually (never 5.1)', header(env2.emls()[0].text, 'Subject'), '[5.10][26-10-15-1500CEST][S4aP260068] Discussion: T');
 }
 
 // ====================================== N. round trip via ADDON-008A2 ====
@@ -216,7 +222,7 @@ console.log('E. representative S4aA / S4aV / A4aR ad-hoc IDs');
   env.run([sel(0)]);
   const eml = env.emls()[0];
   check(`${family}: subject, To and file name`, [header(eml.text, 'Subject'), header(eml.text, 'To'), eml.name],
-    [`[3.1][26-10-15-1500CEST][${id}] Discussion: Title ${id}`, to, `${tag}_${id}.eml`]);
+    [`[${id}] Discussion: Title ${id}`, to, `${tag}_${id}.eml`]);
   check(`${family}: round trip -> ${id}`, env.s.findSA4DocumentIdsInText_(env.s.stripReplyPrefixes_('Re: ' + header(eml.text, 'Subject'))), [id]);
 });
 
@@ -228,7 +234,7 @@ console.log('F. main-meeting S4- compatibility (Mailing List semantics unchanged
   env.run([sel(0)]);
   const eml = env.emls()[0];
   check('main Audio: family list, not the saved MAILING_LIST', header(eml.text, 'To'), '3gpp_tsg_sa_wg4_audio@list.etsi.org');
-  check('main Audio: subject', header(eml.text, 'Subject'), '[7.3][26-10-15-1500CEST][S4-261234] Discussion: Main title');
+  check('main Audio: subject', header(eml.text, 'Subject'), '[S4-261234] Discussion: Main title');
   check('main Audio: file name', eml.name, 'AUDIO_S4-261234.eml');
   check('main Audio: revision folder is the main-meeting formula',
     eml.text.replace(/=\r\n/g, '').indexOf('href=3D"https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/TSGS4_136_Montreal/Inbox/Drafts/Audio"') !== -1, true);
@@ -243,7 +249,7 @@ console.log('F. main-meeting S4- compatibility (Mailing List semantics unchanged
   const eml = env.emls()[0];
   check('main 6G: To the 6G family reflector', header(eml.text, 'To'), '3gpp_tsg_sa4_fs_6g_med@list.etsi.org');
   check('main 6G: the tag (now only in the file name) is FS_6G_MED, from the 6G list; the subject carries no tag',
-    [eml.name, header(eml.text, 'Subject')], ['FS_6G_MED_S4-260500.eml', '[9.1][26-10-15-1500CEST][S4-260500] Discussion: T']);
+    [eml.name, header(eml.text, 'Subject')], ['FS_6G_MED_S4-260500.eml', '[S4-260500] Discussion: T']);
 }
 
 {
@@ -289,7 +295,7 @@ console.log('B. ad-hoc Mailing List resolution');
   const eml = env.emls()[0];
   check('a saved ad-hoc Mailing List overrides the family list (To, Reply-To, file name); the subject does not name it',
     [header(eml.text, 'To'), header(eml.text, 'Reply-To'), eml.name, /AMD_ARCH/.test(header(eml.text, 'Subject')), header(eml.text, 'Subject').slice(0, 5)],
-    ['3gpp_tsg_sa4_amd_arch@list.etsi.org', '3GPP_TSG_SA4_AMD_ARCH@list.etsi.org', 'AMD_ARCH_S4aI260082.eml', false, '[2.5]']);
+    ['3gpp_tsg_sa4_amd_arch@list.etsi.org', '3GPP_TSG_SA4_AMD_ARCH@list.etsi.org', 'AMD_ARCH_S4aI260082.eml', false, '[S4aI']);
 }
 
 {
@@ -330,7 +336,8 @@ console.log('L. CR/LF injection');
   env.run([sel(0)]);
   const head = env.emls()[0].text.split('\r\n\r\n')[0];
   check('a CR/LF in the title does not create a header', /^Bcc:/m.test(head), false);
-  check('the subject header is a single encoded word', /^Subject: =\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/m.test(head), true);
+  // Issue #34: control characters of the title become spaces, so the subject stays one plain line.
+  check('the subject header is one line, the CR/LF turned into a space', /^Subject: \[S4aP260069\] Discussion: Title Bcc: evil@example\.invalid$/m.test(head), true);
 }
 
 console.log('M. preflight: nothing is written when configuration or a selection is invalid');
@@ -416,7 +423,8 @@ console.log('H. deadline formatting');
       s.validateEmailExportDeadline_({ date: '2026-10-15', time: '3pm', tz: 'CEST' }).valid,
       s.validateEmailExportDeadline_({ date: '2026-10-15', time: '15:00', tz: 'CET' }).valid], [false, false, false]);
   const env = setup(MBS_86172, [tdocTable('S4aI260082', MBS_TITLE, '2.5')]);
-  env.run([sel(0, { date: '2026-10-05', time: '09:30', tz: 'CEST' })]);
+  // Issue #34: the deadline is in the subject when switched on (here: the 2.30.0 layout).
+  env.s.generateTdocDiscussionEmails([sel(0, { date: '2026-10-05', time: '09:30', tz: 'CEST' })], { subjectSettings: { layout: 'brackets', agendaItem: true, deadline: true } });
   const body = env.emls()[0].text.replace(/=\r\n/g, '');
   check('one deadline, both forms: subject token and body sentences',
     [header(env.emls()[0].text, 'Subject').indexOf('[2.5][26-10-05-0930CEST]') === 0,
@@ -521,8 +529,12 @@ console.log('meeting-neutral defaults: introduction and deadline');
   const r2 = timeOnly.run([{ tableIndex: 0, deadline: { date: '2027-03-01', time: '', tz: 'CEST' } }]);
   check('a date without a time is refused (no default time filled in)', [r2.ok, /deadline time/.test(r2.error), timeOnly.drive.calls], [false, true, []]);
   const entered = setup(future, tables);
-  entered.run([{ tableIndex: 0, deadline: { date: '2027-03-01', time: '12:00', tz: 'CEST' } }]);
-  check('an entered deadline is used as entered', header(entered.emls()[0].text, 'Subject'), '[2.1][27-03-01-1200CEST][S4aV270001] Discussion: A');
+  entered.s.generateTdocDiscussionEmails([{ tableIndex: 0, deadline: { date: '2027-03-01', time: '12:00', tz: 'CET' } }], { subjectSettings: { layout: 'brackets', agendaItem: true, deadline: true } });
+  check('an entered deadline is used as entered', header(entered.emls()[0].text, 'Subject'), '[2.1][27-03-01-1200CET][S4aV270001] Discussion: A');
+  // Issue #34: 1 March is winter time; a CEST deadline then is refused, before any Drive call.
+  const summerZone = setup(future, tables);
+  const r3 = summerZone.run([{ tableIndex: 0, deadline: { date: '2027-03-01', time: '12:00', tz: 'CEST' } }]);
+  check('a CEST deadline in winter is refused', [r3.ok, /CEST \(summer time\) does not apply/.test(r3.error), summerZone.drive.calls], [false, true, []]);
 }
 
 // ================================================= menu and dialog ====

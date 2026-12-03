@@ -429,10 +429,12 @@ console.log('G. the ledger');
   const creator = fs.readFileSync(path.join(ROOT, 'template', 'ReportCreator.js'), 'utf8').replace(/\r/g, '');
   const cb = git('e12c7f7:template/ReportCreator.js') || git('feature/i28-b-provisional-revisions:template/ReportCreator.js');
   check('ReportCreator.js: one menu item; without it, that of phase B', [ledger.creatorWithoutIssue28C(creator).problems, cb === null || ledger.creatorWithoutIssue28C(creator).code === cb], [[], true]);
-  check('the version is 2.30.0', (RAW.match(/^ \* Version: (\d+\.\d+\.\d+)/m) || [])[1], '2.30.0');
+  // Issue #34 came after: this layer is compared without it.
+  const LAYER = ledger.hasIssue34(RAW) ? ledger.codeWithoutIssue34(RAW).code : RAW;
+  check('the version is 2.30.0', (LAYER.match(/^ \* Version: (\d+\.\d+\.\d+)/m) || [])[1], '2.30.0');
   const names = (code) => (code.match(/^function ([A-Za-z0-9_$]+)\(/gm) || []).map((x) => x.slice(9, -1));
   const bodyOf = (code, n) => { const at = code.indexOf('\nfunction ' + n + '('); if (at === -1) return null; return code.slice(at, code.indexOf('\n}\n', at)); };
-  check('its functions are those of its section; three released functions changed by one hook each', [names(RAW).filter((n) => names(view.code).indexOf(n) === -1).sort(), names(view.code).filter((n) => bodyOf(RAW, n) !== bodyOf(view.code, n)).sort()],
+  check('its functions are those of its section; three released functions changed by one hook each', [names(LAYER).filter((n) => names(view.code).indexOf(n) === -1).sort(), names(view.code).filter((n) => bodyOf(LAYER, n) !== bodyOf(view.code, n)).sort()],
     [ledger.I28C_SECTION_FUNCTIONS.slice().sort(), ledger.I28C_CHANGED_FUNCTIONS.slice().sort()]);
   check('the local listing agent: no new reference to 10.10.10.10', (RAW.match(/10\.10\.10\.10/g) || []).length, (view.code.match(/10\.10\.10\.10/g) || []).length);
   check('stage B\'s section still never reads "Reservation date" (the rule is this layer\'s, opt-in)', (() => { const a = RAW.indexOf('AD-HOC TDOC SESSIONS (stage B)'); const z = RAW.indexOf('AD-HOC OPENING (stage E)'); return RAW.slice(a, z).indexOf('Reservation date'); })(), -1);

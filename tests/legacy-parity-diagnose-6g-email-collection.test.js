@@ -175,7 +175,7 @@ check('export succeeds', EXP.ok, true);
 // INTENTIONAL DIFFERENCE (decision 2026-10-01, TEMPLATE-002C): the subject has
 // no list tag. Legacy: [FS_6G_MED,<agenda item>,<deadline>][<TDoc>]; here:
 // [<agenda item>][<deadline>][<TDoc>]. The round trip below uses this form.
-check('[template] exact subject: agenda item and deadline bracketed, no tag', EXP.subject, '[5.6.1][26-10-15-1500CEST][S4aP260091] Discussion: ' + TITLE);
+check('[template] exact subject: agenda item and deadline bracketed, no tag', EXP.subject, '[S4aP260091] Discussion: ' + TITLE);
 check('recipient', EXP.to, '3gpp_tsg_sa4_fs_6g_med@list.etsi.org');
 const SUBJ = EXP.subject;
 

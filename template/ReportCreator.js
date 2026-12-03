@@ -633,6 +633,18 @@ function finishReportSetupWith_(deps) {
   // explicit value: the proposed meeting start date never replaces it.
   if (isValidCollectorStartDate_(props.getProperty('EMAIL_START_DATE'))) config.emailStartDate = '';
   deps.persistConfiguration(config);
+  // Issue #34 (after T-2026.10.35): the settings a NEW report starts with (TEMPLATE_NEW_REPORT_SETTINGS_), in this
+  // report's own document properties, before its first build or update (ensureReportBootstrapped_() runs this
+  // first). A value the document already has is its own choice and stays.
+  const newReportSettings = {};
+  Object.keys(TEMPLATE_NEW_REPORT_SETTINGS_).forEach(function (key) {
+    if (props.getProperty(key) === null || props.getProperty(key) === '') {
+      props.setProperty(key, TEMPLATE_NEW_REPORT_SETTINGS_[key]);
+      newReportSettings[key] = TEMPLATE_NEW_REPORT_SETTINGS_[key];
+    } else {
+      newReportSettings[key] = props.getProperty(key) + ' (kept)';
+    }
+  });
   const now = deps.nowIso();
   const setupRelease = release ? release.releaseId : 'unknown';
   props.setProperty(TEMPLATE_STATE_KEYS_.createdFromRelease, String(parsed.payload.templateRelease));
@@ -657,8 +669,17 @@ function finishReportSetupWith_(deps) {
     revisionsFolder = { status: 'failed', url: '', reason: e.message };
   }
 
-  return { status: 'configured', readiness: deps.buildReadiness(), pending: parsed.payload.pending || [], warnings: warnings, revisionsFolder: revisionsFolder };
+  return { status: 'configured', readiness: deps.buildReadiness(), pending: parsed.payload.pending || [], warnings: warnings, revisionsFolder: revisionsFolder,
+    newReportSettings: newReportSettings };
 }
+
+/**
+ * Issue #34 (after T-2026.10.35): the document properties a report created with "Create New SA4 Report" starts
+ * with, set once by its setup (finishReportSetupWith_()), never in the master template and never in a report set up
+ * before. TITLE_SYNC_MODE 'review': an update proposes title changes of the TDoc list (Report > Review Title
+ * Changes…) instead of writing them; 'auto' and 'off' stay available (owner decision, issue #33).
+ */
+var TEMPLATE_NEW_REPORT_SETTINGS_ = { TITLE_SYNC_MODE: 'review' };
 
 // ------------------------------------------------------------------
 // Which kind of document is this? (pure)
@@ -1138,6 +1159,8 @@ function finishReportSetup() {
   const r = result.readiness || { ready: false, issues: [] };
   ui.alert('Report setup',
     (result.status === 'configured' ? '✅ Meeting configuration stored.' : 'ℹ️ This report is already set up.') + '\n\n' +
+    (result.newReportSettings && result.newReportSettings.TITLE_SYNC_MODE
+      ? 'Title changes of the TDoc list: ' + result.newReportSettings.TITLE_SYNC_MODE + ' (Report > Review Title Changes…).\n\n' : '') +
     (r.ready ? '✅ Ready to build: ' + TEMPLATE_MENU_NAME_ + ' > 📄 Report > Build Report from Scratch….'
       : '⚠️ Not ready to build yet:\n' + r.issues.map(function (i) { return '• ' + i.message; }).join('\n') +
         '\n\nOpen Configure Meeting to discover the missing sources.') +

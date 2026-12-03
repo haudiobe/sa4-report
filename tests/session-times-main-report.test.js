@@ -216,7 +216,8 @@ console.log('7. the change itself');
   // The local revisions folder came later: compared without it (tests/local-revisions-folder.test.js).
   const FULL = fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '');
   const CODE = codeWithoutLocalRevisions(FULL).code;
-  const CREATOR = fs.readFileSync(REPORT_CREATOR_PATH, 'utf8').replace(/\r/g, '');
+  // Issue #34 came after: ReportCreator.js is compared without it.
+  const CREATOR = require('./helpers/before-structure-fix.js').creatorWithoutIssue34(fs.readFileSync(REPORT_CREATOR_PATH, 'utf8').replace(/\r/g, '')).code;
   const view = codeWithoutSessionTimes(FULL);
   const creatorView = creatorWithoutSessionTimes(CREATOR);
   check('every change is in Code.js and ReportCreator.js exactly once', view.problems.concat(creatorView.problems), []);

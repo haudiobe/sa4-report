@@ -39,8 +39,17 @@ const { installExportStubs } = require('./helpers/email-export-stubs.js');
 
 // The shared loader plus the Blob/zip/base64/formatDate/Session stubs the
 // Legacy loader had (kept local to the exporter tests).
+// Issue #34 (2.31.0): the subject is configurable and its default no longer
+// carries the agenda item and the deadline. These checks were written for the
+// 2.30.0 subject "[<agenda>][<YY-MM-DD-HHmmTZ>][<TDoc>] Discussion: <title>",
+// which a report keeps by saving the "brackets" layout with both switched on;
+// every report here has that saved setting. The new default is covered by
+// tests/i34-discussion-subject.test.js.
+const SUBJECT_2_30_0 = JSON.stringify({ layout: 'brackets', label: 'Discussion', title: true, workItem: false, agendaItem: true, deadline: true });
 function loadCode(options) {
-  const loaded = loadCodeBase(options);
+  const o = Object.assign({}, options || {});
+  o.documentProperties = Object.assign({ DISCUSSION_EMAIL_SUBJECT: SUBJECT_2_30_0 }, o.documentProperties || {});
+  const loaded = loadCodeBase(o);
   installExportStubs(loaded.sandbox);
   return loaded;
 }
@@ -362,9 +371,14 @@ console.log('encodeMimeHeaderValue_() -- MIME subject encoding');
   const { sandbox } = loadCode();
   check('plain ASCII subject is left unchanged', sandbox.encodeMimeHeaderValue_('[FS_6G_MED] Discussion on S4aP260068'), '[FS_6G_MED] Discussion on S4aP260068');
   const encoded = sandbox.encodeMimeHeaderValue_('[FS_6G_MED] Discussion on S4aP260099 – Étude');
-  check('non-ASCII subject is RFC 2047 encoded-word', /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/.test(encoded), true);
-  const b64 = encoded.replace('=?UTF-8?B?', '').replace('?=', '');
-  check('decoding the encoded word round-trips to the original text', Buffer.from(b64, 'base64').toString('utf8'), '[FS_6G_MED] Discussion on S4aP260099 – Étude');
+  // Since 2.31.0 (issue #34) a value whose single encoded word would exceed the RFC 2047 limit
+  // of 75 characters is split into several encoded words joined by CRLF + space (folding).
+  const words = encoded.split('\r\n ');
+  check('non-ASCII subject is RFC 2047 encoded-words, each at most 75 characters', words.every((w) => /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/.test(w) && w.length <= 75), true);
+  const decoded = words.map((w) => Buffer.from(w.replace('=?UTF-8?B?', '').replace('?=', ''), 'base64')).reduce((a, b) => Buffer.concat([a, b]), Buffer.alloc(0)).toString('utf8');
+  check('decoding the encoded words round-trips to the original text', decoded, '[FS_6G_MED] Discussion on S4aP260099 – Étude');
+  const short = sandbox.encodeMimeHeaderValue_('[S4aP260099] Étude');
+  check('a short non-ASCII subject is still one encoded word', /^=\?UTF-8\?B\?[A-Za-z0-9+/=]+\?=$/.test(short), true);
 }
 
 // ------------------------------------------------------------ 13. CRLF output
@@ -541,7 +555,17 @@ console.log('structural: no send/build/trigger function is ever called by this f
   // prose header comment, which necessarily mentions these names to
   // document that they are never called).
   const fnStart = src.indexOf('function escapeHtmlForEmailExport_(');
-  const block = src.slice(fnStart);
+  // The issue #34 section (2.31.0) has one deliberate write: "Save as default for this report"
+  // in the dialog stores the subject defaults. It is checked on its own below; the rest of the
+  // export feature still never writes Document Properties.
+  const i34Start = src.indexOf('// ISSUE 34: DISCUSSION E-MAIL SUBJECT');
+  const i34End = src.indexOf('// END OF ISSUE 34');
+  const i34 = i34Start === -1 ? '' : src.slice(i34Start, i34End);
+  const block = i34Start === -1 ? src.slice(fnStart) : src.slice(fnStart, i34Start) + src.slice(i34End);
+  if (i34Start !== -1) {
+    check('issue #34: the only Document Properties write is the subject defaults of saveDiscussionSubjectDefaults',
+      i34.match(/\.(set|delete)Property\(\w+/g), ['.setProperty(DISCUSSION_SUBJECT_SETTINGS_KEY_']);
+  }
   check('the export feature never calls MailApp/GmailApp (never sends mail)', /MailApp\.|GmailApp\./.test(block), false);
   check('the export feature never calls buildSkeletonWithTdocTables()/continuousUpdate()/runFullReportBuild() as actual invocations',
     /[^.]\bbuildSkeletonWithTdocTables\(\)|[^.]\bcontinuousUpdate\(\)|[^.]\bcontinuousUpdateCore_\(\)|[^.]\brunFullReportBuild\(\)/.test(block.replace(/\/\/[^\n]*/g, '').replace(/\/\*[\s\S]*?\*\//g, '')),
@@ -864,8 +888,10 @@ console.log('dialog uses Agenda Item from the table (never asks the user to type
   check('there is no separate free-text "Agenda Item" input field for the user to fill in (read from the table only)',
     /id="agendaItemInput"|name="agendaItem"/.test(captured), false);
   check('no editable Subject input exists in the dialog', /class="tdocSubject"/.test(captured), false);
-  check('no "Subject" column header exists at all (compact table is exactly checkbox/TDoc/Title/Source/Agenda Item)',
-    /<th>Subject/.test(captured), false);
+  // Issue #34: the Subject column is a preview computed by the server's own code, plus an optional
+  // override of the text after "[<TDoc>]"; the TDoc number itself cannot be edited.
+  check('the Subject column is a preview with an optional override after the TDoc number (issue #34)',
+    [/<th>Subject/.test(captured), /class="subjPreview"/.test(captured), /class="subjOverride"/.test(captured)], [true, true, true]);
   // LEGACY-UPGRADE-006B (status column, then deadline column) re-scoping
   // note: as of the canonical/read-only-subject stage itself, the header
   // was exactly [ ] TDoc Title Source Agenda Item (no Status/Deadline
@@ -874,9 +900,9 @@ console.log('dialog uses Agenda Item from the table (never asks the user to type
   // column (see the dedicated Status-column and deadline-UI tests below
   // for each stage's own coverage) -- it still asserts no Subject column
   // exists.
-  check('the selection table header is exactly [ ] TDoc Title Source Agenda Item Status Deadline',
+  check('the selection table header is exactly [ ] TDoc Title Source Agenda Item Status Deadline Work/study item Subject',
     (captured.match(/<tr><th>.*?<\/tr>/s) || [''])[0].replace(/\s+/g, ''),
-    '<tr><th></th><th>TDoc</th><th>Title</th><th>Source</th><th>AgendaItem</th><th>Status</th><th>Deadline(date/time/TZ)</th></tr>');
+    '<tr><th></th><th>TDoc</th><th>Title</th><th>Source</th><th>AgendaItem</th><th>Status</th><th>Deadline(date/time/TZ)</th><th>Work/studyitem</th><th>Subject</th></tr>');
 }
 
 console.log('generateTdocDiscussionEmails() -- canonical Subject is generated server-side; a client-supplied subject is ignored/cannot override it');

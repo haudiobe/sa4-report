@@ -591,7 +591,7 @@ console.log('5. subject: [<agenda item>][<deadline>][<TDoc>] Discussion: <title>
 ].forEach(([name, props, id, agenda, tag]) => {
   const x = exportOne(props, id, 'A plain title', agenda);
   const subject = emlHeader(x.eml, 'Subject');
-  check(`${name}: exact subject`, subject, `[${agenda}][26-10-15-1500CEST][${id}] Discussion: A plain title`);
+  check(`${name}: exact subject`, subject, `[${id}] Discussion: A plain title`);
   check(`${name}: neither the tag "${tag}" nor the family appears in the subject (it still names the file)`,
     [subject.indexOf(tag), new RegExp(props.REPORT_SUFFIX + '\\b', 'i').test(subject.replace(id, '')), x.name], [-1, false, tag + '_' + id + '.eml']);
 });
