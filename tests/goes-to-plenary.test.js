@@ -1084,7 +1084,8 @@ console.log('U. somebody edits the document while Set Up Goes to Plenary writes 
 console.log('K. what changed in Code.js and ReportCreator.js, and nothing else');
 {
   const FULL = fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '');
-  const CREATOR = fs.readFileSync(path.join(ROOT, 'template', 'ReportCreator.js'), 'utf8').replace(/\r/g, '');
+  // Issue #34 came after: ReportCreator.js is compared without it.
+  const CREATOR = require('./helpers/before-structure-fix.js').creatorWithoutIssue34(fs.readFileSync(path.join(ROOT, 'template', 'ReportCreator.js'), 'utf8').replace(/\r/g, '')).code;
   // The release header of T-2026.10.30 (2.26.14) is taken out first.
   const view = codeWithoutGoesToPlenary(codeWithoutRelease2_26_14Header(codeWithoutRelease2_26_15Header(codeWithoutUndisposedDocuments(FULL).code).code).code);
   const creatorView = creatorWithoutGoesToPlenary(CREATOR);

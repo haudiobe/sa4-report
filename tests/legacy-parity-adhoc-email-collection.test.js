@@ -191,7 +191,7 @@ const SUBJ = exportedSubject('S4aP260091', '5.6.1');
 // INTENTIONAL DIFFERENCE (decision 2026-10-01, TEMPLATE-002C): the subject has
 // no list tag. Legacy: [FS_6G_MED,<agenda item>,<deadline>][<TDoc>]; here:
 // [<agenda item>][<deadline>][<TDoc>]. The round trip below uses this form.
-check('[template] exporter subject: agenda item and deadline bracketed, no tag', SUBJ, '[5.6.1][26-10-15-1500CEST][S4aP260091] Discussion: ' + TITLE);
+check('[template] exporter subject: agenda item and deadline bracketed, no tag', SUBJ, '[S4aP260091] Discussion: ' + TITLE);
 [['1 unprefixed', ''], ['2 Re:', 'Re: '], ['3 RE:', 'RE: '], ['4 Fwd:', 'Fwd: '], ['5 Re: Re:', 'Re: Re: '], ['5b RE: Fwd: Re:', 'RE: Fwd: Re: ']].forEach(([name, prefix]) => {
   const r = collect(COLLIDE, [prefix + SUBJ]);
   check(`${name} -> S4aP260091 exactly once, no collision table`, matched(r, COLLIDE), [1, 0, 0, 0]);

@@ -1,6 +1,6 @@
 /*******************************
  * SA4 Report Generator + Email/Revisions Collector
- * Version: 2.30.0 (2026-11-23)
+ * Version: 2.31.0 (2026-12-03)
  * - NO global name collisions
  * - RSS/A1 + Revisions restored
  * - Agenda Item rows preserved/merged
@@ -8,6 +8,21 @@
  *   scheduler, document context/state abstraction, live-verified
  *
  * CHANGELOG
+ * 2.31.0 (2026-12-03)
+ *   (Issue #34, on 2.30.0 / T-2026.10.35.)
+ *   - Discussion e-mails: the subject is configurable in Prepare TDoc
+ *     Discussion E-mails. "[<TDoc>]" is always in it; label (default
+ *     "Discussion"), title, work/study item, agenda item and deadline are
+ *     optional; two layouts; a preview per e-mail; a report default
+ *     (DISCUSSION_EMAIL_SUBJECT) and a custom text per e-mail. Default:
+ *     "[S4-261935] Discussion: [FS_3DGS_MED] IEEE P3911 ...", without the
+ *     agenda item and deadline brackets of 2.30.0 (layout "as in 2.30.0"
+ *     brings them back). The dialog shows From, To and Reply-To.
+ *   - Deadlines in CET, CEST or UTC; CET/CEST must fit the date.
+ *   - A long non-ASCII subject is split into RFC 2047 encoded words.
+ *   - Create New SA4 Report: the new report starts with
+ *     TITLE_SYNC_MODE=review (template/ReportCreator.js); a value it already
+ *     has stays. (ISSUE 34 section; docs/ISSUE34_DISCUSSION_SUBJECT.md.)
  * 2.30.0 (2026-11-23)
  *   (Issue #28 phase C, candidate on 2.29.0.)
  *   - Ad-hoc sessions, opt-in per report (ADHOC_SESSION_RULE=reservation-6h):
@@ -28681,7 +28696,8 @@ const EMAIL_EXPORT_DEFAULT_DEADLINE_TZ_ = 'CEST';
  * the current FS_6G_MED batch; extending this set is a deliberate later
  * decision, not something to guess at now.
  */
-const EMAIL_EXPORT_SUPPORTED_TIMEZONES_ = ['CEST'];
+// After T-2026.10.35: CET and UTC as well; CET and CEST must fit the date (ISSUE 34 section).
+const EMAIL_EXPORT_SUPPORTED_TIMEZONES_ = ['CET', 'CEST', 'UTC'];
 
 function isSupportedEmailExportTimezone_(tz) {
   return EMAIL_EXPORT_SUPPORTED_TIMEZONES_.indexOf(String(tz || '').trim()) !== -1;
@@ -28733,6 +28749,8 @@ function validateEmailExportDeadline_(deadline) {
   if (!isSupportedEmailExportTimezone_(tz)) {
     return { valid: false, error: 'Unsupported or missing deadline time zone: "' + tz + '" (supported: ' + EMAIL_EXPORT_SUPPORTED_TIMEZONES_.join(', ') + ')' };
   }
+  const zoneProblem = emailExportDeadlineZoneProblem_(date, time, tz);
+  if (zoneProblem) return { valid: false, error: 'Deadline time zone: ' + zoneProblem };
   return { valid: true, date: date, time: time, tz: tz };
 }
 
@@ -29503,8 +29521,25 @@ function quotedPrintableEncode_(str) {
 function encodeMimeHeaderValue_(value) {
   const v = String(value || '');
   if (/^[\x20-\x7E]*$/.test(v)) return v;
-  const b64 = Utilities.base64Encode(Utilities.newBlob(v).getBytes());
-  return '=?UTF-8?B?' + b64 + '?=';
+  const word = function (text) { return '=?UTF-8?B?' + Utilities.base64Encode(Utilities.newBlob(text).getBytes()) + '?='; };
+  const whole = word(v);
+  // Issue #34: RFC 2047 allows at most 75 characters per encoded word and 76 per header line. A value of more
+  // than 64 characters encoded (a long title with a non-ASCII character) becomes several words of at most 39
+  // UTF-8 bytes (64 characters each), never splitting a character, folded onto continuation lines: "Subject: "
+  // plus one word is 73 characters. A reader joins adjacent encoded words without the space between.
+  if (whole.length <= 64) return whole;
+  const utf8Bytes = function (ch) { const c = ch.codePointAt(0); return c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4; };
+  const words = [];
+  let chunk = '';
+  let bytes = 0;
+  Array.from(v).forEach(function (ch) {
+    const n = utf8Bytes(ch);
+    if (bytes + n > 39) { words.push(word(chunk)); chunk = ''; bytes = 0; }
+    chunk += ch;
+    bytes += n;
+  });
+  if (chunk) words.push(word(chunk));
+  return words.join('\r\n ');
 }
 
 /**
@@ -29755,12 +29790,31 @@ function prepareTdocDiscussionEmails() {
   const timezoneOptionsHtml = EMAIL_EXPORT_SUPPORTED_TIMEZONES_.map(function (tz) {
     return '<option value="' + esc(tz) + '"' + (tz === EMAIL_EXPORT_DEFAULT_DEADLINE_TZ_ ? ' selected' : '') + '>' + esc(tz) + '</option>';
   }).join('');
+  // Issue #34: the subject is configurable (except its "[<TDoc>]") and previewed per row, with the code the
+  // server runs (discussionSubjectClientScript_()); one e-mail can replace the text after "[<TDoc>]".
+  let subjectSettings;
+  try { subjectSettings = readDiscussionSubjectSettings_(); } catch (e) { subjectSettings = normalizeDiscussionSubjectSettings_(null); }
+  const checked = function (on) { return on ? ' checked' : ''; };
+  const subjectSettingsHtml = tdocs.length === 0 ? '' :
+    '<fieldset style="margin-top:12px;border:1px solid #ccc;padding:8px;"><legend><b>Subject</b></legend>' +
+    '<div class="hint" style="margin-top:0;">Always starts with <b>[TDoc]</b> (replies are matched by it). The rest is configurable; each row shows the resulting subject.</div>' +
+    '<div style="margin-top:6px;">Label <input type="text" id="subjLabel" maxlength="40" value="' + esc(subjectSettings.label) + '" style="width:110px;" oninput="refreshSubjects()"> ' +
+    '<label style="margin-left:8px;"><input type="checkbox" id="subjTitle"' + checked(subjectSettings.title) + ' onchange="refreshSubjects()"> Title</label> ' +
+    '<label style="margin-left:8px;"><input type="checkbox" id="subjWorkItem"' + checked(subjectSettings.workItem) + ' onchange="refreshSubjects()"> Work/study item</label> ' +
+    '<label style="margin-left:8px;"><input type="checkbox" id="subjAgenda"' + checked(subjectSettings.agendaItem) + ' onchange="refreshSubjects()"> Agenda item</label> ' +
+    '<label style="margin-left:8px;"><input type="checkbox" id="subjDeadline"' + checked(subjectSettings.deadline) + ' onchange="refreshSubjects()"> Deadline</label></div>' +
+    '<div style="margin-top:6px;">Layout <select id="subjLayout" onchange="refreshSubjects()">' +
+    '<option value="compact"' + (subjectSettings.layout === 'compact' ? ' selected' : '') + '>[TDoc] Label: Title - AI x - Deadline: …</option>' +
+    '<option value="brackets"' + (subjectSettings.layout === 'brackets' ? ' selected' : '') + '>[AI][Deadline][TDoc] Label: Title (as in 2.30.0)</option></select> ' +
+    '<button type="button" style="margin-top:0;padding:4px 10px;" onclick="saveSubjectDefaults()">Save as default for this report</button> <span id="subjSaved" class="hint"></span></div>' +
+    '<div class="hint">The work/study item is the tag the title starts with, or what you type in its row; it is not repeated when the title already has it. ' +
+    'A text in a row\'s "custom" field replaces everything after [TDoc] for that e-mail only.</div></fieldset>';
   const rowsHtml = tdocs.length === 0
     ? ''
     : tdocs.map(function (t) {
       const dupNote = t.duplicateCount > 1 ? ' <span style="color:#a94442;">⚠ ' + t.duplicateCount + ' tables detected for this TDoc</span>' : '';
       const statusLabel = t.status || '(no status)';
-      return '<tr class="tdocRow" data-status="' + esc(statusLabel) + '">' +
+      return '<tr class="tdocRow" data-status="' + esc(statusLabel) + '" data-tdoc="' + esc(t.tdoc) + '" data-title="' + esc(t.title) + '" data-agenda="' + esc(t.agendaItem) + '">' +
         '<td><input type="checkbox" class="tdocPick" data-idx="' + t.tableIndex + '"></td>' +
         '<td>' + esc(t.tdoc) + dupNote + '</td>' +
         '<td>' + esc(t.title) + '</td>' +
@@ -29768,10 +29822,13 @@ function prepareTdocDiscussionEmails() {
         '<td>' + esc(t.agendaItem) + '</td>' +
         '<td>' + esc(t.status) + '</td>' +
         '<td style="white-space:nowrap;">' +
-          '<input type="date" class="deadlineDate" data-idx="' + t.tableIndex + '" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_DATE_) + '" style="width:112px;"> ' +
-          '<input type="time" class="deadlineTime" data-idx="' + t.tableIndex + '" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_TIME_) + '" style="width:78px;"> ' +
-          '<select class="deadlineTz" data-idx="' + t.tableIndex + '">' + timezoneOptionsHtml + '</select>' +
+          '<input type="date" class="deadlineDate" data-idx="' + t.tableIndex + '" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_DATE_) + '" style="width:112px;" onchange="dateChanged(this)"> ' +
+          '<input type="time" class="deadlineTime" data-idx="' + t.tableIndex + '" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_TIME_) + '" style="width:78px;" onchange="dateChanged(this)"> ' +
+          '<select class="deadlineTz" data-idx="' + t.tableIndex + '" onchange="refreshSubjects()">' + timezoneOptionsHtml + '</select>' +
         '</td>' +
+        '<td><input type="text" class="workItem" maxlength="40" value="' + esc(discussionSubjectWorkItemOfTitle_(t.title)) + '" style="width:110px;" oninput="refreshSubjects()"></td>' +
+        '<td style="min-width:260px;"><div class="subjPreview" style="font-family:monospace;font-size:11px;"></div>' +
+          '<input type="text" class="subjOverride" maxlength="300" placeholder="custom (optional): text after [TDoc]" style="width:100%;margin-top:3px;" oninput="refreshSubjects()"></td>' +
         '</tr>';
     }).join('');
 
@@ -29797,7 +29854,7 @@ function prepareTdocDiscussionEmails() {
 
   const tableHtml = tdocs.length === 0 ? '' :
     '<table>' +
-    '<tr><th></th><th>TDoc</th><th>Title</th><th>Source</th><th>Agenda Item</th><th>Status</th><th>Deadline (date / time / TZ)</th></tr>' +
+    '<tr><th></th><th>TDoc</th><th>Title</th><th>Source</th><th>Agenda Item</th><th>Status</th><th>Deadline (date / time / TZ)</th><th>Work/study item</th><th>Subject</th></tr>' +
     rowsHtml +
     '</table>';
 
@@ -29810,8 +29867,8 @@ function prepareTdocDiscussionEmails() {
   const batchDeadlineHtml = tdocs.length === 0 ? '' :
     '<div class="hint" style="margin-top:10px;">' +
     '<b>Batch deadline (required):</b> ' +
-    'Date <input type="date" id="batchDate" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_DATE_) + '"> ' +
-    'Time <input type="time" id="batchTime" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_TIME_) + '"> ' +
+    'Date <input type="date" id="batchDate" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_DATE_) + '" onchange="dateChanged(this)"> ' +
+    'Time <input type="time" id="batchTime" value="' + esc(EMAIL_EXPORT_DEFAULT_DEADLINE_TIME_) + '" onchange="dateChanged(this)"> ' +
     'TZ <select id="batchTz">' + timezoneOptionsHtml + '</select> ' +
     '<button type="button" onclick="applyDeadlineToSelected()">Apply to selected</button> ' +
     '<button type="button" onclick="applyDeadlineToVisible()">Apply to all visible/eligible</button>' +
@@ -29849,8 +29906,10 @@ function prepareTdocDiscussionEmails() {
     <h2>📧 Prepare TDoc Discussion E-mails</h2>
     <div class="hint">Read-only: this only creates new .eml files in Drive ("${EMAIL_EXPORT_DRIVE_FOLDER_NAME_}"). It never modifies this report, never sends any e-mail.</div>
     ${exportConfig
-      ? '<div class="hint">From: <b>' + esc(exportConfig.senderAddress) + '</b> &nbsp; To: <b>' + esc(exportConfig.recipientAddress) + '</b></div>'
+      ? '<div class="hint">From: <b>' + esc(exportConfig.senderAddress) + '</b> &nbsp; To: <b>' + esc(exportConfig.recipientAddress) + '</b> &nbsp; Reply-To: <b>' + esc(exportConfig.replyToAddress) + '</b>' +
+        ' <span style="color:#999;">(From: Configure Meeting &gt; E-mail Configuration; To and Reply-To: the Mailing List)</span></div>'
       : '<p style="color:#a94442;">❌ ' + esc(configError) + '</p>'}
+    ${subjectSettingsHtml}
     <label class="fieldLabel" for="introText">Introduction (applies to all selected e-mails)</label>
     <textarea id="introText" rows="5">${esc(defaultIntroText)}</textarea>
     <label class="fieldLabel" for="discussionText">Discussion request (applies to all selected e-mails)</label>
@@ -29862,7 +29921,60 @@ function prepareTdocDiscussionEmails() {
     <button id="genBtn" onclick="generate()" ${tdocs.length === 0 ? 'disabled' : ''}>Generate selected (one e-mail per TDoc)</button>
     <div id="status"></div>
     <div id="results"></div>
+    <script>${discussionSubjectClientScript_()}</script>
     <script>
+      // Issue #34: the subject settings as the dialog shows them.
+      function subjectSettingsOfDialog() {
+        if (!document.getElementById('subjLayout')) return null;
+        return normalizeDiscussionSubjectSettings_({
+          layout: document.getElementById('subjLayout').value,
+          label: document.getElementById('subjLabel').value,
+          title: document.getElementById('subjTitle').checked,
+          workItem: document.getElementById('subjWorkItem').checked,
+          agendaItem: document.getElementById('subjAgenda').checked,
+          deadline: document.getElementById('subjDeadline').checked
+        });
+      }
+      function rowDeadline(row) {
+        const d = row.querySelector('.deadlineDate').value, t = row.querySelector('.deadlineTime').value, tz = row.querySelector('.deadlineTz').value;
+        return d && t && tz ? { date: d, time: t, tz: tz } : null;
+      }
+      function refreshSubjects() {
+        const settings = subjectSettingsOfDialog();
+        if (!settings) return;
+        Array.prototype.slice.call(document.querySelectorAll('.tdocRow')).forEach(function (row) {
+          const subject = composeDiscussionEmailSubject_({
+            tdoc: row.getAttribute('data-tdoc'), title: row.getAttribute('data-title'), agendaItem: row.getAttribute('data-agenda'),
+            workItem: row.querySelector('.workItem').value, deadline: rowDeadline(row), override: row.querySelector('.subjOverride').value
+          }, settings);
+          const missing = settings.deadline && !rowDeadline(row) && !row.querySelector('.subjOverride').value.trim() ? ' (deadline not entered yet)' : '';
+          row.querySelector('.subjPreview').textContent = subject + missing;
+        });
+      }
+      // Issue #34: CET or CEST, whichever applies on the entered date and time (EU summer time); UTC is kept.
+      function centralEuropeanZone(date, time) {
+        const d = date.split('-').map(Number), t = (time || '12:00').split(':').map(Number);
+        const lastSunday = function (month) { const end = new Date(Date.UTC(d[0], month + 1, 0)); return Date.UTC(d[0], month, end.getUTCDate() - end.getUTCDay(), 1, 0); };
+        const utcIfCet = Date.UTC(d[0], d[1] - 1, d[2], t[0], t[1]) - 3600000;
+        return utcIfCet >= lastSunday(2) && utcIfCet < lastSunday(9) ? 'CEST' : 'CET';
+      }
+      function dateChanged(input) {
+        const row = input.closest('tr.tdocRow');
+        const dateEl = row ? row.querySelector('.deadlineDate') : document.getElementById('batchDate');
+        const timeEl = row ? row.querySelector('.deadlineTime') : document.getElementById('batchTime');
+        const tzEl = row ? row.querySelector('.deadlineTz') : document.getElementById('batchTz');
+        if (dateEl.value && tzEl.value !== 'UTC') tzEl.value = centralEuropeanZone(dateEl.value, timeEl.value);
+        refreshSubjects();
+      }
+      function saveSubjectDefaults() {
+        const note = document.getElementById('subjSaved');
+        note.textContent = 'Saving…';
+        google.script.run
+          .withSuccessHandler(function () { note.textContent = 'Saved: new e-mails of this report start with these settings.'; })
+          .withFailureHandler(function (error) { note.textContent = 'Not saved: ' + error; })
+          .saveDiscussionSubjectDefaults(subjectSettingsOfDialog());
+      }
+      window.addEventListener('load', refreshSubjects);
       function applyStatusFilter() {
         const checked = Array.prototype.slice.call(document.querySelectorAll('.statusPick:checked')).map(function (b) { return b.value; });
         Array.prototype.slice.call(document.querySelectorAll('.tdocRow')).forEach(function (row) {
@@ -29891,6 +30003,7 @@ function prepareTdocDiscussionEmails() {
           if (timeInput) timeInput.value = t;
           if (tzSelect) tzSelect.value = tz;
         });
+        refreshSubjects();
       }
       function applyDeadlineToSelected() {
         const rows = Array.prototype.slice.call(document.querySelectorAll('.tdocRow:not(.hiddenByFilter)')).filter(function (row) {
@@ -29923,14 +30036,18 @@ function prepareTdocDiscussionEmails() {
               date: row.querySelector('.deadlineDate').value,
               time: row.querySelector('.deadlineTime').value,
               tz: row.querySelector('.deadlineTz').value
-            }
+            },
+            // Issue #34: this e-mail's work item and custom subject text; the server adds "[<TDoc>]" itself.
+            workItem: row.querySelector('.workItem').value,
+            subjectOverride: row.querySelector('.subjOverride').value
           };
         });
         // LEGACY-UPGRADE-006B (bulk text controls): the SAME two global
         // values are sent alongside every selection in this one call.
         const globalText = {
           introText: document.getElementById('introText').value,
-          discussionText: document.getElementById('discussionText').value
+          discussionText: document.getElementById('discussionText').value,
+          subjectSettings: subjectSettingsOfDialog()
         };
         document.getElementById('genBtn').disabled = true;
         document.getElementById('status').textContent = 'Generating\\u2026';
@@ -30149,6 +30266,10 @@ function generateTdocDiscussionEmails(selections, globalText) {
     const documentUrl = buildEmailExportDocumentUrl_(getActiveDocumentIdSafely_());
     const introText = globalText && globalText.introText;
     const discussionText = globalText && globalText.discussionText;
+    // Issue #34: the subject settings of the dialog, else the report's default. Normalized here whatever the
+    // client sent; the "[<TDoc>]" of the subject is always the freshly read TDoc number.
+    const subjectSettings = globalText && globalText.subjectSettings && typeof globalText.subjectSettings === 'object'
+      ? normalizeDiscussionSubjectSettings_(globalText.subjectSettings) : readDiscussionSubjectSettings_();
 
     // ADDON-009: every selection is validated and its e-mail built in
     // memory first; nothing is written to Drive unless all of them succeed
@@ -30190,11 +30311,29 @@ function generateTdocDiscussionEmails(selections, globalText) {
       }
       const deadlineText = formatEmailExportDeadline_(deadlineValidation);
       const subjectDeadlineToken = formatEmailExportDeadlineForSubjectToken_(deadlineValidation);
+      // Issue #34: the work item as the dialog sent it ('' = cleared, none); not sent at all: the tag the title
+      // starts with. A custom subject text replaces it, so it is only checked when there is none.
+      const override = typeof sel.subjectOverride === 'string' ? sel.subjectOverride : '';
+      if (!override.trim() && !isValidDiscussionWorkItem_(sel.workItem)) {
+        throw new Error(meta.tdoc + ': the work item "' + String(sel.workItem).replace(/[\r\n]/g, ' ').slice(0, 60) + '" is not a work/study item code (letters, digits, _ . - + #).');
+      }
+      const workItemSent = typeof sel.workItem === 'string';
+      const subject = composeDiscussionEmailSubject_({
+        tdoc: meta.tdoc, title: meta.title, agendaItem: meta.agendaItem, deadline: deadlineValidation,
+        workItem: workItemSent ? sel.workItem.trim().replace(/^\[|\]$/g, '') : discussionSubjectWorkItemOfTitle_(meta.title),
+        override: override
+      }, subjectSettings);
+      // The collector files a reply under every TDoc number in its subject: a custom text naming another TDoc
+      // would put replies under that one too. (Only the custom text: a title naming another TDoc is as before.)
+      const otherTdocs = findSA4DocumentIdsInText_(override).filter(function (id) { return String(id).toLowerCase() !== String(meta.tdoc).toLowerCase(); });
+      if (otherTdocs.length) {
+        throw new Error(meta.tdoc + ': the subject names another TDoc (' + otherTdocs.join(', ') + '); replies would be filed under it too. Remove it from the custom subject text.');
+      }
       // LEGACY-UPGRADE-006H: To (recipientAddress, derived from the Mailing
       // List) and From (senderAddress, configured DISCUSSION_EMAIL_SENDER)
       // are DELIBERATELY DIFFERENT values.
-      const email = buildEmailExportForTdocTable_(table, meta, exportConfig.recipientAddress, null, introText, discussionText, deadlineText, exportConfig.revisionUploadUrl, exportConfig.senderAddress, subjectDeadlineToken, exportConfig.listTag, documentUrl, exportConfig.replyToAddress); // no subjectOverride: always canonical
-      return { tdoc: meta.tdoc, fileName: email.fileName, eml: email.eml };
+      const email = buildEmailExportForTdocTable_(table, meta, exportConfig.recipientAddress, subject, introText, discussionText, deadlineText, exportConfig.revisionUploadUrl, exportConfig.senderAddress, subjectDeadlineToken, exportConfig.listTag, documentUrl, exportConfig.replyToAddress);
+      return { tdoc: meta.tdoc, fileName: email.fileName, eml: email.eml, subject: email.subject };
     });
 
     const folder = ensureEmailExportDriveFolder_();
@@ -30207,7 +30346,7 @@ function generateTdocDiscussionEmails(selections, globalText) {
       const blob = Utilities.newBlob(email.eml, 'message/rfc822', email.fileName);
       const file = folder.createFile(blob);
       blobsForZip.push(blob);
-      return { tdoc: email.tdoc, fileName: email.fileName, url: file.getUrl() };
+      return { tdoc: email.tdoc, fileName: email.fileName, url: file.getUrl(), subject: email.subject };
     });
 
     let zip = null;
@@ -33127,4 +33266,161 @@ function meetingControlHtml_() {
 
 // =========================================================
 // END OF ISSUE 28 C
+// =========================================================
+
+// =========================================================
+// ISSUE 34: DISCUSSION E-MAIL SUBJECT, DEADLINE TIME ZONES, NEW-REPORT SETTINGS (after T-2026.10.35)
+// =========================================================
+//
+// Issue #34 (docs/ISSUE34_DISCUSSION_SUBJECT.md):
+// 1. The subject of a discussion e-mail is configurable; "[<TDoc>]" is always in it.
+// 2. Deadlines in CET, CEST or UTC; CET and CEST must fit the date and time they label: a meeting outside the EU
+//    summer time (SA4#138 in November) has no correct CEST deadline. The dialog picks the fitting one.
+// 3. A report created with "Create New SA4 Report" starts with TITLE_SYNC_MODE=review (template/ReportCreator.js,
+//    TEMPLATE_NEW_REPORT_SETTINGS_; nothing in Code.js).
+
+/**
+ * Issue #34, pure: whether the local time `date` (YYYY-MM-DD) `time` (HH:mm), read in Central European
+ * time, falls in the EU summer time (CEST): from the last Sunday of March, 01:00 UTC, to the last Sunday of
+ * October, 01:00 UTC. `tz` ('CET' or 'CEST') says how the local time is to be read.
+ */
+function isEuSummerTimeAt_(date, time, tz) {
+  const d = String(date).split('-').map(Number);
+  const t = String(time).split(':').map(Number);
+  const utc = Date.UTC(d[0], d[1] - 1, d[2], t[0], t[1]) - (tz === 'CEST' ? 2 : 1) * 3600000;
+  const lastSunday = function (month) { const end = new Date(Date.UTC(d[0], month + 1, 0)); return Date.UTC(d[0], month, end.getUTCDate() - end.getUTCDay(), 1, 0); };
+  return utc >= lastSunday(2) && utc < lastSunday(9);
+}
+
+/** Issue #34, pure: '' when the zone fits the date, else why not (a CEST deadline in winter, a CET one in summer). */
+function emailExportDeadlineZoneProblem_(date, time, tz) {
+  if (tz !== 'CET' && tz !== 'CEST') return '';
+  // The hour the clocks skip in March (02:00-02:59 on the last Sunday) is neither CET nor CEST.
+  if (isEuSummerTimeAt_(date, time, 'CET') && !isEuSummerTimeAt_(date, time, 'CEST')) {
+    return date + ' ' + time + ' is skipped in Central European time (the clocks go forward) -- choose another time or UTC';
+  }
+  const summer = isEuSummerTimeAt_(date, time, tz);
+  if (tz === 'CEST' && !summer) return 'CEST (summer time) does not apply on ' + date + ' ' + time + ' -- use CET';
+  if (tz === 'CET' && summer) return 'CET (winter time) does not apply on ' + date + ' ' + time + ' -- use CEST';
+  return '';
+}
+
+// ---- configurable discussion subject (issue #34, after T-2026.10.35) ----
+//
+// The TDoc number is ALWAYS in the subject, as "[<TDoc>]", outside anything
+// configurable: the collector associates replies by it
+// (findSA4DocumentIdsInText_()). Everything else is optional:
+//
+//   label       the fixed term, default "Discussion" ('' = none)
+//   title       the TDoc title, as the report shows it (never shortened: a
+//               date that is part of the title stays)
+//   workItem    the work/study item code, "[FS_3DGS_MED]"; never repeated
+//               when the title already carries it
+//   agendaItem  the agenda item, as the TDoc table shows it ("5.10")
+//   deadline    the discussion deadline with its time zone
+//
+// Two layouts:
+//   compact   [<TDoc>] <label>: [<WI>] <title> - AI <agenda> - Deadline: <YYYY-MM-DD HH:mm TZ>
+//   brackets  [<agenda>][<YY-MM-DD-HHmmTZ>][<TDoc>] <label>: [<WI>] <title>   (2.30.0, buildEmailExportSubject_())
+//
+// Default (no setting saved): compact, label "Discussion", title only:
+//   [S4-261935] Discussion: [FS_3DGS_MED] IEEE P3911 ongoing standardization activities
+// A report keeps its own default in DISCUSSION_EMAIL_SUBJECT (JSON, saved from
+// the dialog); one e-mail can replace the text after "[<TDoc>]" (override).
+// Both functions below are self-contained: the dialog runs the same source for
+// its preview (discussionSubjectClientScript_()).
+
+/** Document property: the report's default subject settings (JSON, normalizeDiscussionSubjectSettings_()). */
+const DISCUSSION_SUBJECT_SETTINGS_KEY_ = 'DISCUSSION_EMAIL_SUBJECT';
+
+/**
+ * Issue #34, pure and self-contained: settings as used -- { layout: 'compact'|'brackets', label, title, workItem,
+ * agendaItem, deadline } -- from anything (a saved JSON object, dialog input, null). Unknown values take the
+ * default; the label loses control characters and square brackets and is at most 40 characters.
+ */
+function normalizeDiscussionSubjectSettings_(raw) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  const flag = function (v, dflt) { return typeof v === 'boolean' ? v : dflt; };
+  let label = typeof r.label === 'string' ? r.label : 'Discussion';
+  label = label.replace(/[\u0000-\u001f\u007f\[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+  label = Array.from(label).slice(0, 40).join('').trim();
+  return {
+    layout: r.layout === 'brackets' ? 'brackets' : 'compact',
+    label: label,
+    title: flag(r.title, true),
+    workItem: flag(r.workItem, false),
+    agendaItem: flag(r.agendaItem, false),
+    deadline: flag(r.deadline, false)
+  };
+}
+
+/**
+ * Issue #34, pure and self-contained: the subject of one discussion e-mail.
+ * `input`: { tdoc, title, workItem, agendaItem, deadline: { date, time, tz } (already validated) | null,
+ * override }. `settings`: as normalizeDiscussionSubjectSettings_() returns them. A part that is switched on but
+ * has no value is left out. `override`, when not blank, is the whole text after "[<TDoc>] " (a leading
+ * "[<TDoc>]" in it is not doubled). Line breaks and control characters become spaces (no header injection).
+ */
+function composeDiscussionEmailSubject_(input, settings) {
+  const i = input || {};
+  const s = settings || {};
+  const clean = function (v) { return String(v === null || v === undefined ? '' : v).replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim(); };
+  const tdoc = clean(i.tdoc);
+  const head = '[' + tdoc + ']';
+  const override = clean(i.override);
+  if (override) {
+    const lead = override.toLowerCase().indexOf(head.toLowerCase()) === 0 ? override.slice(head.length).trim() : override;
+    return Array.from((head + ' ' + lead).trim()).slice(0, 400).join('');
+  }
+  const title = s.title ? clean(i.title) : '';
+  let wi = s.workItem ? clean(i.workItem).replace(/^\[|\]$/g, '').trim() : '';
+  if (wi) {
+    const lowTitle = clean(i.title).toLowerCase();
+    if (title && (lowTitle.indexOf('[' + wi.toLowerCase() + ']') !== -1 || lowTitle.indexOf(wi.toLowerCase()) === 0)) wi = '';
+  }
+  const textPart = [wi ? '[' + wi + ']' : '', title].filter(Boolean).join(' ');
+  const label = clean(s.label);
+  const words = label && textPart ? label + ': ' + textPart : (label || textPart);
+  const agenda = s.agendaItem ? clean(i.agendaItem) : '';
+  const dl = s.deadline && i.deadline && i.deadline.date && i.deadline.time && i.deadline.tz ? i.deadline : null;
+  if (s.layout === 'brackets') {
+    const token = dl ? dl.date.slice(2, 4) + '-' + dl.date.slice(5, 7) + '-' + dl.date.slice(8, 10) + '-' + dl.time.replace(':', '') + dl.tz : '';
+    return (agenda ? '[' + agenda + ']' : '') + (token ? '[' + token + ']' : '') + head + (words ? ' ' + words : '');
+  }
+  return head + (words ? ' ' + words : '') + (agenda ? ' - AI ' + agenda : '') + (dl ? ' - Deadline: ' + dl.date + ' ' + dl.time + ' ' + dl.tz : '');
+}
+
+/** Issue #34, pure: the work/study item code a title starts with ("[FS_3DGS_MED] IEEE ..." -> "FS_3DGS_MED"), or ''. */
+function discussionSubjectWorkItemOfTitle_(title) {
+  const m = String(title || '').match(/^\s*\[([A-Za-z0-9][A-Za-z0-9_.+#\-]{0,39})\]/);
+  return m ? m[1] : '';
+}
+
+/** Issue #34, pure: whether a work item typed for one e-mail is usable ('' is: none). */
+function isValidDiscussionWorkItem_(value) {
+  const v = String(value || '').trim().replace(/^\[|\]$/g, '');
+  return v === '' || /^[A-Za-z0-9][A-Za-z0-9_.+#\-]{0,39}$/.test(v);
+}
+
+/** Issue #34: the report's default subject settings (saved, else the default). */
+function readDiscussionSubjectSettings_() {
+  let saved = null;
+  try { saved = JSON.parse(PropertiesService.getDocumentProperties().getProperty(DISCUSSION_SUBJECT_SETTINGS_KEY_) || 'null'); } catch (e) { saved = null; }
+  return normalizeDiscussionSubjectSettings_(saved);
+}
+
+/** Issue #34, dialog RPC: saves `settings` as this report's default subject settings; returns them as saved. */
+function saveDiscussionSubjectDefaults(settings) {
+  const normalized = normalizeDiscussionSubjectSettings_(settings);
+  PropertiesService.getDocumentProperties().setProperty(DISCUSSION_SUBJECT_SETTINGS_KEY_, JSON.stringify(normalized));
+  return normalized;
+}
+
+/** Issue #34, pure: the two functions above as dialog script (the preview runs the code the server runs). */
+function discussionSubjectClientScript_() {
+  return normalizeDiscussionSubjectSettings_.toString() + '\n' + composeDiscussionEmailSubject_.toString() + '\n';
+}
+
+// =========================================================
+// END OF ISSUE 34
 // =========================================================

@@ -377,7 +377,11 @@ console.log('I. "CEST" in the code');
   check('"CEST" outside comments (and outside the zone table) only where deadlines quoted in e-mails are read and discussion e-mails are written -- not meeting times', users.sort(),
     // Issue #28 C: parseAhgCandidates_() and convertCandidateToMeetingZone_() read the zones QUOTED in the agenda's telco lines (as the e-mail
     // readers do) and convert them into the meeting zone; they never write one.
-    ['cleanUpWrongEmailDiscussions', 'convertCandidateToMeetingZone_', 'extractDeadlineFromTitle_', 'isEmailExportReserved_', 'parseAhgCandidates_', 'parseEmailSubject_', 'parseExtendedDeadline_']);
+    // Issue #34: emailExportDeadlineZoneProblem_() and isEuSummerTimeAt_() check that the CET/CEST of a discussion
+    // e-mail's deadline fits its date; deadlines only, never a meeting time.
+    ['cleanUpWrongEmailDiscussions', 'convertCandidateToMeetingZone_', 'emailExportDeadlineZoneProblem_', 'extractDeadlineFromTitle_', 'isEmailExportReserved_', 'isEuSummerTimeAt_', 'parseAhgCandidates_', 'parseEmailSubject_', 'parseExtendedDeadline_',
+      // Issue #34: the discussion e-mail dialog proposes CET or CEST for the deadline date entered.
+      'prepareTdocDiscussionEmails']);
   const sectionText = FULL_CODE.slice(a, b);
   check('...the meeting times themselves never name one: the opening sentence, the sessions, the clock', ['buildMeetingOpeningSentence_', 'adhocSessionWhenText_', 'convertUtcWallClockToReportZone_', 'meetingTimeZoneDisplay_'].map((n) => {
     const at = CODE.indexOf('\nfunction ' + n + '(');
