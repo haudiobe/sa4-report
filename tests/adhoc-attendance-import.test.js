@@ -1024,7 +1024,7 @@ console.log('10. menu and activation');
   // An ad-hoc report without sessions: the items are there, and lead to Configure Sessions.
   const noSessions = report({ props: ADHOC, template: true });
   noSessions.s.importTeamsAttendance();
-  check('ad-hoc without sessions: Import explains instead of opening an import that cannot work', [openMenu(ADHOC).sub.entries.length, noSessions.ui.dialogs.length, /Configure the sessions of this report first/.test(noSessions.ui.alerts[0][1])], [7, 0, true]); // + Linked Meetings… (issue #36)
+  check('ad-hoc without sessions: Import explains instead of opening an import that cannot work', [openMenu(ADHOC).sub.entries.length, noSessions.ui.dialogs.length, /Configure the sessions of this report first/.test(noSessions.ui.alerts[0][1])], [8, 0, true]); // + Linked Meetings… (issue #36), Agenda Source… (issue #38)
   check('and Refresh is an error there', /Configure Sessions first/.test(thrown(() => noSessions.s.refreshAdhocAttendanceSection()) || ''), true);
   check('sessions without any session in them count as no sessions', [report({ props: Object.assign({}, ADHOC, { ADHOC_SESSIONS: sessionsProperty([], 3) }) }).s.previewTeamsAttendanceImport('s1', FULL_22).error], ['Attendance needs configured sessions. Use Configure Sessions first.']);
 }
