@@ -4636,6 +4636,8 @@ function copyTableToDocDispatcher_(sheet, body) {
  * This replaces the need for Colab or manual Excel files
  */
 function downloadAndProcessFromWeb() {
+  // Issue #36: this import reads one list only; a report with linked meetings is updated by Update Report Now (ISSUE 36 section).
+  if (hasLinkedMeetings_()) throw linkedMeetingsError_('this import reads the report\'s own TDoc list only -- use Update Report Now for a report with linked meetings');
   const cfg = getReportConfig_();
   const meetingUrl = cfg.TDOC_LIST_URL || 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/TSGS4_136_Montreal/Docs/TDoc_List_Meeting_SA4%23136.xlsx';
   
@@ -33131,10 +33133,12 @@ function previewAdhocSessionRule() {
     const name = function (id) { return id ? codes[id] || id : '–'; };
     const moves = [];
     let same = 0;
+    // Issue #36: with sessions tied to linked meetings, the sessions of the TDoc's own meeting (ISSUE 36 section).
+    const sessionsOf = linkedSessionFilter_(resolver.sessions, null);
     all.forEach(function (td) {
       // The rule is not switched yet: the resolver's automatic session is the upload rule's.
       const up = resolver.automatic(td);
-      const re = assignAdhocSessionByReservation_(td.reserved, resolver.sessions, toInstant, resolver.clock === 'session' ? 'session' : 'utc');
+      const re = assignAdhocSessionByReservation_(td.reserved, sessionsOf(td), toInstant, resolver.clock === 'session' ? 'session' : 'utc');
       if (up.sessionId === re.sessionId) { same++; return; }
       moves.push({ tdoc: tdocNumberOf_(td), upload: name(up.sessionId), reservation: name(re.sessionId), why: adhocReservationReasonText_(re.reason) });
     });
@@ -33506,7 +33510,7 @@ const LINKED_MEETINGS_ERROR_ = 'Linked meetings';
 
 /** Pure: the linked-meetings configuration from its stored text. { ok, config, error }. An absent value is ok with no sources. */
 function parseLinkedMeetings_(text) {
-  const empty = { v: 1, sources: [], sessionSources: {} };
+  const empty = { v: 1, nextKey: 1, sources: [], sessionSources: {} };
   if (text === null || text === undefined || String(text).trim() === '') return { ok: true, config: empty, error: '' };
   let o = null;
   try { o = JSON.parse(text); } catch (e) { return { ok: false, config: empty, error: 'LINKED_MEETINGS is not valid JSON' }; }
@@ -33533,7 +33537,9 @@ function parseLinkedMeetings_(text) {
   for (const sid in sessionSources) {
     if (sessionSources[sid] !== LINKED_PRIMARY_KEY_ && !keys[sessionSources[sid]]) return { ok: false, config: empty, error: 'LINKED_MEETINGS ties session ' + sid + ' to an unknown source' };
   }
-  return { ok: true, config: { v: 1, sources: o.sources, sessionSources: sessionSources }, error: '' };
+  const highest = o.sources.reduce(function (m, src) { return Math.max(m, parseInt(String(src.key).slice(1), 10) || 0); }, 0);
+  const nextKey = Math.max(highest + 1, Number.isInteger(o.nextKey) && o.nextKey > 0 ? o.nextKey : 1);
+  return { ok: true, config: { v: 1, nextKey: nextKey, sources: o.sources, sessionSources: sessionSources }, error: '' };
 }
 
 /** The stored configuration, or a throw (fail closed) when it is malformed. */
@@ -33687,7 +33693,7 @@ function downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use) 
   // The primary needs its own evidence: in linked mode the report's tables also hold the other meetings' TDocs.
   const primaryAgenda = parseExactSA4DocumentId_(String(cfg.AGENDA_TDOC || '').trim()).isValid;
   const primaryAnchor = !!tdocListAnchorFor_(store.getProperty(TDOC_LIST_ANCHOR_KEY_), cfg);
-  if (use !== 'build' && !primaryAgenda && !primaryAnchor) {
+  if (!primaryAgenda && !primaryAnchor) {
     throw linkedMeetingsError_('the report\'s own meeting has neither an agenda TDoc nor an accepted TDoc list (anchor), so its list cannot be checked -- nothing was read or changed');
   }
   // A build reads the reallocations once, before it clears the body; an update reads them once here for all sources.
@@ -33700,10 +33706,17 @@ function downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use) 
   const primary = downloadAndGroupTdocs_(cfg, context, reallocations, use, { primary: true });
   const decisions = loadJsonObject_(store.getProperty(LINKED_DUPLICATES_KEY_));
   const merged = mergeLinkedTdocGroups_(primary, additional, linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), primary), decisions);
-  if (!merged.ok) throw linkedMeetingsError_(merged.error + ' -- nothing was changed');
+  if (!merged.ok) {
+    const error = linkedMeetingsError_(merged.error + ' -- nothing was changed');
+    error.undecided = merged.undecided;
+    throw error;
+  }
   merged.skipped.forEach(function (s) { Logger.log('Linked meetings: ' + s.tdoc + ' (' + s.source + ', agenda item ' + s.item + ') not placed: ' + s.reason); });
   if (use === 'update' || use === 'build') {
-    store.setProperty(LINKED_TDOC_SOURCES_KEY_, JSON.stringify({ v: 1, at: new Date().toISOString(), tdocs: merged.tdocs, skipped: merged.skipped.slice(0, 200) }));
+    // Cumulative: a TDoc once placed keeps its source, also when its list later moves it to an item the report does not have
+    // (its table stays in the report, so its meeting cannot be removed). This run's placement wins.
+    const before = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_)).tdocs || {};
+    store.setProperty(LINKED_TDOC_SOURCES_KEY_, JSON.stringify({ v: 1, at: new Date().toISOString(), tdocs: Object.assign({}, before, merged.tdocs), skipped: merged.skipped.slice(0, 200) }));
   }
   Logger.log('Linked meetings: ' + Object.keys(merged.tdocs).length + ' TDocs from ' + (config.sources.length + 1) + ' meetings, ' + merged.skipped.length + ' not placed');
   return merged.groups;
@@ -33719,16 +33732,29 @@ function linkedSourceKeyOf_(td) {
  * sessions of its own meeting (and untied sessions). Without linked meetings
  * or without any session tied to a source, `base` itself (unchanged).
  */
-function linkedMeetingSessionAutomatic_(base, rule, resolver, toInstant, context) {
-  let ties = null;
+/** The sessions tied to sources ({ sessionId: key }), or null without linked meetings or ties. Never throws. */
+function linkedSessionTies_(context) {
   try {
-    if (!hasLinkedMeetings_(context)) return base;
-    ties = readLinkedMeetings_(context).sessionSources;
+    if (!hasLinkedMeetings_(context)) return null;
+    const ties = readLinkedMeetings_(context).sessionSources;
+    return ties && Object.keys(ties).length ? ties : null;
   } catch (e) {
     Logger.log('Linked meetings: sessions not filtered (' + e.message + ')');
-    return base;
+    return null;
   }
-  if (!ties || !Object.keys(ties).length) return base;
+}
+
+/** (td) -> the sessions a TDoc can be given automatically: those of its own meeting and the untied ones. */
+function linkedSessionFilter_(sessions, context) {
+  const ties = linkedSessionTies_(context);
+  const all = sessions || [];
+  if (!ties) return function () { return all; };
+  return function (td) { const key = linkedSourceKeyOf_(td); return all.filter(function (s) { return !ties[s.id] || ties[s.id] === key; }); };
+}
+
+function linkedMeetingSessionAutomatic_(base, rule, resolver, toInstant, context) {
+  const ties = linkedSessionTies_(context);
+  if (!ties) return base;
   const sessions = resolver.sessions || [];
   return function (td) {
     const key = linkedSourceKeyOf_(td);
@@ -33845,7 +33871,7 @@ function linkedMeetingPreview_(meetingId, context) {
   if (!agendaTdoc) out.warnings.push('The Portal names no single agenda TDoc for meeting ' + id.id + '; its list is identified by an anchor TDoc taken now (trust on first use) -- check the meeting name and TDocs below.');
   const sources = resolved.sources || {};
   const record = {
-    key: 'L' + (config.sources.reduce(function (m, s) { return Math.max(m, parseInt(String(s.key).slice(1), 10) || 0); }, 0) + 1),
+    key: 'L' + config.nextKey,
     meetingId: String(id.id), name: String(resolved.meeting.name || ''), startDate: resolved.meeting.startDate || null, endDate: resolved.meeting.endDate || null,
     tdocListUrl: buildAdhocTdocListCandidateUrl_(id.id), agendaTdoc: agendaTdoc, anchor: null,
     ftpBase: sources.ftpBase || '', revisionsUrl: '', agendaMap: {}
@@ -33858,29 +33884,44 @@ function linkedMeetingPreview_(meetingId, context) {
     out.error = 'The TDoc list of meeting ' + id.id + ' could not be used: ' + e.message;
     return out;
   }
-  if (!agendaTdoc) {
-    if (!probe.identity || !probe.identity.anchor) { out.error = 'No anchor TDoc could be taken from the list of meeting ' + id.id + '.'; return out; }
-    record.anchor = { tdoc: probe.identity.anchor.tdoc, acceptedAt: null };
-  }
   const listTdocs = [];
   const byItem = {};
-  Object.keys(groups).forEach(function (item) { groups[item].tdocs.forEach(function (td) { const n = linkedEntryTdoc_(td); listTdocs.push(n); byItem[item] = (byItem[item] || 0) + 1; }); });
+  const linkedOf = {};
+  Object.keys(groups).forEach(function (item) { groups[item].tdocs.forEach(function (td) { const n = linkedEntryTdoc_(td); listTdocs.push(n); byItem[item] = (byItem[item] || 0) + 1; linkedOf[n] = td; }); });
   const reportTdocs = linkedReportTableTdocs_(context);
   const reportItems = linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {});
   // Duplicates: against the report's TDoc tables and the other linked sources' provenance.
   const provenance = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_)).tdocs || {};
-  const inReport = {};
-  reportTdocs.forEach(function (t) { inReport[t] = true; });
-  // The primary's current list too: a number in both lists would stop every update until it is decided.
-  if (primaryOk) {
+  // Where each number is now: the report's tables, and the live list of every meeting already in the report. A number in two
+  // lists would stop every update until it is decided, so all of them are compared; a list that cannot be read stops the link.
+  const now = {};
+  reportTdocs.forEach(function (t) { now[t] = provenance[t] || LINKED_PRIMARY_KEY_; });
+  out.incomplete = !primaryOk;
+  const realloc = getReallocationMap_(context);
+  const compare = function (key, read) {
     try {
-      const primaryGroups = downloadAndGroupTdocs_(cfg, context, getReallocationMap_(context), 'read', { primary: true });
-      Object.keys(primaryGroups).forEach(function (item) { primaryGroups[item].tdocs.forEach(function (td) { inReport[linkedEntryTdoc_(td)] = true; }); });
+      const g = read();
+      Object.keys(g).forEach(function (item) { g[item].tdocs.forEach(function (td) { const n = linkedEntryTdoc_(td); if (!now[n] || now[n] === LINKED_PRIMARY_KEY_) now[n] = key; }); });
     } catch (e) {
-      out.warnings.push('The report\'s own TDoc list could not be read for the comparison (' + e.message + ').');
+      out.incomplete = true;
+      out.warnings.push('The TDoc list of ' + (key === LINKED_PRIMARY_KEY_ ? 'the report\'s own meeting' : key) + ' could not be read for the comparison (' + e.message + '); the meeting cannot be linked now.');
     }
+  };
+  config.sources.forEach(function (src) { compare(src.key, function () { return downloadAndGroupTdocs_(Object.assign({}, cfg, linkedSourceIdentityCfg_(src)), context, realloc, 'read', { record: src }); }); });
+  if (primaryOk) compare(LINKED_PRIMARY_KEY_, function () { return downloadAndGroupTdocs_(cfg, context, realloc, 'read', { primary: true }); });
+  reportTdocs.forEach(function (t) { if (provenance[t]) now[t] = provenance[t]; });
+  out.duplicates = listTdocs.filter(function (t) { return !!now[t]; }).map(function (t) { return { tdoc: t, now: now[t] }; });
+  if (!agendaTdoc) {
+    // Trust on first use, but only on a TDoc that is in no other meeting's list and not in the report: an anchor shared with
+    // them would prove nothing (the Portal has served one meeting's list for another's ID).
+    const own = listTdocs.filter(function (t) { return !now[t]; }).sort();
+    if (!own.length || out.duplicates.length * 2 > listTdocs.length) {
+      out.error = 'The list of meeting ' + id.id + ' has no agenda TDoc on the Portal and ' + out.duplicates.length + ' of its ' + listTdocs.length + ' TDocs are already the report\'s or another linked meeting\'s: it cannot be told apart from them (it may be another meeting\'s list). Not linked.';
+      return out;
+    }
+    const linked = function (t) { const td = linkedOf[t]; try { return !!(td && td.richTextRow && td.richTextRow[td.tdocCol] && td.richTextRow[td.tdocCol].getLinkUrl()); } catch (e) { return false; } };
+    record.anchor = { tdoc: own.filter(linked)[0] || own[0], acceptedAt: null };
   }
-  out.duplicates = listTdocs.filter(function (t) { return inReport[t] || provenance[t]; }).map(function (t) { return { tdoc: t, now: provenance[t] || LINKED_PRIMARY_KEY_ }; });
   out.unmapped = Object.keys(byItem).filter(function (item) { return !reportItems[item]; }).sort().map(function (item) { return { item: item, tdocs: byItem[item] }; });
   out.reportItems = Object.keys(reportItems).sort();
   out.counts = { tdocs: listTdocs.length, items: Object.keys(byItem).length, reportTables: reportTdocs.length };
@@ -33898,7 +33939,7 @@ function linkedMeetingPreview_(meetingId, context) {
   }
   record.listDigest = linkedPreviewToken_(listTdocs.slice().sort());
   out.record = record;
-  out.token = linkedPreviewToken_({ record: record, tdocs: listTdocs.slice().sort(), duplicates: out.duplicates, unmapped: out.unmapped });
+  out.token = linkedPreviewToken_({ record: record, tdocs: listTdocs.slice().sort(), duplicates: out.duplicates, unmapped: out.unmapped, incomplete: out.incomplete });
   out.ok = true;
   return out;
 }
@@ -33950,6 +33991,7 @@ function acceptLinkedMeeting(meetingId, token, decisions) {
     }
     const preview = linkedMeetingPreview_(meetingId, null);
     if (!preview.ok) return { ok: false, error: preview.error };
+    if (preview.incomplete) return { ok: false, error: 'Not every TDoc list could be compared (see the preview); try again later.' };
     if (String(token || '') !== preview.token) return { ok: false, error: 'The list or the report changed since the preview: preview again.' };
     const config = readLinkedMeetings_(null);
     const known = [LINKED_PRIMARY_KEY_].concat(config.sources.map(function (s) { return s.key; }));
@@ -33958,6 +34000,7 @@ function acceptLinkedMeeting(meetingId, token, decisions) {
     const record = preview.record;
     record.agendaMap = settled.agendaMap;
     record.linkedAt = new Date().toISOString();
+    config.nextKey = parseInt(record.key.slice(1), 10) + 1;
     if (record.anchor) record.anchor.acceptedAt = record.linkedAt;
     config.sources.push(record);
     const dups = loadJsonObject_(store.getProperty(LINKED_DUPLICATES_KEY_));
@@ -33982,7 +34025,10 @@ function removeLinkedMeeting(key) {
     const record = config.sources.filter(function (s) { return s.key === key; })[0];
     if (!record) return { ok: false, error: 'No linked meeting ' + key + '.' };
     const provenance = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_)).tdocs || {};
-    const registered = linkedReportTableTdocs_(null).filter(function (t) { return provenance[t] === key; });
+    const prov = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_));
+    const skippedOf = {};
+    (prov.skipped || []).forEach(function (x) { if (x && x.source === key) skippedOf[x.tdoc] = true; });
+    const registered = linkedReportTableTdocs_(null).filter(function (t) { return provenance[t] === key || skippedOf[t]; });
     if (registered.length) {
       return { ok: false, error: 'Meeting ' + record.meetingId + ' has ' + registered.length + ' TDoc(s) in the report (' + registered.slice(0, 5).join(', ') + (registered.length > 5 ? ', ...' : '') + '); it cannot be removed.' };
     }
@@ -33991,8 +34037,13 @@ function removeLinkedMeeting(key) {
     const dups = loadJsonObject_(store.getProperty(LINKED_DUPLICATES_KEY_));
     Object.keys(dups).forEach(function (t) { if (dups[t] === key) delete dups[t]; });
     store.setProperty(LINKED_DUPLICATES_KEY_, JSON.stringify(dups));
-    if (config.sources.length) store.setProperty(LINKED_MEETINGS_KEY_, JSON.stringify(config));
-    else store.deleteProperty(LINKED_MEETINGS_KEY_);
+    if (prov.tdocs) {
+      Object.keys(prov.tdocs).forEach(function (t) { if (prov.tdocs[t] === key) delete prov.tdocs[t]; });
+      prov.skipped = (prov.skipped || []).filter(function (x) { return !x || x.source !== key; });
+      store.setProperty(LINKED_TDOC_SOURCES_KEY_, JSON.stringify(prov));
+    }
+    // The configuration stays (with its key counter) while it has ties or a counter; only its sources go.
+    store.setProperty(LINKED_MEETINGS_KEY_, JSON.stringify(config));
     return { ok: true, message: 'Meeting ' + record.meetingId + ' is no longer linked.' };
   } finally {
     lock.releaseLock();
@@ -34017,9 +34068,34 @@ function setLinkedMeetingSessions(map) {
       if (keys.indexOf(k) === -1) throw new Error('Unknown source ' + k);
       next[sid] = k;
     });
+    const store = getReportStateStore_(null);
+    const stored = parseAdhocTdocSessionsProperty_(store.getProperty(ADHOC_TDOC_SESSIONS_KEY_));
+    if (stored.status !== 'ok' && stored.status !== 'absent') return { ok: false, error: 'The manual TDoc session assignments cannot be read (' + stored.error + '); nothing was saved.' };
+    let all = [];
+    try { all = flattenTdocGroups_(downloadAndGroupTdocs_(getReportConfig_(null), null)); } catch (e) {
+      return { ok: false, error: 'The TDoc lists could not be read, so the sessions the TDocs have now could not be kept: ' + e.message + ' -- nothing was saved.' };
+    }
+    const before = makeAdhocTdocSessionResolver_(null);
+    const was = {};
+    if (before) all.forEach(function (td) { was[tdocNumberOf_(td)] = before.automatic(td).sessionId; });
+    const previous = store.getProperty(LINKED_MEETINGS_KEY_);
     config.sessionSources = next;
-    getReportStateStore_(null).setProperty(LINKED_MEETINGS_KEY_, JSON.stringify(config));
-    return { ok: true, message: 'Sessions saved. Automatic session assignments use them from the next update; manual assignments are unchanged.' };
+    store.setProperty(LINKED_MEETINGS_KEY_, JSON.stringify(config));
+    try {
+      const after = makeAdhocTdocSessionResolver_(null);
+      const tdocs = Object.assign({}, stored.model.tdocs);
+      const kept = [];
+      if (after) all.forEach(function (td) {
+        const n = tdocNumberOf_(td);
+        if (tdocs[n] || !was[n]) return;
+        if (after.automatic(td).sessionId !== was[n]) { tdocs[n] = { mode: 'set', sessions: [was[n]] }; kept.push(n); }
+      });
+      if (kept.length) store.setProperty(ADHOC_TDOC_SESSIONS_KEY_, serializeAdhocTdocSessions_({ clock: stored.model.clock, tdocs: tdocs }));
+      return { ok: true, kept: kept, message: 'Sessions saved. They apply to automatic assignments from now on' + (kept.length ? '; ' + kept.length + ' TDoc(s) keep the session they have now, as a manual assignment (' + kept.slice(0, 5).join(', ') + (kept.length > 5 ? ', ...' : '') + ')' : '') + '. Manual assignments are unchanged.' };
+    } catch (e) {
+      store.setProperty(LINKED_MEETINGS_KEY_, previous);
+      throw e;
+    }
   } finally {
     lock.releaseLock();
   }
@@ -34028,6 +34104,10 @@ function setLinkedMeetingSessions(map) {
 /** Linked Meetings…: choose the source of TDoc numbers listed by two meetings ({ tdoc: key }). */
 function decideLinkedDuplicates(decisions) {
   assertNotTemplateMaster_();
+  if (normalizeMeetingType_(getReportStateStore_(null).getProperty('MEETING_TYPE')) !== 'adhoc') return { ok: false, error: 'Only ad-hoc reports can link meetings.' };
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) return { ok: false, error: 'Another run holds the report; try again.' };
+  try {
   const config = readLinkedMeetings_(null);
   const keys = [LINKED_PRIMARY_KEY_].concat(config.sources.map(function (s) { return s.key; }));
   const store = getReportStateStore_(null);
@@ -34039,7 +34119,21 @@ function decideLinkedDuplicates(decisions) {
     dups[p.raw] = String(decisions[t]);
   });
   store.setProperty(LINKED_DUPLICATES_KEY_, JSON.stringify(dups));
-  return { ok: true };
+  return { ok: true, message: 'Saved. The next update places each of these TDocs from the meeting chosen.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/** Linked Meetings…: read every list now (nothing stored) -- whether an update could run, and the numbers in two lists. */
+function checkLinkedMeetings() {
+  assertNotTemplateMaster_();
+  try {
+    const groups = downloadAndGroupTdocs_(getReportConfig_(null), null, undefined, 'read');
+    return { ok: true, tdocs: flattenTdocGroups_(groups).length, undecided: [] };
+  } catch (e) {
+    return { ok: false, error: e.message, undecided: e.undecided || [] };
+  }
 }
 
 /** Linked Meetings…: what the dialog shows. Read only. */
@@ -34090,19 +34184,24 @@ function linkedMeetingsHtml_() {
     'h+="<table><tr><th>Source</th><th>Meeting</th><th>Identity</th><th>Drafts</th><th>TDocs</th><th></th></tr>";' +
     'h+="<tr><td>primary</td><td>"+esc(d.primary.meetingId)+"</td><td>"+(d.primary.agendaTdoc?"agenda "+esc(d.primary.agendaTdoc):(d.primary.anchor?"anchor "+esc(d.primary.anchor):"<span class=err>none yet</span>"))+"</td><td></td><td>"+(d.provenance.counts.primary||0)+"</td><td></td></tr>";' +
     'd.sources.forEach(function(s){h+="<tr><td>"+esc(s.key)+"</td><td>"+esc(s.meetingId)+" "+esc(s.name)+"<br><span class=note>"+esc(s.startDate||"")+" – "+esc(s.endDate||"")+"</span></td><td>"+(s.agendaTdoc?"agenda "+esc(s.agendaTdoc):"anchor "+esc(s.anchor))+"</td><td>"+(s.revisionsUrl?esc(s.revisionsUrl):"<span class=note>not set</span>")+"</td><td>"+s.tdocs+"</td><td><button onclick=\\"removeSrc(\'"+esc(s.key)+"\')\\">Remove</button></td></tr>";});' +
-    'h+="</table><p class=note>Last update: "+esc(d.provenance.at||"never")+(d.provenance.skipped?"; "+d.provenance.skipped+" TDoc(s) not placed (agenda item not in the report; see the log)":"")+"</p>";' +
+    'h+="</table><p class=note>Updates by the CENTRAL add-on in the background read the report\'s own list only: for a report with linked meetings use the report\'s own automatic updates.</p>";' +
+    'h+="<p><button onclick=\'checkLists()\'>Check the lists now</button> <span id=chk></span></p>";' +
+    'h+="<p class=note>Last update: "+esc(d.provenance.at||"never")+(d.provenance.skipped?"; "+d.provenance.skipped+" TDoc(s) not placed (agenda item not in the report; see the log)":"")+"</p>";' +
     'if(d.sources.length&&d.sessions.length){h+="<section><b>Sessions</b> (automatic assignment only; manual ones stay)<table><tr><th>Session</th><th>Meeting</th></tr>";' +
     'd.sessions.forEach(function(s){var cur=d.sessionSources[s.id]||"";var opts=["<option value=\'\'>any</option>","<option value=primary"+(cur==="primary"?" selected":"")+">primary</option>"].concat(d.sources.map(function(x){return "<option value="+esc(x.key)+(cur===x.key?" selected":"")+">"+esc(x.key)+" ("+esc(x.meetingId)+")</option>";}));' +
     'h+="<tr><td>"+esc(s.label)+" "+esc(s.date)+"</td><td><select data-s=\'"+esc(s.id)+"\'>"+opts.join("")+"</select></td></tr>";});' +
-    'h+="</table><button onclick=\'saveSessions()\'>Save sessions</button></section>";}' +
+    'h+="</table><p class=note>A TDoc keeps the session it has now (as a manual assignment) if a tie would move it.</p><button onclick=\'saveSessions()\'>Save sessions</button></section>";}' +
     'document.getElementById("state").innerHTML=h;}' +
+    'function checkLists(){var el=document.getElementById("chk");el.innerHTML="Reading every TDoc list…";google.script.run.withSuccessHandler(function(c){if(c.ok){el.innerHTML="<span class=ok>All lists can be used ("+c.tdocs+" TDocs).</span>";return;}var h="<span class=err>"+esc(c.error)+"</span>";' +
+    'if(c.undecided.length){h+="<table><tr><th>TDoc</th><th>Belongs to</th></tr>";c.undecided.forEach(function(u){h+="<tr><td>"+esc(u.tdoc)+"</td><td><select data-u=\'"+esc(u.tdoc)+"\'><option value=\'\'>choose…</option>"+u.sources.map(function(k){return "<option value=\'"+esc(k)+"\'>"+esc(k)+"</option>";}).join("")+"</select></td></tr>";});h+="</table><button onclick=\'saveDup()\'>Save choices</button>";}el.innerHTML=h;}).withFailureHandler(fail).checkLinkedMeetings();}' +
+    'function saveDup(){var m={},miss=0;document.querySelectorAll("select[data-u]").forEach(function(s){if(s.value)m[s.getAttribute("data-u")]=s.value;else miss++;});if(miss){alert("Choose a meeting for every TDoc.");return;}google.script.run.withSuccessHandler(function(r){alert(r.ok?r.message:r.error);checkLists();}).withFailureHandler(fail).decideLinkedDuplicates(m);}' +
     'function removeSrc(k){if(!confirm("Remove the linked meeting "+k+"?"))return;google.script.run.withSuccessHandler(function(r){alert(r.ok?r.message:r.error);load();}).withFailureHandler(fail).removeLinkedMeeting(k);}' +
     'function saveSessions(){var m={};document.querySelectorAll("select[data-s]").forEach(function(s){if(s.value)m[s.getAttribute("data-s")]=s.value;});google.script.run.withSuccessHandler(function(r){alert(r.ok?r.message:r.error);load();}).withFailureHandler(fail).setLinkedMeetingSessions(m);}' +
     'function preview(){var id=document.getElementById("mid").value;document.getElementById("preview").innerHTML="Reading the Portal and the TDoc list…";google.script.run.withSuccessHandler(showPreview).withFailureHandler(function(e){document.getElementById("preview").innerHTML="<p class=err>"+esc(e&&e.message||e)+"</p>";}).previewLinkedMeeting(id);}' +
     'function showPreview(p){pv=p;var el=document.getElementById("preview");if(!p.ok){el.innerHTML="<p class=err>"+esc(p.error)+"</p>";return;}var r=p.record;' +
     'var h="<p><b>"+esc(r.meetingId)+" "+esc(r.name)+"</b> ("+esc(r.startDate||"")+" – "+esc(r.endDate||"")+") as <b>"+esc(r.key)+"</b><br>TDoc list: "+esc(r.tdocListUrl)+"<br>Identity: "+(r.agendaTdoc?"agenda TDoc "+esc(r.agendaTdoc):"anchor "+esc(r.anchor&&r.anchor.tdoc)+" (taken now)")+"<br>"+p.counts.tdocs+" TDocs in "+p.counts.items+" agenda items; numbers: "+esc(JSON.stringify(p.profile.prefixes))+", years "+esc(JSON.stringify(p.profile.years))+"<br>Drafts folder: "+(p.revisions.ok?esc(r.revisionsUrl):"<span class=note>not confirmed</span>")+"</p>";' +
-    'p.warnings.forEach(function(w){h+="<p class=err>"+esc(w)+"</p>";});' +
-    'if(p.duplicates.length){h+="<b>TDocs already in the report</b><table><tr><th>TDoc</th><th>Belongs to</th></tr>";p.duplicates.forEach(function(d){h+="<tr><td>"+esc(d.tdoc)+"</td><td><select data-d=\'"+esc(d.tdoc)+"\'><option value=\'\'>choose…</option><option value=\'"+esc(d.now)+"\'>"+esc(d.now)+" (as now)</option><option value=\'"+esc(r.key)+"\'>"+esc(r.key)+" (new)</option></select></td></tr>";});h+="</table>";}' +
+    'p.warnings.forEach(function(w){h+="<p class=err>"+esc(w)+"</p>";});if(p.incomplete){el.innerHTML=h;return;}' +
+    'if(p.duplicates.length){h+="<b>TDocs already in the report</b><table><tr><th>TDoc</th><th>Belongs to</th></tr>";p.duplicates.forEach(function(d){h+="<tr><td>"+esc(d.tdoc)+"</td><td><select data-d=\'"+esc(d.tdoc)+"\'><option value=\'\'>choose…</option><option value=\'"+esc(d.now)+"\'>"+esc(d.now)+" (where it is now)</option><option value=\'"+esc(r.key)+"\'>"+esc(r.key)+" (new)</option></select></td></tr>";});h+="</table>";}' +
     'if(p.unmapped.length){h+="<b>Agenda items the report does not have</b> (no heading is created)<table><tr><th>Item</th><th>TDocs</th><th>Place under</th></tr>";p.unmapped.forEach(function(u){h+="<tr><td>"+esc(u.item)+"</td><td>"+u.tdocs+"</td><td><select data-a=\'"+esc(u.item)+"\'><option value=\'\'>choose…</option><option value=exclude>exclude</option>"+p.reportItems.map(function(i){return "<option>"+esc(i)+"</option>";}).join("")+"</select></td></tr>";});h+="</table>";}' +
     'h+="<button onclick=\'accept()\'>Link this meeting</button>";el.innerHTML=h;}' +
     'function accept(){var dec={duplicates:{},agendaMap:{}};document.querySelectorAll("select[data-d]").forEach(function(s){dec.duplicates[s.getAttribute("data-d")]=s.value;});document.querySelectorAll("select[data-a]").forEach(function(s){dec.agendaMap[s.getAttribute("data-a")]=s.value;});' +

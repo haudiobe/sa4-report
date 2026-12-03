@@ -21,9 +21,9 @@ T-2026.10.36 code (tests/i36-linked-meetings.test.js, A).
 
 | Property | Content | Written by |
 |---|---|---|
-| `LINKED_MEETINGS` | `{ v: 1, sources: [record], sessionSources: { sessionId: key } }` | Linked Meetings… (accept, remove, sessions) |
+| `LINKED_MEETINGS` | `{ v: 1, nextKey, sources: [record], sessionSources: { sessionId: key } }` (`nextKey` only grows: a key is never reused) | Linked Meetings… (accept, remove, sessions) |
 | `LINKED_DUPLICATES` | `{ tdoc: sourceKey }`: the choice for a TDoc number listed by two meetings | accept, *decideLinkedDuplicates* |
-| `LINKED_TDOC_SOURCES` | `{ v: 1, at, tdocs: { tdoc: key }, skipped: [...] }`: provenance | an update or a build, after every list passed |
+| `LINKED_TDOC_SOURCES` | `{ v: 1, at, tdocs: { tdoc: key }, skipped: [...] }`: provenance, **cumulative** (a TDoc keeps its source when its list later moves it out of the report's agenda) | an update or a build, after every list passed |
 
 A record holds:
 - `key` (`L1`, `L2`, …; a sequence number, never a year or a prefix);
@@ -40,8 +40,9 @@ A record holds:
    - The primary is checked as before: by its agenda TDoc or its anchor.
    - A linked list is checked by its own agenda TDoc, or else the anchor accepted at link time. It is never checked
      by the report's tables, and nothing is stored for it on reading.
-   - In linked mode the primary **must** have an agenda TDoc or an anchor (except for a build). The report's tables
-     cannot be the evidence, because they also hold the other meeting's TDocs.
+   - In linked mode the primary **must** have an agenda TDoc or an anchor, also for a build. The report's tables
+     cannot be the evidence, because they also hold the other meeting's TDocs. A refused linked run therefore never
+     writes an anchor.
    - Any refusal throws `error.tdocListIdentity` before anything changes. Callers already stop on that error, as
      they do when a download fails.
 2. **Nothing inferred** from a year or a TDoc prefix. The section has no year or prefix in its code; a test checks
@@ -51,18 +52,26 @@ A record holds:
    names. An item with neither is **skipped and noted** (log and provenance `skipped`). No heading is ever created
    or reordered from a linked list.
 4. **Duplicates.** A TDoc number in two lists without a recorded choice stops the run ("choose one in Linked
-   Meetings…"). With a choice, the TDoc is placed once, from that source.
+   Meetings…"). With a choice, the TDoc is placed once, from that source. A duplicate that appears after linking is
+   shown by **Check the lists now** in the dialog, with a choice per number.
 5. **Sessions.** A session may be tied to one source. A TDoc's *automatic* session is then chosen among the sessions
-   of its own source and the untied ones. The upload rule and the reservation rule (issue #28 C) are filtered the
-   same way. Manual assignments and earlier registrations stay as they are: nothing is reallocated retroactively.
+   of its own source and the untied ones. The upload rule, the reservation rule (issue #28 C) and the rule's preview
+   are filtered the same way. **Nothing is reallocated retroactively**: when ties are saved, every TDoc whose
+   automatic session would change keeps the session it has now, as a manual assignment (listed in the message).
+   Such a TDoc is then not carried forward automatically, as for any manual assignment. Saving the ties needs the
+   TDoc lists; if they cannot be read, nothing is saved.
 6. **Revisions.** Each linked meeting's drafts folder is read too:
    - A folder equal to the primary's is not read twice (an AHG series shares one).
    - A draft counts only for a TDoc whose provenance is that source.
    - A folder that cannot be read is logged. That is not an identity failure.
+   - Limitation: the linked folders are read after the report's own folder. When the report has no drafts folder,
+     or it cannot be read, that run reads no folder at all, as before (no TDoc gets "No revisions available" from a
+     partial listing).
 7. **Close Report.** It reads every list through the same path. Its Portal-page fallback (TdocList.aspx) shows one
    meeting only, so it is **not used** in linked mode.
 8. **Main meetings** are refused (for a future extension).
-9. **Fail closed.** A malformed `LINKED_MEETINGS` stops the update, build, Close Report and the session dialogs
+9. **The older web import** (`downloadAndProcessFromWeb`, one list) refuses a report with linked meetings.
+10. **Fail closed.** A malformed `LINKED_MEETINGS` stops the update, build, Close Report and the session dialogs
    before any list is read. Examples: bad JSON, an unknown version, a duplicate key or meeting, no TDoc list URL, no
    agenda TDoc and no anchor, a session tied to an unknown source.
 
@@ -71,8 +80,12 @@ A record holds:
 - **Preview** (read only; nothing is stored and the document is not touched):
   - It resolves the meeting on the Portal. It refuses the report's own meeting, a meeting already linked, a meeting
     that is not ad-hoc, and a report that is not ad-hoc.
-  - It downloads the list and checks its identity: by the Portal's agenda TDoc, or else by an anchor candidate
-    (trust on first use, with a warning).
+  - It downloads the list and checks its identity: by the Portal's agenda TDoc, or else by an anchor taken now
+    (trust on first use, with a warning). That anchor must be a TDoc in no other meeting's list and not in the
+    report. A list without such a TDoc, or one sharing more than half of its TDocs, is refused: it may be another
+    meeting's list.
+  - It reads the live list of the report's own meeting and of every meeting already linked. If one cannot be read,
+    the preview says so and the meeting cannot be linked.
   - It shows:
     - the counts and the number profile (prefixes, year codes);
     - the TDocs already in the report, or in the primary list, or in another source;
@@ -86,7 +99,9 @@ A record holds:
   - It then writes the record. The document is not changed; the TDocs come with the next update.
 - **Remove** is refused while a TDoc table of the report belongs to the meeting (provenance). Otherwise it removes
   the record, its session ties and its duplicate choices.
-- **Sessions**: tie each session to a meeting, or to any.
+- **Sessions**: tie each session to a meeting, or to any (see rule 5).
+- **Check the lists now**: reads every list as an update would (nothing stored), and offers the choice for numbers
+  listed by two meetings.
 
 ## Read/write path inventory
 
@@ -96,6 +111,7 @@ A record holds:
 | Build Report from Scratch | `downloadAndGroupTdocs_(…, 'build')` | All lists; the primary may take its anchor (as before) |
 | Close Report (`readMeetingTdocScope_`) | `downloadAndGroupTdocs_(cfg)` | All lists; Portal-page fallback disabled |
 | Session dialogs, status, statistics | `downloadAndGroupTdocs_(getReportConfig_())` | All lists; entries tagged `linkedSource` |
+| Older web import (`downloadAndProcessFromWeb`) | its own download | Refused |
 | Revision map (`buildRevisionMapFromTdocList_`) | `downloadAndGroupTdocs_` | All lists ("Revised to" of each) |
 | Revisions folder (`updateRevisions_`, `updateRevisionsFast_`) | the drafts folder listing | + each linked folder, for its own TDocs |
 | Session resolver (`issue28SessionResolver_`) | — | Automatic session among the TDoc's own sessions |
@@ -106,7 +122,8 @@ The hooks in released functions are one line each:
 - `downloadAndGroupTdocs_` (a 5th parameter, the dispatch, the identity line);
 - `issue28SessionResolver_`;
 - `updateRevisions_` and `updateRevisionsFast_`;
-- `readPortalTdocListPageScope_`.
+- `readPortalTdocListPageScope_`;
+- `downloadAndProcessFromWeb` (the refusal) and `previewAdhocSessionRule` (the session filter).
 
 Everything else is in the ISSUE 36 section at the end of Code.js. ReportCreator.js gets one menu item.
 
@@ -131,6 +148,15 @@ These are the defaults chosen. Each can be changed before the release.
 8. **A linked meeting without an agenda TDoc on the Portal** is identified by an anchor taken from its list at link
    time (trust on first use, the same rule a build applies to the primary). The preview warns about it and shows
    the meeting name and the TDocs, for the owner to confirm.
+
+## Independent review
+
+An independent review found 11 issues. Nine are fixed and tested (section L of the test file): the duplicate choice
+in the dialog, cumulative provenance, no anchor from a refused linked build, session ties that keep current sessions,
+the rule preview, the first-use anchor, comparing with every live list, key reuse, the lock on the duplicate choice,
+and the web import. Two are documented, not changed: the linked drafts folders depend on the report's own folder
+(rule 6), and the CENTRAL add-on's background updates read one list (decision 5). An ordinary report reads one more document property per list read and per resolver (cost
+only, no change in output).
 
 ## Tests
 
