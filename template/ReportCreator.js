@@ -1273,6 +1273,13 @@ function describeUpdateReportNowFailure_(result) {
       incomplete.map(function (stage) { return '• ' + stage; }).join('\n') +
       '\nNothing is lost and nothing was written twice. Run Update Report Now again to complete it.';
   }
+  // Issue #36: TDocs of linked meetings that were not placed: the update is not complete, and says which.
+  const skipped = result.linkedSkipped || [];
+  if (skipped.length) {
+    return 'The report was updated, but ' + skipped.length + ' TDoc' + (skipped.length === 1 ? '' : 's') + ' of linked meetings ' + (skipped.length === 1 ? 'was' : 'were') + ' NOT placed: ' +
+      'their agenda item is not in the report.\n' + skipped.slice(0, 10).map(function (x) { return '• ' + x.tdoc + ' (' + x.source + ', agenda item ' + x.item + ')'; }).join('\n') +
+      (skipped.length > 10 ? '\n• ...' : '') + '\nMap them to an agenda item of the report or exclude them in the Linked Meetings… dialog (🗓 menu).';
+  }
   return '';
 }
 

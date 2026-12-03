@@ -103,6 +103,17 @@ A record holds:
 - **Check the lists now**: reads every list as an update would (nothing stored), and offers the choice for numbers
   listed by two meetings.
 
+### A linked source that cannot be reached
+
+Each list is downloaded before anything is changed: the linked lists first, then the report's own.
+- If a linked list cannot be downloaded (HTTP error, timeout, not a workbook), the run stops with "Linked meetings:
+  the TDoc list of linked meeting <id> (<key>) could not be read: <reason> -- no list was used and nothing was
+  changed".
+  - An update returns `notUpdated`, and Update Report Now says "The report was not updated: …".
+  - Close Report reports **NOT VERIFIED**, with the meeting named. There is no Portal-page fallback in linked mode.
+- If a list is refused by its identity check, the reason names the meeting.
+- Provenance and anchors are written only after every list has passed.
+
 ## Read/write path inventory
 
 | Path | Reads the TDoc list through | Linked behaviour |
@@ -116,7 +127,7 @@ A record holds:
 | Revisions folder (`updateRevisions_`, `updateRevisionsFast_`) | the drafts folder listing | + each linked folder, for its own TDocs |
 | Session resolver (`issue28SessionResolver_`) | — | Automatic session among the TDoc's own sessions |
 | Disposition Summary | the report | unchanged |
-| CENTRAL add-on background runs | `ADDON003_ADOPTION_FIXED_KEYS_` | **LINKED_MEETINGS is not adopted** (see decisions) |
+| CENTRAL add-on background runs | `continuousUpdateForDocument_` → `continuousUpdateCore_` | **Refused** before anything is read or written (document mark; decision 5) |
 
 The hooks in released functions are one line each:
 - `downloadAndGroupTdocs_` (a 5th parameter, the dispatch, the identity line);
@@ -133,16 +144,36 @@ These are the defaults chosen. Each can be changed before the release.
 
 1. **Duplicates block** an update until a source is chosen, at link time or later. They are never resolved
    silently.
-2. **Later unmapped agenda items** of a linked list (items that appear after linking) are **skipped and noted**.
-   They do not block the update, because blocking would stop every update of the report on a Portal change. They
-   are listed in provenance and in the log, and the dialog shows their count. Alternative: block until mapped.
+2. **Later unmapped agenda items** of a linked list (items that appear after linking) are **skipped**, never written
+   under a new heading, and the skip is **visible and actionable** (owner review, 2026-12-03):
+   - Update Report Now does not report the update as complete. It says "The report was updated, but N TDocs of
+     linked meetings were NOT placed", with the TDoc numbers, meetings and agenda items, and points to the Linked
+     Meetings… dialog.
+   - Report Status Summary shows the same warning first ("🚩 LINKED MEETINGS: N TDoc(s) NOT in the report").
+   - The Linked Meetings… dialog opens with a red banner listing them, with a "Place under" choice (a report item, or
+     exclude) per meeting and item (`mapLinkedAgendaItems`). The next update places them; no heading is created.
+   - TDocs excluded on purpose are not warned about. Existing report content is never removed.
 3. **The primary needs an agenda TDoc or an anchor** in linked mode. Every report that has had one update has an
    anchor, so this only matters for a report that was never updated.
 4. **Close Report's Portal-page fallback is off** in linked mode. Close Report needs the Excel lists of all
    meetings.
-5. **The CENTRAL add-on's background runs do not adopt LINKED_MEETINGS.** CENTRAL is not changed. A background
-   update of a linked report reads only the primary list, as before. Use the report's own timed update for linked
-   reports, or extend CENTRAL in a later release.
+5. **CENTRAL background updates fail closed for a linked report** (owner review, 2026-12-03). CENTRAL cannot read
+   the report's document properties, so linking marks the report **document** with a named range
+   (`SA4_LINKED_MEETINGS`), invisible in the text. The mark is set when a meeting is linked, kept by every update and
+   build of the report itself, and removed with the last linked meeting.
+   - `continuousUpdateForDocument_` (the CENTRAL scheduler's entry) refuses before `continuousUpdateCore_` starts when
+     the document has the mark, or when `LINKED_MEETINGS` reached the central state. The message is "…a background
+     update by the CENTRAL add-on would read only one of their TDoc lists, so it is refused and nothing was changed.
+     The report is updated by its own automatic updates (🔄 Automatic Updates…) or by Update Report Now." No write is
+     made and `lastRunAt` is not advanced.
+   - Every list read of a background run (`downloadAndGroupTdocs_`) refuses the same way, as a second line of
+     defence.
+   - **This works only once CENTRAL runs Code.js 2.32.0 or later.** An older CENTRAL does not know the mark. Linking
+     therefore needs an explicit confirmation in the dialog: "This report is not updated by the CENTRAL add-on in the
+     background, or CENTRAL runs Code.js 2.32.0 or later".
+   - **Owner decision for the release:** either update CENTRAL together with T-2026.10.37, or link only reports that
+     are not registered with CENTRAL.
+   - The report's own scheduler is supported and runs the full multi-source update.
 6. **The collector start date, the opening section and its TDoc list link** remain those of the primary meeting.
 7. **Main meetings are refused.**
 8. **A linked meeting without an agenda TDoc on the Portal** is identified by an anchor taken from its list at link
@@ -179,13 +210,38 @@ list of each meeting by its ID.
 The ledger layer `codeWithoutIssue36` / `creatorWithoutIssue36` (tests/helpers/before-structure-fix.js) gives back
 T-2026.10.36 byte for byte. It is taken out before the older layers.
 
+## Live test data (official Portal records, checked 2026-12-03)
+
+The four meetings were found with the Portal's own meeting search (`Meetings.svc/GetMeetings`, SA4 = TB 387,
+2026-11-15 to 2027-03-31). Each record was then read by its ID. Nothing was inferred from a year, title or number
+pattern.
+
+| ID | Title | Dates | TDocs listed (GenerateDocumentList / TdocList) | Agenda TDoc |
+|---|---|---|---|---|
+| 87022 | 3GPPSA4-e (AH) Audio SWG post 138/1 | 2026-12-04 – 12-08 | 10 (S4aA260218–227) | none yet |
+| 87023 | 3GPPSA4-e (AH) Audio SWG post 138/2 | 2027-01-15 – 01-28 | 0 | — |
+| 87027 | 3GPPSA4-(AH) on FS_6G_MED-1 | 2026-12-14 | 5 (S4aP260183–187) | none yet |
+| 87028 | 3GPPSA4-(AH) on FS_6G_MED-2 | 2027-02-01 | 0 | — |
+
+All four are SA4 (TB 387), type AH. The Audio pair shares the docs folder `SA4_Audio/Docs/` and the 6G pair
+`SA4_Plenary/`.
+
+**A true cross-year end-to-end test is not possible yet.** The second meeting of each pair has an empty list, so it
+cannot be linked: there is no TDoc to identify it by, and the preview refuses it. The first meetings have no agenda
+TDoc on the Portal either, so their reports depend on Issue #38 (an uploaded agenda) and on a first-use anchor.
+Until the 2027 lists have TDocs:
+- the two-source behaviour is covered by the synthetic integration tests;
+- a live **one-source** smoke test is possible: a disposable report for 87022 or 87027, build, update, Close Report;
+- the cross-year end-to-end test is **pending**. Earliest date: when 87023 (Audio, from 2027-01-15) or 87028 (6G,
+  2027-02-01) lists TDocs.
+
 ## Live test plan (disposable reports only)
 
 Nothing in production. No existing report is migrated.
 
-1. **Two real AHG meeting IDs** of one series, on both sides of a year boundary, chosen by the owner. They must not
-   be guessed. Check that both are ad-hoc on the Portal, and that the second one has an agenda TDoc (else the anchor
-   path is exercised).
+1. **Two real AHG meeting IDs** of one series, on both sides of a year boundary: 87022 + 87023 (Audio) or 87027 +
+   87028 (6G), validated above. Run this once the second meeting lists TDocs. Check again that both are ad-hoc on the
+   Portal, and whether the second has an agenda TDoc (else the anchor path is exercised).
 2. A **disposable template copy** with the T-2026.10.37 candidate (as for T-2026.10.36: deploy script `--target
    copy`).
 3. **Create New SA4 Report** for the first meeting from the copy and rename it `DISPOSABLE T-2026.10.37 linked`.

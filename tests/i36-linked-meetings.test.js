@@ -289,7 +289,8 @@ console.log('I. Linked Meetings…: preview, accept, remove');
   check('accept: the duplicate must be decided', /Choose the meeting of S4aA269102/.test(r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, {})).error), true);
   check('accept: the missing item must be mapped or excluded', /Map agenda item 7.1/.test(r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, { duplicates: { [a(2)]: 'primary' }, agendaMap: { '7.1': '9.9' } })).error), true);
   check('... nothing stored by the refusals', props(r) === store, true);
-  const ok = r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, { duplicates: { [a(2)]: 'primary' }, agendaMap: { '7.1': 'exclude' } }));
+  check('accept: the background (CENTRAL) confirmation is required', /CENTRAL add-on/.test(r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, { duplicates: { [a(2)]: 'primary' }, agendaMap: { '7.1': 'exclude' } })).error), true);
+  const ok = r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, { duplicates: { [a(2)]: 'primary' }, agendaMap: { '7.1': 'exclude' }, background: 'confirmed' }));
   const cfg = JSON.parse(r.docProps.getProperty('LINKED_MEETINGS'));
   check('accept: linked as L1 with its record, the decisions stored, the document untouched', [ok.ok, cfg.sources.map((x) => [x.key, x.meetingId, x.agendaTdoc, x.agendaMap, x.revisionsUrl]), JSON.parse(r.docProps.getProperty('LINKED_DUPLICATES')), snapshot(r.body) === doc],
     [true, [['L1', LINKED_ID, 'S4aA270001', { '7.1': 'exclude' }, 'https://example.invalid/Inbox/Drafts/']], { [a(2)]: 'primary' }, true]);
@@ -387,6 +388,87 @@ console.log('L. Review findings (issue #36 review)');
   check('... a TDoc of the linked meeting added later gets the linked meeting\'s session', res()[b(4)], ['s2']);
 }
 
+// ---------------------------------------------------------------- M
+console.log('M. Owner review: CENTRAL fails closed; skipped TDocs visible and actionable; an unreachable list');
+const withMarks = (r) => {
+  const doc = r.s.DocumentApp.getActiveDocument();
+  const ranges = [];
+  doc.getNamedRanges = (n) => ranges.filter((x) => x.name === n);
+  doc.addNamedRange = (n) => { const x = { name: n, remove: () => ranges.splice(ranges.indexOf(x), 1) }; ranges.push(x); return x; };
+  doc.newRange = () => ({ addElement() { return this; }, build() { return {}; } });
+  r.marks = () => ranges.map((x) => x.name);
+  r.doc = doc;
+  return r;
+};
+const describeUpdate = (() => { const f = CREATOR.match(/function describeUpdateReportNowFailure_\(result\) \{[\s\S]*?\n\}\n/)[0]; return new Function(f + '\nreturn describeUpdateReportNowFailure_;')(); })();
+{
+  const lock = { getDocumentLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
+  const r = withMarks(report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() }));
+  r.s.LockService = lock;
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()]));
+  const u = r.update();
+  check('an update of a linked report marks the document (for background runs)', [u.success, r.marks()], [true, ['SA4_LINKED_MEETINGS']]);
+  // CENTRAL: the background run of this document.
+  const ctx = () => ({ documentId: 'REPORTdoc000000000000000000000000000000000', mode: 'addon-background', document: r.doc });
+  const calls = [];
+  r.s.getRegisteredReportDocument_ = () => ({ enabled: true });
+  r.s.updateRegisteredReportDocument_ = () => { calls.push('lastRunAt'); return {}; };
+  const realCore = r.s.continuousUpdateCore_;
+  r.s.continuousUpdateCore_ = (c) => { calls.push('core'); return { success: true }; };
+  const doc = snapshot(r.body);
+  const store = props(r);
+  const bg = (() => { try { r.s.continuousUpdateForDocument_('REPORTdoc000000000000000000000000000000000'); return 'ran'; } catch (e) { return e.message; } })();
+  check('CENTRAL background update of a linked report: refused with the reason and what to do, before the update starts, nothing written, lastRunAt not advanced',
+    [/A background update by the CENTRAL add-on would read only one of their TDoc lists, so it is refused and nothing was changed/.test(bg), /Automatic Updates/.test(bg), calls, snapshot(r.body) === doc, props(r) === store], [true, true, [], true, true]);
+  r.s.continuousUpdateCore_ = realCore;
+  const f = r.fetches.length;
+  check('... and any list read of a background run is refused too (no download)', [(() => { try { r.s.downloadAndGroupTdocs_(r.s.getReportConfig_(), ctx()); return 'read'; } catch (e) { return e.linkedMeetings === true; } })(), r.fetches.length - f], [true, 0]);
+  // Without the mark (a single-meeting report) the background run goes on as before.
+  const single = withMarks(report({ [PRIMARY_ID]: PRIMARY() }));
+  const ran = [];
+  single.s.getRegisteredReportDocument_ = () => ({ enabled: true });
+  single.s.updateRegisteredReportDocument_ = () => ({});
+  single.s.continuousUpdateCore_ = () => { ran.push('core'); return { success: true }; };
+  single.s.continuousUpdateForDocument_('REPORTdoc000000000000000000000000000000000');
+  check('a single-meeting report: the background run is unchanged', ran, ['core']);
+  check('LINKED_MEETINGS in the central state (a later adoption) is refused as well', (() => { single.s.getReportStateStore_(ctx()).setProperty('LINKED_MEETINGS', linkedConfig([record()])); try { single.s.assertLinkedMeetingsNotInBackground_({ documentId: 'REPORTdoc000000000000000000000000000000000', mode: 'addon-background', document: single.doc }); return 'passed'; } catch (e) { return e.linkedMeetings; } })(), true);
+  check('interactive and bound runs are not refused', [(() => { r.s.assertLinkedMeetingsNotInBackground_(undefined); r.s.assertLinkedMeetingsNotInBackground_({ mode: 'addon-interactive' }); return 'ok'; })()], ['ok']);
+  // Skipped TDocs: the update is not complete, and says which; the status shows them first; the dialog places them.
+  const k = withMarks(report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() }));
+  k.s.LockService = lock;
+  k.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record({ agendaMap: { '4.6': 'exclude' } })]));
+  const ku = k.update();
+  check('an update that skipped TDocs returns them (not those excluded on purpose)', [ku.success, ku.linkedSkipped], [true, [{ tdoc: b(4), source: 'L1', item: '7.1', reason: 'agenda item not in the report' }]]);
+  const message = describeUpdate(ku);
+  check('Update Report Now does not call it complete: count, identifiers, where to act', [/^The report was updated, but 1 TDoc of linked meetings was NOT placed/.test(message), /S4aA270004 \(L1, agenda item 7\.1\)/.test(message), /Linked Meetings…/.test(message)], [true, true, true]);
+  check('Update Report Now without skipped TDocs: unchanged (complete)', describeUpdate({ success: true }), '');
+  const lines = k.exec(() => k.s.linkedSkippedStatusLines_(null)).join('\n');
+  check('Report Status Summary: the warning first, with the TDocs and Linked Meetings…', [/LINKED MEETINGS: 1 TDoc\(s\) NOT in the report/.test(lines), /S4aA270004 \(L1, agenda item 7\.1\)/.test(lines), /not complete/.test(lines)], [true, true, true]);
+  const status = (() => { let shown = ''; k.ui.alert = (...x) => { shown += x.join(' '); return 'OK'; }; k.s.HtmlService = { createHtmlOutput: (h) => { shown += h; const o = { setWidth: () => o, setHeight: () => o }; return o; } }; k.ui.showModalDialog = () => {}; k.exec(() => k.s.analyzeReportStatus()); return shown; })();
+  check('... in the summary itself', /LINKED MEETINGS: 1 TDoc\(s\) NOT in the report/.test(status), true);
+  const data = k.exec(() => k.s.linkedMeetingsData());
+  check('the dialog has them, with the report\'s items to choose from', [data.skipped.map((x) => x.tdoc), data.reportItems.indexOf('4.3') !== -1], [[b(4)], true]);
+  check('placing them: an item the report does not have is refused', /not in the report/.test(k.exec(() => k.s.mapLinkedAgendaItems({ L1: { '7.1': '9.9' } })).error), true);
+  const before = headings(k);
+  check('placing them under 4.3: the next update writes them there, no heading created, the warning gone', [k.exec(() => k.s.mapLinkedAgendaItems({ L1: { '7.1': '4.3' } })).ok, k.update().linkedSkipped, k.order().indexOf(b(4)) !== -1, headings(k), k.exec(() => k.s.linkedSkippedStatusLines_(null))], [true, undefined, true, before, []]);
+  // A linked list that cannot be reached: named, nothing changed; Close Report NOT VERIFIED.
+  const fetch = k.s.UrlFetchApp.fetch;
+  k.s.UrlFetchApp.fetch = (url, o) => { if (/meetingId=90123/.test(String(url))) throw new Error('Address unavailable'); return fetch(url, o); };
+  const d2 = snapshot(k.body);
+  const p2 = props(k);
+  const uu = k.update();
+  check('a linked list unreachable: the update is refused, names the meeting, writes nothing', [uu.success, uu.notUpdated, /TDoc list of linked meeting 90123 \(L1\) could not be read/.test(uu.error), snapshot(k.body) === d2, props(k) === p2], [false, true, true, true, true]);
+  const cr = k.exec(() => k.s.closeReportCore_());
+  check('... Close Report: NOT VERIFIED, with the meeting named', [cr.ready, cr.externalVerified, /linked meeting 90123/.test(cr.problems.join(' '))], [false, false, true]);
+  k.s.UrlFetchApp.fetch = fetch;
+  // The mark goes with the last linked meeting.
+  const m = withMarks(report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() }));
+  m.s.LockService = lock;
+  m.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()]));
+  m.exec(() => m.s.setLinkedMeetingsMarker_(true, null));
+  check('removing the last linked meeting removes the mark', [m.exec(() => m.s.removeLinkedMeeting('L1')).ok, m.marks()], [true, []]);
+}
+
 // ---------------------------------------------------------------- J
 console.log('J. Pure rules');
 {
@@ -410,7 +492,7 @@ console.log('K. What changed');
   const declared = [...section.matchAll(/^function ([A-Za-z0-9_$]+)\(/gm)].map((x) => x[1]);
   check('the section: these functions, nothing else', declared, I36_SECTION_FUNCTIONS);
   check('the section has no year or TDoc prefix in its code (nothing inferred from them)', section.split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).filter((l) => /\b20(2|3)\d\b|S4a[A-Z]2\d/.test(l)), []);
-  check('the hooks are in these released functions only', I36_CHANGED_FUNCTIONS, ['downloadAndGroupTdocs_', 'issue28SessionResolver_', 'updateRevisions_', 'updateRevisionsFast_', 'readPortalTdocListPageScope_', 'downloadAndProcessFromWeb', 'previewAdhocSessionRule']);
+  check('the hooks are in these released functions only', I36_CHANGED_FUNCTIONS, ['downloadAndGroupTdocs_', 'issue28SessionResolver_', 'updateRevisions_', 'updateRevisionsFast_', 'readPortalTdocListPageScope_', 'downloadAndProcessFromWeb', 'previewAdhocSessionRule', 'continuousUpdateForDocument_', 'continuousUpdateCore_', 'analyzeReportStatus']);
   check('ReportCreator.js: one menu item in the ad-hoc submenu, nothing else', [creatorWithoutIssue36(CREATOR).problems, (CREATOR.match(/openLinkedMeetings/g) || []).length], [[], 1]);
   check('the identity of the report\'s own list is still assertTdocListIdentity_() (unchanged)', /else assertTdocListIdentity_\(data, cfg, context, use\);/.test(CODE), true);
 }
