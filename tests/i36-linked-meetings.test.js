@@ -72,7 +72,8 @@ function withDialogs(r) {
 const withMarks = (r) => {
   const doc = r.s.DocumentApp.getActiveDocument();
   const ranges = [];
-  const alive = (x) => !x.el || doc.getBody()._children.indexOf(x.el) !== -1;
+  // (A range always holds an element in Google Docs, whose body is never empty; the fake body right after a clear is.)
+  const alive = (x) => !!x.el && doc.getBody()._children.indexOf(x.el) !== -1;
   doc.getNamedRanges = (n) => ranges.filter((x) => x.name === n && alive(x));
   doc.addNamedRange = (n, range) => { const x = { name: n, el: range && range.el, remove: () => ranges.splice(ranges.indexOf(x), 1) }; ranges.push(x); return x; };
   doc.newRange = () => { const b = { el: null, addElement(e) { b.el = e; return b; }, build() { return { el: b.el }; } }; return b; };

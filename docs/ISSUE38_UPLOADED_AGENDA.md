@@ -32,7 +32,7 @@ code (tests/i38-uploaded-agenda.test.js, A).
 ### Where
 
 - **🗓 Sessions and Attendance › Agenda Source…** in a created ad-hoc report.
-- **Configure Meeting** shows the agenda source, links to Agenda Source…, and counts a usable uploaded agenda as the
+- **Configure Meeting** shows the agenda source, links to Agenda Source… (ad-hoc reports only), and counts a usable uploaded agenda as the
   agenda requirement (`uploadedAgenda` in `MEETING_READINESS_RULES_`).
 - **Create New SA4 Report** without an agenda TDoc now says: "once the report is created, Agenda Source… (🗓 menu)
   can use an uploaded Excel agenda".
@@ -59,7 +59,9 @@ The upload happens in the report, not in the master template. Its configuration 
      - how many TDocs it has and how many fall into the selection;
      - TDocs under items **outside the selection**, or under items **not in the workbook**, by item;
      - items whose title in the list differs from the workbook.
-   - **The changes against the agenda in use** (re-upload): added, removed, retitled, order changed.
+   - **The changes against the agenda in use**: added, removed, retitled, order changed. For a built report this is
+     the agenda it was built with (`PARSED_AGENDA`), whatever its source; otherwise it is the stored upload.
+   - A sheet too large to be stored is refused here, before anything is written.
 4. **Apply.** The server reads the workbook again and computes the preview again. The preview's **token** must match:
    it covers the workbook's SHA-256, the sheet, the selection, the stored agenda and the source. Apply then needs these
    explicit acknowledgements:
@@ -68,16 +70,28 @@ The upload happens in the report, not in the master template. Its configuration 
    |---|---|
    | `outside` | TDocs of a list are outside the selection: they are not placed |
    | `diff` | the agenda changes and the report is already built |
-   | `override` | the Portal has an agenda TDoc: the upload replaces it as the report's agenda |
+   | `override` | the Portal has an agenda, an agenda TDoc or a validated agenda.csv: the upload replaces it as the report's agenda |
+   | `unchecked` | a TDoc list could not be read, so its TDocs were not checked against the selection |
    | `background` | always: CENTRAL either does not update this report or runs 2.32.0 or later |
 
-   The document mark is set **first**; if it cannot be set, nothing is stored. Then the record and
-   `AGENDA_SOURCE = 'uploaded'` are written. The optional private Drive copy is saved before anything else; if that
-   fails, nothing changes.
-5. **The document is not changed by Apply.** Build from Scratch writes the new headings. An update never renames,
-   moves or removes a heading, and never creates a heading for an item outside the selection.
+   Order of the writes:
+   1. the optional private Drive copy (if it fails, nothing changes);
+   2. the document mark (if it cannot be set, nothing is stored);
+   3. the record and `AGENDA_SOURCE = 'uploaded'`.
+
+   Every refusal comes before step 1.
+5. **Apply changes neither the document nor what updates do.** An applied selection takes effect at the next **Build
+   from Scratch**, which writes its headings and stores it as the selection in effect (`UPLOADED_AGENDA_SELECTION`).
+   Until then:
+   - updates use the selection of the last build. Before the first build with an uploaded agenda they use the
+     released 'all', as before Apply;
+   - Report Status Summary and the dialog say that a selection is pending.
+
+   An update never renames, moves or removes a heading, and never creates a heading for an item outside the selection
+   in effect.
 6. **Use the Portal agenda again** keeps the stored workbook, removes the mark and sets `AGENDA_SOURCE = 'portal'`.
-   **Use the stored uploaded agenda again** sets the mark first.
+   A Build from Scratch from the Portal agenda then ends the selection in effect. **Use the stored uploaded agenda
+   again** (ad-hoc reports only) sets the mark first.
 
 ### Reading the workbook (security)
 
@@ -86,7 +100,8 @@ evaluated, nothing is fetched and no Drive conversion is done.
 
 | Refused | Why |
 |---|---|
-| more than 2 MB (before decoding), more than 200 parts, more than 20 MB unpacked, more than 30 sheets, 3,000 rows, 400 items | size and zip bombs |
+| more than 2 MB (before decoding), more than 200 parts, more than 20 MB unpacked, a part over 5 MB, more than 30 sheets, 3,000 rows, 400 items | size and zip bombs |
+| a sheet or the shared strings with an element that is opened but not closed | not well-formed. It would also make the lazy patterns scan quadratically: 80,000 unclosed rows would take minutes |
 | `vbaProject.bin`, any `xl/*.bin`, `xl/activeX/`, `xl/embeddings/`, a macro-enabled content type | macros and embedded objects |
 | a formula in column A or B | not evaluated: "paste the values" |
 | an error cell, a reference to a shared string that does not exist | broken content |
@@ -98,7 +113,9 @@ Other handling:
 
 - **External relationships** (hyperlinks, external workbooks) are skipped. They are never followed or stored.
 - **Warnings** do not stop the read: a number typed as a number (Excel shows 1.10 as 1.1), a missing parent, rows out
-  of order.
+  of order. A number cell is read as Excel shows it, so `2.2999999999999998` reads as 2.3.
+- `Utilities.unzip` unpacks before the sizes can be checked. The 2 MB limit on the file bounds this; a failure to
+  unpack is caught and refused.
 - **Rows without an agenda number** (title rows, notes) are listed as "not used".
 - **Every text the page shows is escaped**; the tests check that the page code shows no raw workbook text.
 
@@ -112,8 +129,8 @@ The column layout is A = number, B = title, on any sheet (the first sheet with i
 | `AGENDA_SOURCE` | `'uploaded'` or `'portal'`; absent: Portal (2.31.0) |
 | `UPLOADED_AGENDA` | the index `{ v: 1, gen, n, len, hash, file, selected }` |
 | `UPLOADED_AGENDA_<gen>_<i>` | the record in chunks of 2,500 characters (a chunk never splits a surrogate pair) |
-| `UPLOADED_AGENDA_SELECTION` | the selected numbers (the report's agenda selector) |
-| `UPLOADED_AGENDA_OUTSIDE` | the TDocs of the own list the last update or build left out: `{ v: 1, at, total, items, tdocs (at most 40) }` |
+| `UPLOADED_AGENDA_SELECTION` | the selection **in effect**: written by a Build from Scratch with the uploaded agenda, removed by one from another source. It is the agenda selector of updates; if it cannot be read, updates and builds are refused (never 'all') |
+| `UPLOADED_AGENDA_OUTSIDE` | the TDocs of the own list the last update or build left out: `{ v: 1, at, total, items (at most 40), tdocs (at most 40) }`. If it cannot be written, the run stops before it changes the report |
 
 The record: `{ v: 1, file: { name, bytes, sha256, sheet, uploadedAt, driveFileId }, items: [[number, title]],
 selection: [number], appliedAt }`. All items of the sheet are kept, not just the selected ones: a new selection of the
@@ -130,8 +147,8 @@ says why. The limit is 60,000 characters.
   items**. This is the same path as the validated agenda.csv: `parseAgendaForReport_(cfg, templateDocId,
   preparedItems)`. The Portal agenda is not read. A saved document reallocation must point into the selection, or the
   build is refused, as for agenda.csv.
-- **Every list read**: `getMeetingContext_()` gives the report the selector `{ mode: 'itemList', value: selection }`
-  instead of 'all'. `downloadAndGroupTdocs_()` therefore groups only TDocs under selected items. The others are
+- **Every list read**: `getMeetingContext_()` gives the report the selector `{ mode: 'itemList', value: selection in
+  effect }` instead of 'all'. Build from Scratch uses the applied selection (`uploadedAgendaBuildSelector_`). `downloadAndGroupTdocs_()` therefore groups only TDocs under selected items. The others are
   recorded in `UPLOADED_AGENDA_OUTSIDE` and named:
   - by the build result;
   - by Update Report Now ("NOT in the report … Add the items in Agenda Source…, or move the TDocs with a document
@@ -166,8 +183,14 @@ read the report's properties, so:
   (fail closed). Nothing runs and `lastRunAt` is not advanced.
 - `downloadAndGroupTdocs_()` refuses in background mode as a second line.
 - The add-on's Enable Automatic Updates refuses such a report.
+- The add-on also refuses when the report's `AGENDA_SOURCE` is 'uploaded' and the mark is missing.
+- Build from Scratch sets the marks (#36 and #38) again **right after it clears the body**, not only at its end. A
+  build that stops half-way therefore leaves the marks in place.
 - The report's own update and build set the mark again when it is missing and remove a stale one, for example in a
   copy switched to the Portal.
+- Residual risk, as for #36: if someone deletes the paragraph that holds the mark by hand, the mark is missing until
+  the report's next own run. CENTRAL cannot see the report's properties, so in that window it would update the report
+  with 'all'. Status and the dialog show the missing mark.
 
 ## Decisions for the owner
 
@@ -185,9 +208,35 @@ read the report's properties, so:
 5. **The workbook stays private:** report properties plus, only when ticked, a private copy in the user's Drive. The
    owner's real workbook is not in the repository; every test fixture is synthetic.
 
+## Independent review
+
+An independent review of the first version (ce34f48) found 5 important and 8 minor issues. All are fixed and tested
+(tests, section N):
+
+1. A missing or unreadable selection property made updates fall back to 'all'. Now they are refused; the property is
+   validated and is written only by a build.
+2. Apply changed the selector of updates at once, so a wider selection created headings in an update. Now the
+   selection takes effect at Build from Scratch.
+3. The mark was missing between the build's `clear()` and its end. Now it is set again right after the clear.
+4. The add-on refusal looked only at the mark. Now it also reads `AGENDA_SOURCE`.
+5. Unclosed XML elements made the reader quadratic. Now they are refused, and parts are capped at 5 MB.
+6. A record too large to store failed after the mark and the Drive copy. Now it is refused in the preview.
+7. On/off: now for ad-hoc reports only, and the argument must be a boolean.
+8. Approvals:
+   - the diff is against the agenda in use;
+   - an agenda.csv needs the override acknowledgement;
+   - a list that cannot be read needs an explicit acknowledgement.
+9. A failed "outside" write was only logged, so an old summary showed. Now the run stops before any change, and the
+   record is bounded.
+10. Dialog: a stale sheet name was sent for the stored workbook, and a ticked root with no ticked child meant the whole
+    section.
+11. The Configure Meeting link showed on main reports. Now it shows on ad-hoc reports only.
+12. A number cell with binary noise was refused. Now it reads as Excel shows it.
+13. Cost: each preview and Apply reads every TDoc list once. This is accepted and documented.
+
 ## Tests
 
-`tests/i38-uploaded-agenda.test.js`, 140 checks, on the real build, update, status and Configure Meeting. The fixtures
+`tests/i38-uploaded-agenda.test.js`, 166 checks, on the real build, update, status and Configure Meeting. The fixtures
 are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the structure of the shared agenda.
 
 | Section | Covers |
@@ -204,11 +253,15 @@ are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the
 | J | failed uploads, a stale or foreign token, a Drive copy or a mark that cannot be written, corrupt storage |
 | K | CENTRAL background run and add-on registration refused; an unreadable mark; the mark follows the configuration |
 | L | chunks with characters outside the BMP, tampering, size limit, an invalid selection |
+| N | the independent review: selection in effect, refusals instead of 'all', the mark after a half-done build, add-on refusal, hostile XML, size, approvals, a failed record, number cells, Configure Meeting of a main meeting |
 | M | what changed: the section's functions, the hooks, the creator changes, escaping in the page |
 
 The ledger layer of `tests/helpers/before-structure-fix.js` (`codeWithoutIssue38`, `creatorWithoutIssue38`) gives back
 the PR #37 Code.js and ReportCreator.js exactly. Every older layer takes it out first, so the existing T-2026.10.x
 comparisons still hold.
+
+The marks fixture of `tests/i36-linked-meetings.test.js` now counts a range without an element as gone. In Google
+Docs a named range always holds an element; the fake body right after a clear is empty, which a real body never is.
 
 Full suite: 146 of 146 test files pass.
 

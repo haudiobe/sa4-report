@@ -9620,7 +9620,7 @@ function configureMeetingSettings() {
       <input type="hidden" id="agendaCsvUrl" value="${esc(initialPreview.agendaCsvUrl.value)}">
       <input type="hidden" id="uploadedAgenda" value="${esc(uploadedAgendaReadinessValue_(null))}">
       <div class="hint" id="uploadedAgendaStatus">${esc(uploadedAgendaConfigStatus_())}</div>
-      <div class="hint">No agenda on the Portal, or a shared agenda of several SWGs? <a href="#" onclick="google.script.run.openUploadedAgenda(); return false;">Agenda Source…</a> uploads an Excel agenda (ad-hoc reports; it replaces this dialog, so save your changes first).</div>
+      ${getMeetingIdentityConfig_().MEETING_TYPE === 'adhoc' ? '<div class="hint">No agenda on the Portal, or a shared agenda of several SWGs? <a href="#" onclick="google.script.run.openUploadedAgenda(); return false;">Agenda Source…</a> uploads an Excel agenda (it replaces this dialog, so save your changes first).</div>' : ''}
 
       <label>TDoc List URL:</label>
       <input type="text" id="tdocUrl" value="${esc(currentTdocUrl)}" placeholder="https://.../TDoc_List....xlsx" oninput="updateDependentUi()">
@@ -13098,6 +13098,9 @@ function buildSkeletonWithTdocTables(options) {
   // After T-2026.10.22: `let` -- after a checkpoint the body is the reopened document's (LARGE BUILD CHECKPOINTS section).
   let body = currentReportDocument_().getBody().clear();
   setDocumentTitleFromTemplate_(templateDocId);
+  // Issues #36/#38: the cleared body took the CENTRAL marks with it -- set again at once, not only at the end.
+  refreshLinkedMeetingsMarker_(null);
+  refreshUploadedAgendaMarker_(null);
 
   const allTdocs = [];
   Object.keys(tdocGroups).forEach(key => {
@@ -13614,7 +13617,8 @@ function downloadAndGroupTdocs_(cfg, context, reallocationsSnapshot, use, linked
     // agendaItem.startsWith(agendaPrefix) check -- see
     // tests/tdoc-agenda-filter.test.js.
     // Issue #38: a linked meeting's list is not filtered by the report's selection; the linked-meetings merge places it.
-    const agendaSelector = linkedSource && linkedSource.record ? normalizeAgendaSelector_({ mode: 'all' }) : getMeetingContext_(context).report.agendaSelector;
+    // A build takes the applied selection of an uploaded agenda; an update the one of the last build (ISSUE 38 section).
+    const agendaSelector = linkedSource && linkedSource.record ? normalizeAgendaSelector_({ mode: 'all' }) : (uploadedAgendaBuildSelector_(use) || getMeetingContext_(context).report.agendaSelector);
     // ADDON-008A1b: a build passes the reallocations it read BEFORE clearing
     // the document (reading them here would find the cleared body).
     const reallocations = reallocationsSnapshot ||
@@ -33572,6 +33576,7 @@ const UPLOADED_AGENDA_MAX_BYTES_ = 2 * 1024 * 1024;
 const UPLOADED_AGENDA_MAX_BASE64_CHARS_ = Math.ceil(UPLOADED_AGENDA_MAX_BYTES_ / 3) * 4;
 const UPLOADED_AGENDA_MAX_ENTRIES_ = 200;
 const UPLOADED_AGENDA_MAX_UNZIPPED_BYTES_ = 20 * 1024 * 1024;
+const UPLOADED_AGENDA_MAX_PART_BYTES_ = 5 * 1024 * 1024;
 const UPLOADED_AGENDA_MAX_SHEETS_ = 30;
 const UPLOADED_AGENDA_MAX_ROWS_ = 3000;
 const UPLOADED_AGENDA_MAX_ITEMS_ = 400;
@@ -33609,6 +33614,23 @@ function uploadedAgendaRunText_(xml) {
   return out;
 }
 
+/**
+ * True when every <tag ...> of these tags that is not self-closing has its </tag> (counted, linear). The patterns
+ * that read the XML close an element lazily; with unclosed elements each would scan to the end of the text, so a small
+ * crafted workbook could hold the server for minutes. Such XML is refused before it is read.
+ */
+function uploadedAgendaXmlBalanced_(xml, tags) {
+  const text = String(xml || '');
+  return tags.every(function (tag) {
+    let open = 0;
+    const re = new RegExp('<' + tag + '(?=[\\s/>])[^>]*>', 'g');
+    let m;
+    while ((m = re.exec(text)) !== null) if (m[0].charAt(m[0].length - 2) !== '/') open++;
+    const close = text.split('</' + tag + '>').length - 1;
+    return open === close;
+  });
+}
+
 /** "AB" -> 28. */
 function uploadedAgendaColumnIndex_(letters) {
   let n = 0;
@@ -33627,6 +33649,7 @@ function parseUploadedAgendaSheet_(sheetXml, sharedStrings) {
   const seen = {};
   const numericRows = [];
   const fail = function (error) { return { items: [], ignored: ignored, warnings: warnings, error: error }; };
+  if (!uploadedAgendaXmlBalanced_(sheetXml, ['row', 'c', 'is', 'v', 'f', 't', 'rPh'])) return fail('The sheet is not well-formed XML.');
   const rowRe = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
   let rm;
   let rowCount = 0;
@@ -33665,7 +33688,11 @@ function parseUploadedAgendaSheet_(sheetXml, sharedStrings) {
         return fail('Cell ' + letter + rowNumber + ' holds an error value.');
       } else {
         text = v ? uploadedAgendaXmlText_(v[1]) : '';
-        if (type === 'n' && letter === 'A' && text.trim() !== '') numericRows.push(rowNumber);
+        if (type === 'n' && letter === 'A' && text.trim() !== '') {
+          numericRows.push(rowNumber);
+          const n = Number(text);
+          if (isFinite(n)) text = String(parseFloat(n.toPrecision(15)));
+        }
       }
       cells[letter] = text;
     }
@@ -33736,8 +33763,9 @@ function readUploadedAgendaWorkbook_(bytes) {
   const byName = {};
   for (let i = 0; i < entries.length; i++) {
     const name = String(entries[i].getName() || '');
-    total += entries[i].getBytes().length;
-    if (total > UPLOADED_AGENDA_MAX_UNZIPPED_BYTES_) return fail('The workbook is too large when unpacked.');
+    const size = entries[i].getBytes().length;
+    total += size;
+    if (total > UPLOADED_AGENDA_MAX_UNZIPPED_BYTES_ || size > UPLOADED_AGENDA_MAX_PART_BYTES_) return fail('The workbook is too large when unpacked.');
     if (/(^|\/)vbaProject\.bin$/i.test(name) || /^xl\/.*\.bin$/i.test(name) || /^xl\/(activeX|embeddings)\//i.test(name)) {
       return fail('The workbook contains macros or embedded objects. Save it as a plain .xlsx workbook without them and upload again.');
     }
@@ -33760,6 +33788,7 @@ function readUploadedAgendaWorkbook_(bytes) {
   const shared = [];
   const sstRe = /<si>([\s\S]*?)<\/si>|<si\/>/g;
   const sst = text('xl/sharedStrings.xml') || '';
+  if (!uploadedAgendaXmlBalanced_(sst, ['si', 't', 'rPh'])) return fail('The workbook\'s texts are not well-formed XML.');
   while ((m = sstRe.exec(sst)) !== null) shared.push(uploadedAgendaRunText_(m[1] || ''));
   const sheets = [];
   const sheetRe = /<sheet\b([^>]*?)\/?>/g;
@@ -33967,7 +33996,6 @@ function writeUploadedAgenda_(store, record) {
   }
   chunks.forEach(function (c, i) { store.setProperty(UPLOADED_AGENDA_KEY_ + '_' + gen + '_' + i, c); });
   store.setProperty(UPLOADED_AGENDA_KEY_, JSON.stringify({ v: 1, gen: gen, n: chunks.length, len: text.length, hash: adhocTextHash_(text), file: record.file, selected: record.selection.length }));
-  store.setProperty(UPLOADED_AGENDA_SELECTION_KEY_, JSON.stringify(record.selection));
   if (before.index) for (let i = 0; i < before.index.n; i++) store.deleteProperty(UPLOADED_AGENDA_KEY_ + '_' + before.index.gen + '_' + i);
 }
 
@@ -33984,17 +34012,44 @@ function uploadedAgendaState_(context) {
   }
 }
 
-/** getMeetingContext_() of an ad-hoc report: the uploaded selection as its agenda selector, or null (the Portal default). */
+/**
+ * The selection IN EFFECT: the one of the last Build from Scratch that used the uploaded agenda
+ * (UPLOADED_AGENDA_SELECTION). An applied selection takes effect at the next Build from Scratch, never in an update.
+ * { status: 'absent' | 'ok' | 'invalid', numbers }. Never throws.
+ */
+function readUploadedAgendaEffectiveSelection_(store) {
+  const raw = store.getProperty(UPLOADED_AGENDA_SELECTION_KEY_);
+  if (raw === null || raw === undefined || String(raw) === '') return { status: 'absent', numbers: null };
+  let v;
+  try { v = JSON.parse(String(raw)); } catch (e) { return { status: 'invalid', numbers: null }; }
+  if (!Array.isArray(v) || !v.length || !v.every(function (n) { return typeof n === 'string' && UPLOADED_AGENDA_CODE_RE_.test(n); })) return { status: 'invalid', numbers: null };
+  return { status: 'ok', numbers: v };
+}
+
+/**
+ * getMeetingContext_() of an ad-hoc report: the selection in effect as its agenda selector; null (the 'all' default)
+ * without an uploaded agenda, or before the first Build from Scratch with it (the report still has the headings of its
+ * previous agenda). A selection in effect that cannot be read THROWS: never a silent fall-back to every agenda item.
+ */
 function uploadedAgendaSelector_(context) {
-  try {
-    const store = getReportStateStore_(context);
-    if (String(store.getProperty(AGENDA_SOURCE_KEY_) || '') !== 'uploaded') return null;
-    const selection = JSON.parse(store.getProperty(UPLOADED_AGENDA_SELECTION_KEY_) || 'null');
-    if (!Array.isArray(selection) || !selection.length || !selection.every(function (n) { return UPLOADED_AGENDA_CODE_RE_.test(String(n)); })) return null;
-    return normalizeAgendaSelector_({ mode: 'itemList', value: selection });
-  } catch (e) {
-    return null;
-  }
+  let store;
+  try { store = getReportStateStore_(context); } catch (e) { return null; }
+  if (String(store.getProperty(AGENDA_SOURCE_KEY_) || '') !== 'uploaded') return null;
+  const effective = readUploadedAgendaEffectiveSelection_(store);
+  if (effective.status === 'invalid') throw new Error('The agenda selection of the uploaded agenda cannot be read, so nothing was changed. Open 🗓 Sessions and Attendance › Agenda Source…, apply the agenda again and run Build from Scratch.');
+  return effective.status === 'ok' ? normalizeAgendaSelector_({ mode: 'itemList', value: effective.numbers }) : null;
+}
+
+/**
+ * downloadAndGroupTdocs_(): the selector of a Build from Scratch whose agenda is the uploaded one (its applied
+ * selection, which this build puts into effect); null otherwise (every other read uses getMeetingContext_()).
+ */
+function uploadedAgendaBuildSelector_(use) {
+  if (use !== 'build') return null;
+  const state = uploadedAgendaState_(null);
+  if (!state.active) return null;
+  if (!state.ok) assertUploadedAgendaUsable_(null);
+  return normalizeAgendaSelector_({ mode: 'itemList', value: state.record.selection });
 }
 
 /** Readiness: the value of the uploadedAgenda field ('uploaded' when the source is usable, else ''). */
@@ -34006,6 +34061,9 @@ function uploadedAgendaReadinessValue_(context) {
 /** Build and update: an uploaded agenda that is chosen but cannot be read stops the run before anything changes. */
 function assertUploadedAgendaUsable_(context) {
   const state = uploadedAgendaState_(context);
+  if (state.active && state.ok && readUploadedAgendaEffectiveSelection_(getReportStateStore_(context)).status === 'invalid') {
+    throw new Error('Cannot build report yet.\n\n• The agenda selection of the uploaded agenda cannot be read.\n\nOpen 🗓 Sessions and Attendance › Agenda Source…, apply the agenda again and run Build from Scratch.');
+  }
   if (state.active && !state.ok) {
     throw new Error('Cannot build report yet.\n\n• ' + state.error + '\n\nOpen 🗓 Sessions and Attendance › Agenda Source… and upload the agenda again, or use the Portal agenda.');
   }
@@ -34046,12 +34104,19 @@ function recordTdocsOutsideUploadedAgenda_(outside, use, linkedSource, context) 
       return;
     }
     const items = {};
-    (outside || []).forEach(function (x) { items[x[1]] = (items[x[1]] || 0) + 1; });
+    let more = 0;
+    (outside || []).forEach(function (x) {
+      const item = String(x[1]).slice(0, 20);
+      if (items[item] === undefined && Object.keys(items).length >= UPLOADED_AGENDA_OUTSIDE_STORED_) { more++; return; }
+      items[item] = (items[item] || 0) + 1;
+    });
+    if (more) items['other items'] = more;
     store.setProperty(UPLOADED_AGENDA_OUTSIDE_KEY_, JSON.stringify({ v: 1, at: new Date().toISOString(), total: (outside || []).length, items: items,
-      tdocs: (outside || []).slice(0, UPLOADED_AGENDA_OUTSIDE_STORED_) }));
+      tdocs: (outside || []).slice(0, UPLOADED_AGENDA_OUTSIDE_STORED_).map(function (x) { return [String(x[0]).slice(0, 30), String(x[1]).slice(0, 20)]; }) }));
     if ((outside || []).length) Logger.log('Uploaded agenda: ' + outside.length + ' TDoc(s) of the list are under items outside the selection: ' + Object.keys(items).join(', '));
   } catch (e) {
-    Logger.log('Uploaded agenda: the TDocs outside the selection could not be recorded (' + e.message + ')');
+    // The run stops here, before it changes the report: TDocs it leaves out must be named, not hidden behind an old summary.
+    throw new Error('The TDocs outside the uploaded agenda selection could not be recorded (' + e.message + '), so nothing was changed. Try again.');
   }
 }
 
@@ -34075,11 +34140,35 @@ function uploadedAgendaOutsideText_(summary) {
     '. Add the items in 🗓 Sessions and Attendance › Agenda Source…, or move the TDocs with a document reallocation.';
 }
 
+/**
+ * Whether the applied selection differs from the one in effect: '' (no), 'pending' (it takes effect at the next Build
+ * from Scratch) or 'invalid' (the one in effect cannot be read). Never throws.
+ */
+function uploadedAgendaPending_(context, record) {
+  try {
+    const store = getReportStateStore_(context);
+    const effective = readUploadedAgendaEffectiveSelection_(store);
+    if (effective.status === 'invalid') return 'invalid';
+    if (effective.status === 'ok') return JSON.stringify(effective.numbers) === JSON.stringify(record.selection) ? '' : 'pending';
+    return uploadedAgendaBuilt_(store) ? 'pending' : '';
+  } catch (e) {
+    return '';
+  }
+}
+
+/** Whether the report has been built (it has a parsed agenda). */
+function uploadedAgendaBuilt_(store) {
+  try { return JSON.parse(store.getProperty('PARSED_AGENDA') || '[]').length > 0; } catch (e) { return false; }
+}
+
 /** Report Status Summary: the warning lines ([] when nothing). */
 function uploadedAgendaStatusLines_(context) {
   const lines = [];
   const state = uploadedAgendaState_(context);
   if (state.active && !state.ok) lines.push('\n🚩 UPLOADED AGENDA: ' + state.error + ' Builds and updates are refused until it is uploaded again.\n');
+  const pending = state.active && state.ok ? uploadedAgendaPending_(context, state.record) : '';
+  if (pending === 'invalid') lines.push('\n🚩 UPLOADED AGENDA: the agenda selection in effect cannot be read. Updates are refused; apply the agenda again and run Build from Scratch.\n');
+  else if (pending) lines.push('\nℹ UPLOADED AGENDA: the applied agenda takes effect at the next Build from Scratch; until then updates keep the agenda the report was built with.\n');
   if (state.active && uploadedAgendaMarkerMissing_(context)) lines.push('\n⚠ UPLOADED AGENDA: the document mark that stops CENTRAL background updates is missing. Run Update Report Now to set it.\n');
   const text = uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(context));
   if (text) lines.push('\n🚩 UPLOADED AGENDA: ' + text + '\n');
@@ -34089,6 +34178,15 @@ function uploadedAgendaStatusLines_(context) {
 /** Build from Scratch: the mark again (the body was cleared), and the TDocs outside the selection. The note ('' when nothing). */
 function finishUploadedAgendaBuild_() {
   let note = '';
+  // The selection this build used is now the one in effect (updates use it); a build from another source ends it.
+  try {
+    const store = getReportStateStore_(null);
+    const state = uploadedAgendaState_(null);
+    if (state.active && state.ok) store.setProperty(UPLOADED_AGENDA_SELECTION_KEY_, JSON.stringify(state.record.selection));
+    else if (!state.active && store.getProperty(UPLOADED_AGENDA_SELECTION_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_SELECTION_KEY_);
+  } catch (e) {
+    note += '\n\n⚠ Uploaded agenda: the agenda selection of this build could not be saved (' + e.message + '). Run Build from Scratch again before the next update.';
+  }
   if (!refreshUploadedAgendaMarker_(null)) note += '\n\n⚠ Uploaded agenda: the document mark for the CENTRAL add-on could not be set. Run Update Report Now to set it.';
   const text = uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(null));
   if (text) note += '\n\n🚩 ' + text;
@@ -34163,11 +34261,15 @@ function assertUploadedAgendaNotInBackground_(context) {
 
 /** "Enable Automatic Updates" of the add-on: the refusal text for a report with an uploaded agenda, or ''. */
 function uploadedAgendaAddonRefusal_(context) {
-  let doc = null;
-  try { doc = getReportDocument_(context); } catch (e) { doc = null; }
-  if (!doc || typeof doc.getNamedRanges !== 'function') return '';
-  let marked;
-  try { marked = doc.getNamedRanges(UPLOADED_AGENDA_MARKER_).length > 0; } catch (e) { marked = true; }
+  let marked = false;
+  try { marked = String(getReportStateStore_(context).getProperty(AGENDA_SOURCE_KEY_) || '') === 'uploaded'; } catch (e) { marked = false; }
+  if (!marked) {
+    let doc = null;
+    try { doc = getReportDocument_(context); } catch (e) { doc = null; }
+    if (doc && typeof doc.getNamedRanges === 'function') {
+      try { marked = doc.getNamedRanges(UPLOADED_AGENDA_MARKER_).length > 0; } catch (e) { marked = true; }
+    }
+  }
   return marked ? 'This report uses an uploaded agenda (Agenda Source…). A background update by the CENTRAL add-on would not know which agenda items belong to the report, so it is not registered. Use the report\'s own automatic updates (🔄 Automatic Updates…) instead.' : '';
 }
 
@@ -34268,6 +34370,9 @@ function uploadedAgendaPreview_(request, store, context) {
   const chosen = selectUploadedAgendaItems_(items, r.selection);
   if (!chosen.ok) { out.ok = false; out.error = chosen.error; return out; }
   const reportItems = uploadedAgendaReportItems_(items, chosen.numbers);
+  const size = JSON.stringify({ v: 1, file: { name: wb.file.name, bytes: wb.file.bytes, sha256: wb.file.sha256, sheet: sheet.name, uploadedAt: new Date(0).toISOString(), driveFileId: 'x'.repeat(44) },
+    items: items.map(function (it) { return [it.number, it.title]; }), selection: chosen.numbers, appliedAt: new Date(0).toISOString() }).length;
+  if (size > UPLOADED_AGENDA_MAX_STORED_CHARS_) { out.ok = false; out.error = 'The sheet is too large to be stored in the report (' + size + ' characters; at most ' + UPLOADED_AGENDA_MAX_STORED_CHARS_ + '). Remove rows that are not agenda items, or shorten the titles.'; return out; }
   out.numbers = chosen.numbers;
   out.outline = uploadedAgendaOutline_(reportItems, false);
   out.headingWarnings = uploadedAgendaHeadingWarnings_(out.outline, items, chosen.numbers);
@@ -34275,10 +34380,16 @@ function uploadedAgendaPreview_(request, store, context) {
   const current = readUploadedAgenda_(store);
   const pairs = function (list, numbers) { const s = {}; numbers.forEach(function (n) { s[n] = true; }); return list.filter(function (x) { return s[x[0]]; }); };
   const afterPairs = pairs(items.map(function (it) { return [it.number, it.title]; }), chosen.numbers);
-  out.diff = current.status === 'ok' ? diffUploadedAgenda_(pairs(current.record.items, current.record.selection), afterPairs) : null;
-  out.built = (function () { try { return JSON.parse(store.getProperty('PARSED_AGENDA') || '[]').length > 0; } catch (e) { return false; } })();
+  out.built = uploadedAgendaBuilt_(store);
+  const inUse = (function () {
+    if (!out.built) return current.status === 'ok' ? pairs(current.record.items, current.record.selection) : null;
+    try { return JSON.parse(store.getProperty('PARSED_AGENDA')).map(function (x) { return [String(x.number), String(x.title)]; }); } catch (e) { return []; }
+  })();
+  out.diff = inUse ? diffUploadedAgenda_(inUse, afterPairs) : null;
   const cfg = getReportConfig_(context);
-  out.portalAgendaTdoc = String(cfg.AGENDA_TDOC || '');
+  const identity = getMeetingIdentityConfig_();
+  out.portalAgendaTdoc = String(cfg.AGENDA_TDOC || '') || (isAdhocAgendaCsvUrlFor_(identity.AGENDA_CSV_URL, identity.FTP_BASE) ? 'agenda.csv' : '');
+  out.unchecked = out.checks.filter(function (c) { return !c.ok; }).length;
   out.token = uploadedAgendaToken_(wb.file, sheet.name, chosen.numbers, store);
   return out;
 }
@@ -34306,7 +34417,8 @@ function uploadedAgendaData() {
       .filter(function (g) { return g.items.some(function (it) { return stored.record.selection.indexOf(it.number) !== -1; }); }).map(function (g) { return g.root; }), selection: stored.record.selection, appliedAt: stored.record.appliedAt || '' } : null,
     storedError: stored.status === 'invalid' ? stored.error : '',
     outside: uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(null)),
-    markMissing: source === 'uploaded' && uploadedAgendaMarkerMissing_(null)
+    markMissing: source === 'uploaded' && uploadedAgendaMarkerMissing_(null),
+    pending: source === 'uploaded' && stored.status === 'ok' ? uploadedAgendaPending_(null, stored.record) : ''
   };
 }
 
@@ -34340,10 +34452,12 @@ function applyUploadedAgenda(request) {
     const outside = preview.checks.reduce(function (n, c) { return n + c.outside.reduce(function (m, o) { return m + o.tdocs; }, 0) + c.unknown.reduce(function (m, o) { return m + o.tdocs; }, 0); }, 0);
     if (outside && acks.outside !== true) return { ok: false, error: 'Confirm that the ' + outside + ' TDoc(s) under items outside the selection are not placed in the report (they are named after each update).' };
     if (preview.diff && !preview.diff.none && preview.built && acks.diff !== true) return { ok: false, error: 'Approve the changes to the report\'s agenda (they take effect at the next Build from Scratch).' };
-    if (preview.portalAgendaTdoc && acks.override !== true) return { ok: false, error: 'The Portal has the agenda TDoc ' + preview.portalAgendaTdoc + '. Confirm that the uploaded agenda replaces it as the agenda of the report.' };
+    if (preview.portalAgendaTdoc && acks.override !== true) return { ok: false, error: 'The Portal has the agenda ' + (preview.portalAgendaTdoc === 'agenda.csv' ? '(agenda.csv)' : 'TDoc ' + preview.portalAgendaTdoc) + '. Confirm that the uploaded agenda replaces it as the agenda of the report.' };
+    if (preview.unchecked && acks.unchecked !== true) return { ok: false, error: preview.unchecked + ' TDoc list(s) could not be read, so their TDocs were not checked against the selection. Confirm to go on without that check.' };
     if (acks.background !== true) return { ok: false, error: 'Confirm that this report is not updated by the CENTRAL add-on in the background, or that CENTRAL runs Code.js 2.32.0 or later.' };
     const wb = uploadedAgendaWorkbookOf_(r, store);
     const sheet = wb.sheets.filter(function (s) { return s.name === preview.sheet; })[0];
+    const now = new Date().toISOString();
     let driveFileId = wb.stored ? (wb.file.driveFileId || null) : null;
     if (!wb.stored && r.keepCopy) {
       try {
@@ -34355,13 +34469,12 @@ function applyUploadedAgenda(request) {
     }
     // The mark first: a report CENTRAL could not recognize is not created.
     if (!setUploadedAgendaMarker_(true, null)) return { ok: false, error: 'The document mark that stops CENTRAL background updates could not be set, so nothing was changed. Try again.' };
-    const now = new Date().toISOString();
     const file = wb.stored ? Object.assign({}, wb.file) : { name: wb.file.name, bytes: wb.file.bytes, sha256: wb.file.sha256, sheet: preview.sheet, uploadedAt: now, driveFileId: driveFileId };
     writeUploadedAgenda_(store, { v: 1, file: file, items: sheet.items.map(function (it) { return [it.number, it.title]; }), selection: preview.numbers, appliedAt: now });
     store.setProperty(AGENDA_SOURCE_KEY_, 'uploaded');
     Logger.log('Uploaded agenda: ' + preview.numbers.length + ' items of ' + JSON.stringify(file.name) + ' (sha256 ' + file.sha256.slice(0, 12) + ') applied');
     return { ok: true, message: 'The uploaded agenda is the agenda source of this report (' + preview.numbers.length + ' agenda items). ' +
-      (preview.built ? 'Build from Scratch writes its headings; until then the report keeps its headings, and updates never rename, move or remove one.' : 'Build from Scratch writes its headings.') };
+      (preview.built ? 'It takes effect at the next Build from Scratch, which writes its headings; until then the report and its updates keep the agenda the report was built with.' : 'Build from Scratch writes its headings.') };
   } finally {
     lock.releaseLock();
   }
@@ -34370,6 +34483,8 @@ function applyUploadedAgenda(request) {
 /** Agenda Source…: use the Portal agenda again (the stored workbook is kept). */
 function useUploadedAgendaSource(on) {
   assertNotTemplateMaster_();
+  if (on !== true && on !== false) return { ok: false, error: 'Choose the Portal agenda or the uploaded agenda.' };
+  if (on && getMeetingIdentityConfig_().MEETING_TYPE !== 'adhoc') return { ok: false, error: 'An uploaded agenda is for ad-hoc reports only.' };
   const lock = LockService.getDocumentLock();
   if (!lock.tryLock(30000)) return { ok: false, error: 'Another run holds the report; try again.' };
   try {
@@ -34378,12 +34493,12 @@ function useUploadedAgendaSource(on) {
       if (readUploadedAgenda_(store).status !== 'ok') return { ok: false, error: 'No uploaded agenda is stored: upload one first.' };
       if (!setUploadedAgendaMarker_(true, null)) return { ok: false, error: 'The document mark that stops CENTRAL background updates could not be set, so nothing was changed.' };
       store.setProperty(AGENDA_SOURCE_KEY_, 'uploaded');
-      return { ok: true, message: 'The stored uploaded agenda is the agenda source again.' };
+      return { ok: true, message: 'The stored uploaded agenda is the agenda source again. Build from Scratch writes its headings.' };
     }
     store.setProperty(AGENDA_SOURCE_KEY_, 'portal');
     setUploadedAgendaMarker_(false, null);
     if (store.getProperty(UPLOADED_AGENDA_OUTSIDE_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_OUTSIDE_KEY_);
-    return { ok: true, message: 'The Portal agenda is the agenda source again (the uploaded workbook stays stored). Build from Scratch writes its headings.' };
+    return { ok: true, message: 'The Portal agenda is the agenda source again (the uploaded workbook stays stored). Build from Scratch writes its headings; until then updates keep the agenda the report was built with.' };
   } finally {
     lock.releaseLock();
   }
@@ -34421,6 +34536,7 @@ function uploadedAgendaHtml_() {
     'h+="<p class=note>Portal: "+(d.portal.agendaTdoc?"agenda TDoc "+esc(d.portal.agendaTdoc):(d.portal.agendaCsv?"validated agenda.csv":"no agenda found"))+"</p>";' +
     'if(d.stored)h+="<p class=note>Stored workbook: "+esc(d.stored.file.name)+" (sheet "+esc(d.stored.file.sheet)+", sha256 "+esc(String(d.stored.file.sha256).slice(0,12))+"…, "+d.stored.selected+" items, section(s) "+esc(d.stored.sections.join(", "))+")</p>";' +
     'if(d.storedError)h+="<p class=err>"+esc(d.storedError)+"</p>";' +
+    'if(d.pending==="pending")h+="<p class=warn>The applied agenda takes effect at the next Build from Scratch; until then updates keep the agenda the report was built with.</p>";else if(d.pending==="invalid")h+="<p class=err>The agenda selection in effect cannot be read: apply the agenda again and run Build from Scratch.</p>";' +
     'if(d.markMissing)h+="<p class=err>The document mark that stops background updates by the CENTRAL add-on is missing. Run Update Report Now to set it.</p>";' +
     'if(d.outside)h+="<p class=err>"+esc(d.outside)+"</p>";' +
     'h+="<p><label>Excel agenda (.xlsx, columns A number, B title): <input type=file id=file accept=\'.xlsx\'></label> <button onclick=\'readFile()\'>Read the workbook</button>";' +
@@ -34431,32 +34547,33 @@ function uploadedAgendaHtml_() {
     'function readFile(){var f=el("file").files&&el("file").files[0];if(!f){msg("Choose a file first.","err");return;}if(f.size>' + UPLOADED_AGENDA_MAX_BYTES_ + '){msg("The file is larger than 2 MB.","err");return;}msg("Reading…");var rd=new FileReader();rd.onerror=function(){fail("The file could not be read.");};' +
     'rd.onload=function(){file={base64:toBase64(rd.result),fileName:f.name};preview(null);};rd.readAsArrayBuffer(f);}' +
     'function readStored(){file={useStored:true};preview(null);}' +
-    'function req(sel){var r={selection:sel,sheet:el("sheet")?el("sheet").value:null};for(var k in file)r[k]=file[k];return r;}' +
+    'function req(sel){var r={selection:sel,sheet:(!file.useStored&&el("sheet"))?el("sheet").value:null};for(var k in file)r[k]=file[k];return r;}' +
     'function preview(sel){msg("Reading…");google.script.run.withSuccessHandler(function(p){if(!p.ok){msg(p.error,"err");if(!sel)el("work").innerHTML="";return;}msg("");if(!sel){read=p;tree(p);}else{pv=p;result(p);}}).withFailureHandler(fail).previewUploadedAgenda(req(sel));}' +
     'function tree(p){var h="<h3>Sections and items of "+esc(p.file.name)+"</h3>";' +
     'if(p.sheets.length>1)h+="<p>Sheet: <select id=sheet onchange=\'preview(null)\'>"+p.sheets.map(function(s){return "<option"+(s.name===p.sheet?" selected":"")+">"+esc(s.name)+"</option>";}).join("")+"</select></p>";' +
     'p.warnings.forEach(function(w){h+="<p class=warn>"+esc(w)+"</p>";});if(p.ignored.length)h+="<p class=note>Rows without an agenda number, not used: "+p.ignored.map(function(x){return "row "+x.row+" ("+esc(x.text)+")";}).join("; ")+"</p>";' +
     'var cur=(data.stored&&p.stored)?data.stored.selection:[];' +
-    'h+="<div class=tree>"+p.groups.map(function(g){return "<p><label><input type=checkbox class=root data-r=\'"+esc(g.root)+"\' onchange=\'rootChanged(this)\'> <b>"+esc(g.number||g.root)+" "+esc(g.title||"(no section title)")+"</b></label>"+g.items.filter(function(it){return it.number!==g.number;}).map(function(it){return "<label class=d"+Math.min(4,it.depth)+"><input type=checkbox class=item data-r=\'"+esc(g.root)+"\' data-n=\'"+esc(it.number)+"\'"+(cur.indexOf(it.number)!==-1?" checked":"")+"> "+esc(it.number)+" "+esc(it.title)+"</label>";}).join("")+"</p>";}).join("")+"</div>";' +
+    'h+="<div class=tree>"+p.groups.map(function(g){return "<p><label><input type=checkbox class=root data-r=\'"+esc(g.root)+"\' data-n=\'"+esc(g.number||"")+"\' onchange=\'rootChanged(this)\'> <b>"+esc(g.number||g.root)+" "+esc(g.title||"(no section title)")+"</b></label>"+g.items.filter(function(it){return it.number!==g.number;}).map(function(it){return "<label class=d"+Math.min(4,it.depth)+"><input type=checkbox class=item data-r=\'"+esc(g.root)+"\' data-n=\'"+esc(it.number)+"\'"+(cur.indexOf(it.number)!==-1?" checked":"")+"> "+esc(it.number)+" "+esc(it.title)+"</label>";}).join("")+"</p>";}).join("")+"</div>";' +
     'h+="<p><button onclick=\'doPreview()\'>Preview the report agenda</button></p><div id=result></div>";el("work").innerHTML=h;}' +
     'function rootChanged(cb){var r=cb.getAttribute("data-r");Array.prototype.forEach.call(document.querySelectorAll("input.item"),function(x){if(x.getAttribute("data-r")===r)x.checked=cb.checked;});}' +
     'function doPreview(){var items=[];Array.prototype.forEach.call(document.querySelectorAll("input.item"),function(x){if(x.checked)items.push(x.getAttribute("data-n"));});' +
-    'var roots=[];Array.prototype.forEach.call(document.querySelectorAll("input.root"),function(x){if(x.checked&&!Array.prototype.some.call(document.querySelectorAll("input.item"),function(y){return y.getAttribute("data-r")===x.getAttribute("data-r")&&y.checked;}))roots.push(x.getAttribute("data-r"));});' +
+    'var roots=[];Array.prototype.forEach.call(document.querySelectorAll("input.root"),function(x){if(!x.checked)return;if(x.getAttribute("data-n"))items.push(x.getAttribute("data-n"));else if(!Array.prototype.some.call(document.querySelectorAll("input.item"),function(y){return y.getAttribute("data-r")===x.getAttribute("data-r")&&y.checked;}))roots.push(x.getAttribute("data-r"));});' +
     'preview({roots:roots,items:items,exclude:[]});}' +
     'function result(p){var h="<h3>The report agenda (headings of the next Build from Scratch)</h3><table><tr><th>Heading</th><th>Style</th></tr>"+p.outline.map(function(o){return "<tr class="+(o.admin?"admin":"")+"><td class="+(o.style==="HEADING2"?"H2":"H3")+">"+esc(o.text)+"</td><td>"+(o.style==="HEADING2"?"Heading 2":"Heading 3")+(o.admin?" (added by the build)":"")+"</td></tr>";}).join("")+"</table>";' +
     '(p.headingWarnings||[]).forEach(function(w){h+="<p class=warn>⚠ "+esc(w)+"</p>";});' +
     'h+="<p class=note>Other sections of the report (Session administration, Attendance) do not depend on the agenda and are not shown. \\"Documents\\" is added under the opening item only when TDocs are filed there.</p>";' +
     'var outside=0;h+="<h3>TDoc lists of the report</h3><table><tr><th>Meeting</th><th>TDocs</th><th>In the selection</th><th>Not in the report</th><th>Titles that differ</th></tr>";' +
     'p.checks.forEach(function(c){var o=c.outside.concat(c.unknown);o.forEach(function(x){outside+=x.tdocs;});h+="<tr><td>"+esc(c.key)+" "+esc(c.meetingId)+"</td>"+(c.ok?"<td>"+c.tdocs+"</td><td>"+c.placed+"</td><td"+(o.length?" class=err":"")+">"+(o.length?c.outside.map(function(x){return esc(x.item)+" ("+x.tdocs+")";}).concat(c.unknown.map(function(x){return esc(x.item)+" ("+x.tdocs+", not in the workbook)";})).join(", "):"none")+"</td><td"+(c.conflicts.length?" class=warn":"")+">"+(c.conflicts.length?c.conflicts.map(function(x){return esc(x.item)+": list \\""+esc(x.list)+"\\", workbook \\""+esc(x.workbook)+"\\"";}).join("<br>"):"none")+"</td>":"<td colspan=4 class=err>"+esc(c.error)+"</td>")+"</tr>";});h+="</table>";' +
-    'if(p.diff&&!p.diff.none){h+="<h3>Changes to the agenda in use</h3><ul>"+(p.diff.added.length?"<li>added: "+esc(p.diff.added.join(", "))+"</li>":"")+(p.diff.removed.length?"<li class=err>removed: "+esc(p.diff.removed.join(", "))+"</li>":"")+p.diff.retitled.map(function(x){return "<li class=warn>"+esc(x.number)+" retitled: \\""+esc(x.from)+"\\" → \\""+esc(x.to)+"\\"</li>";}).join("")+(p.diff.moved.length?"<li class=warn>order changed: "+esc(p.diff.moved.join(", "))+"</li>":"")+"</ul><p class=note>Nothing in the report changes now. Build from Scratch writes the new headings; updates never rename, move or remove one.</p>";}' +
+    'if(p.diff&&!p.diff.none){h+="<h3>Changes to the agenda in use</h3><ul>"+(p.diff.added.length?"<li>added: "+esc(p.diff.added.join(", "))+"</li>":"")+(p.diff.removed.length?"<li class=err>removed: "+esc(p.diff.removed.join(", "))+"</li>":"")+p.diff.retitled.map(function(x){return "<li class=warn>"+esc(x.number)+" retitled: \\""+esc(x.from)+"\\" → \\""+esc(x.to)+"\\"</li>";}).join("")+(p.diff.moved.length?"<li class=warn>order changed: "+esc(p.diff.moved.join(", "))+"</li>":"")+"</ul><p class=note>Nothing in the report changes now. The next Build from Scratch writes the new headings; until then the report and its updates keep the agenda it was built with.</p>";}' +
     'h+="<h3>Apply</h3>";if(outside)h+="<p><label><input type=checkbox id=ackOutside> "+outside+" TDoc(s) under items outside the selection are not placed in the report (they are named after each update).</label></p>";' +
     'if(p.diff&&!p.diff.none&&p.built)h+="<p><label><input type=checkbox id=ackDiff> I approve these changes to the report\'s agenda.</label></p>";' +
-    'if(p.portalAgendaTdoc)h+="<p><label><input type=checkbox id=ackOverride> The uploaded agenda replaces the Portal agenda TDoc "+esc(p.portalAgendaTdoc)+" as the agenda of this report (override).</label></p>";' +
+    'if(p.portalAgendaTdoc)h+="<p><label><input type=checkbox id=ackOverride> The uploaded agenda replaces the Portal agenda "+esc(p.portalAgendaTdoc)+" as the agenda of this report (override).</label></p>";' +
+    'if(p.unchecked)h+="<p><label><input type=checkbox id=ackUnchecked> "+p.unchecked+" TDoc list(s) could not be read: go on without checking them.</label></p>";' +
     'h+="<p><label><input type=checkbox id=ackBackground> This report is not updated by the CENTRAL add-on in the background, or CENTRAL runs Code.js 2.32.0 or later.</label></p>";' +
     'if(!p.stored)h+="<p><label><input type=checkbox id=keepCopy checked> Keep a private copy of the workbook in my Drive (provenance).</label></p>";' +
     'h+="<button onclick=\'apply()\'>Use this agenda</button>";el("result").innerHTML=h;}' +
     'function ck(i){return !!(el(i)&&el(i).checked);}' +
-    'function apply(){var r=req(pv?{items:pv.numbers}:null);r.token=pv.token;r.acks={outside:ck("ackOutside"),diff:ck("ackDiff"),override:ck("ackOverride"),background:ck("ackBackground")};r.keepCopy=ck("keepCopy");msg("Saving…");' +
+    'function apply(){var r=req(pv?{items:pv.numbers}:null);r.token=pv.token;r.acks={outside:ck("ackOutside"),diff:ck("ackDiff"),override:ck("ackOverride"),unchecked:ck("ackUnchecked"),background:ck("ackBackground")};r.keepCopy=ck("keepCopy");msg("Saving…");' +
     'google.script.run.withSuccessHandler(function(x){if(!x.ok){msg(x.error,"err");return;}el("work").innerHTML="";msg(x.message,"ok");load();}).withFailureHandler(fail).applyUploadedAgenda(r);}' +
     'function source(on){google.script.run.withSuccessHandler(function(x){msg(x.ok?x.message:x.error,x.ok?"ok":"err");load();}).withFailureHandler(fail).useUploadedAgendaSource(on);}' +
     'load();' +

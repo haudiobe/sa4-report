@@ -362,7 +362,7 @@ console.log('H. Re-upload');
   check('... with it: stored as a new generation, the old chunks gone', [ok.ok, JSON.parse(r.docProps.getProperty('UPLOADED_AGENDA')).gen, Object.keys(r.docProps._store).filter((k) => /^UPLOADED_AGENDA_\d+_/.test(k)).every((k) => /^UPLOADED_AGENDA_3_/.test(k))], [true, 3, true]);
   check('... the report unchanged (no silent renumbering, renaming or move)', snapshot(r.body) === doc, true);
   r.update();
-  check('... an update neither: the old headings stay', headings(r).indexOf('1.4 Audio topic B') !== -1 && headings(r).indexOf('1.9 Audio late item') === -1, true);
+  check('... an update neither: the old headings stay (N: with TDocs under the new items)', headings(r).indexOf('1.4 Audio topic B') !== -1 && headings(r).indexOf('1.9 Audio late item') === -1, true);
   r.build();
   check('... Build from Scratch writes the new agenda', [headings(r).indexOf('1.4 Audio topic B (renamed)') !== -1, headings(r).indexOf('1.6 Audio topic D'), headings(r).indexOf('1.9 Audio late item') !== -1], [true, -1, true]);
   // The selection of the stored workbook changes without a new upload.
@@ -420,7 +420,8 @@ console.log('J. Failures');
   })(), false);
   check('no CENTRAL acknowledgement: refused', /CENTRAL/.test(r.apply({ roots: ['1'] }, { acks: { background: false } }).error), true);
   const driveFails = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
-  driveFails.s.DriveApp.createFile = () => { throw new Error('Drive quota'); };
+  const createFile = driveFails.s.DriveApp.createFile;
+  driveFails.s.DriveApp.createFile = (blob) => { if (blob.getName && /^Uploaded agenda /.test(blob.getName())) throw new Error('Drive quota'); return createFile(blob); };
   const before = props(driveFails);
   check('the private copy cannot be saved: refused, nothing changed', [/could not be saved in your Drive \(Drive quota\); nothing was changed/.test(driveFails.apply({ roots: ['1'] }, { keepCopy: true }).error), props(driveFails) === before, driveFails.marks()], [true, true, []]);
   const noMark = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
@@ -500,6 +501,101 @@ console.log('L. Storage');
     s.exec(() => s.s.writeUploadedAgenda_(s.docProps, { v: 1, file: { name: 'n', sha256: 'a', sheet: 'S' }, items: [['1.1', 'a']], selection: ['1.2'] }));
     return s.exec(() => s.s.readUploadedAgenda_(s.docProps)).error;
   })(), 'The stored uploaded agenda cannot be read (selection).');
+}
+
+// ---------------------------------------------------------------- N
+console.log('N. Independent review: the selection takes effect at the build; fail closed; hostile input');
+{
+  // 1. A new selection of a built report: updates keep the selection of the last build until Build from Scratch.
+  const r = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  r.apply({ items: ['1.3'] });
+  r.build();
+  const heads = headings(r);
+  check('built with 1.3 only: the selection in effect', JSON.parse(r.docProps.getProperty('UPLOADED_AGENDA_SELECTION')), ['1.0', '1.3']);
+  check('a wider selection applied (Audio and Video, whose items have TDocs)', r.apply({ roots: ['1', '3'] }).ok, true);
+  check('... Report Status Summary: it takes effect at the next Build from Scratch', /takes effect at the next Build from Scratch/.test(r.exec(() => r.s.uploadedAgendaStatusLines_(null)).join('')), true);
+  check('... the dialog says so too', r.exec(() => r.s.uploadedAgendaData()).pending, 'pending');
+  const u = r.update();
+  check('... an update: no new heading, no TDoc of the new items, they are named', [u.success, JSON.stringify(headings(r)) === JSON.stringify(heads), r.order(), Object.keys(u.agendaOutside.items).sort()],
+    [true, true, ['S4aA260219'], ['1.7', '3.3', '5.5.8']]);
+  const b = r.build();
+  check('... Build from Scratch puts it into effect: the TDocs of 1.7 and 3.3 under their items', [b.ok, r.order(), JSON.parse(r.docProps.getProperty('UPLOADED_AGENDA_SELECTION')).length, r.exec(() => r.s.uploadedAgendaData()).pending], [true, ['S4aA260219', 'S4aA260218', 'S4aA260220'], 16, '']);
+  // 2. The selection in effect cannot be read: refused, never 'all'.
+  r.docProps.setProperty('UPLOADED_AGENDA_SELECTION', '[]');
+  const doc = snapshot(r.body);
+  const bad = r.update();
+  check('a selection in effect that cannot be read: the update is refused, the report unchanged (never every item)', [bad.success, /agenda selection of the uploaded agenda cannot be read/.test(bad.error), snapshot(r.body) === doc], [false, true, true]);
+  check('... Report Status Summary says so', /selection in effect cannot be read/.test(r.exec(() => r.s.uploadedAgendaStatusLines_(null)).join('')), true);
+  check('... Build from Scratch is refused as well (apply again first)', r.build().ok, false);
+  r.docProps.deleteProperty('UPLOADED_AGENDA_SELECTION');
+  check('... no selection in effect (no Build from Scratch with the uploaded agenda yet): the default selector of the agenda the report was built with', r.exec(() => r.s.uploadedAgendaSelector_(null)), null);
+  // 3. Build from Scratch: the marks are set again right after the body is cleared (a build that fails later keeps them).
+  const m = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  m.apply({ roots: ['1'] });
+  m.build();
+  const ctx = m.s.getMeetingContext_;
+  m.s.getMeetingContext_ = () => { throw new Error('time limit'); };
+  const failed = m.build();
+  m.s.getMeetingContext_ = ctx;
+  check('a build that stops after clearing the body: the mark is there (CENTRAL stays refused)', [failed.ok, m.marks()], [false, ['SA4_UPLOADED_AGENDA']]);
+  // 4. The add-on refuses on the agenda source too, not only on the mark.
+  const doc4 = m.doc;
+  const ranges = doc4.getNamedRanges;
+  doc4.getNamedRanges = () => [];
+  check('add-on registration: refused by the agenda source when the mark is missing', /uses an uploaded agenda/.test(m.exec(() => m.s.uploadedAgendaAddonRefusal_(null))), true);
+  doc4.getNamedRanges = ranges;
+  // 5. Hostile XML is refused at once (no quadratic scan).
+  const started = Date.now();
+  const hostile = m.preview({ base64: B64({ sheets: [{ name: 'Feuil1', xml: '<worksheet><sheetData>' + '<row>'.repeat(80000) + '</sheetData></worksheet>' }] }), fileName: 'x.xlsx' });
+  check('80,000 unclosed rows: refused as not well-formed, in well under a second', [hostile.ok, /not well-formed/.test(hostile.error), Date.now() - started < 1000], [false, true, true]);
+  const cells = m.preview({ base64: B64({ sheets: [{ name: 'Feuil1', xml: '<worksheet><sheetData><row r="1">' + '<c r="A1">'.repeat(50000) + '</row></sheetData></worksheet>' }] }), fileName: 'x.xlsx' });
+  check('unclosed cells: refused the same way', /not well-formed/.test(cells.error), true);
+  const sst = m.exec(() => m.s.readUploadedAgendaWorkbook_(signed(xlsx({ parts: [] })))).ok;
+  check('a normal workbook still reads', sst, true);
+  // 6. Too large to store: refused in the preview, before any mark, Drive copy or write.
+  const big = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  const rows = [['1.0', 'Audio']]; for (let i = 1; i <= 300; i++) rows.push(['1.' + i, 'A long synthetic title '.repeat(10).slice(0, 220) + i]);
+  const before = props(big);
+  const tooBig = big.apply({ roots: ['1'] }, { base64: B64({ sheets: [{ name: 'Feuil1', rows: rows }] }), keepCopy: true });
+  check('a sheet too large to store: refused in the preview; no mark, no Drive copy, nothing stored', [/too large to be stored/.test(tooBig.error), big.marks(), big.driveFiles.filter((n) => /^Uploaded agenda/.test(n)).length, props(big) === before], [true, [], 0, true]);
+  // 7. On/off: ad-hoc reports only, a boolean only.
+  check('Agenda Source on/off: not a boolean -> refused', big.exec(() => big.s.useUploadedAgendaSource('yes')).ok, false);
+  const main = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  main.apply({ roots: ['1'] });
+  main.exec(() => main.s.useUploadedAgendaSource(false));
+  main.docProps.setProperty('MEETING_TYPE', 'main');
+  check('... a report that is now a main meeting cannot switch the uploaded agenda on', [main.exec(() => main.s.useUploadedAgendaSource(true)).error, main.docProps.getProperty('AGENDA_SOURCE')], ['An uploaded agenda is for ad-hoc reports only.', 'portal']);
+  // 8. Approvals: against the agenda in use; agenda.csv is overridden explicitly; lists that cannot be read.
+  const portal = report({ [PRIMARY_ID]: { tdocs: [t('S4aA269101', '4.3'), t('S4aA260218', '1.7')], agenda: 'S4aA260090' } });
+  const pv = portal.preview({ base64: WORKBOOK, fileName: 'x.xlsx', selection: { roots: ['1'] } });
+  check('a report built from the Portal agenda: the diff is against its agenda in use (first upload included)', [pv.built, pv.diff.removed.indexOf('4.3') !== -1, pv.diff.added.indexOf('1.7') !== -1], [true, true, true]);
+  check('... applying needs the approval', /Approve the changes/.test(portal.apply({ roots: ['1'] }, { acks: { diff: false } }).error), true);
+  const csv = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  csv.s.isAdhocAgendaCsvUrlFor_ = () => true;
+  check('an agenda.csv is the Portal agenda: overriding it needs the acknowledgement', csv.apply({ roots: ['1'] }, { acks: { override: false } }).error, 'The Portal has the agenda (agenda.csv). Confirm that the uploaded agenda replaces it as the agenda of the report.');
+  const down = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  down.s.readTdocListWorkbook_ = () => ({ ok: false, values: null, reason: 'HTTP 503' });
+  const downPv = down.apply({ roots: ['1'] });
+  check('a TDoc list that cannot be read: not 0 outside, an explicit acknowledgement', [downPv.preview.unchecked, downPv.error], [1, '1 TDoc list(s) could not be read, so their TDocs were not checked against the selection. Confirm to go on without that check.']);
+  check('... with it: applied', down.apply({ roots: ['1'] }, { acks: { unchecked: true } }).ok, true);
+  // 9. The TDocs outside cannot be recorded: the update stops before any change (never a stale summary).
+  const rec = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  rec.apply({ roots: ['1'] });
+  rec.build();
+  const recDoc = snapshot(rec.body);
+  const set = rec.docProps.setProperty;
+  rec.docProps.setProperty = (k, v) => { if (k === 'UPLOADED_AGENDA_OUTSIDE') throw new Error('Quota'); return set(k, v); };
+  rec.lists[PRIMARY_ID].tdocs.push(t('S4aA260230', '1.4'));
+  const recU = rec.update();
+  rec.docProps.setProperty = set;
+  check('the TDocs outside cannot be recorded: the update is refused, the report unchanged', [recU.success, /could not be recorded \(Quota\), so nothing was changed/.test(recU.error), snapshot(rec.body) === recDoc], [false, true, true]);
+  // 10. Number cells as Excel shows them.
+  const noise = rec.exec(() => rec.s.readUploadedAgendaWorkbook_(signed(xlsx({ sheets: [{ name: 'Feuil1', rows: [[{ num: '2' }, 'MBS'], [{ num: '2.2999999999999998' }, 'Noise']] }] })))).sheets[0];
+  check('a number cell with binary noise is read as Excel shows it (2.3), with the number-cell warning', [noise.error, noise.items.map((x) => x.number), /row\(s\) 1, 2/.test(noise.warnings.join('|'))], ['', ['2', '2.3'], true]);
+  // 11. Configure Meeting of a main meeting: no Agenda Source link.
+  const mainDialog = configurableReport({ props: { MEETING_TYPE: 'main' } });
+  mainDialog.s.configureMeetingSettings();
+  check('Configure Meeting of a main meeting: no Agenda Source link', /openUploadedAgenda/.test(mainDialog.dialogs[mainDialog.dialogs.length - 1].html), false);
 }
 
 // ---------------------------------------------------------------- M
