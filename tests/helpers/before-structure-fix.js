@@ -792,6 +792,62 @@ function creatorWithoutGoesToPlenary(code) {
   return { code: view.code, problems: newer.problems.concat(view.problems) };
 }
 
+// Issue #36 (after T-2026.10.36): linked meetings for ad-hoc reports (docs/ISSUE36_LINKED_MEETINGS.md). The newest
+// layer, taken out before everything else: the release header of 2.32.0, the section whole, its hooks in released
+// functions [now, before].
+const RELEASE_2_32_0_CHANGES = [
+  [" * Version: 2.32.0 (2026-12-03)",
+   " * Version: 2.31.0 (2026-12-03)"],
+  [" * CHANGELOG\n * 2.32.0 (2026-12-03)\n *   (Issue #36, on 2.31.0 / T-2026.10.36.)\n *   - Linked meetings for ad-hoc reports, opt-in (LINKED_MEETINGS): one\n *     AHG report over several Portal meeting IDs, e.g. across the year\n *     boundary (S4aA26xxxx and S4aA27xxxx). Report > Sessions and\n *     Attendance > Linked Meetings…: preview (read only), then link with\n *     explicit choices for TDocs already in the report and agenda items\n *     the report does not have; remove (refused while the meeting has\n *     TDocs in the report); sessions tied to a meeting.\n *   - Every list keeps its own identity check (agenda TDoc or anchor);\n *     any refusal, an undecided duplicate number or a malformed\n *     configuration stops the run before anything changes. No new\n *     agenda headings from a linked list; drafts folders per meeting.\n *   - Without LINKED_MEETINGS nothing changes. (ISSUE 36 section;\n *     docs/ISSUE36_LINKED_MEETINGS.md.)\n * 2.31.0 (2026-12-03)\n",
+   " * CHANGELOG\n * 2.31.0 (2026-12-03)\n"]
+];
+const I36_SECTION_START = BAR + '// ISSUE 36: LINKED MEETINGS (AD-HOC GROUPS)\n' + BAR;
+const I36_SECTION_END = BAR + '// END OF ISSUE 36\n' + BAR;
+const I36_SECTION_FUNCTIONS = ["parseLinkedMeetings_","readLinkedMeetings_","hasLinkedMeetings_","linkedMeetingsError_","linkedSourceIdentityCfg_","linkedSourceSavedAnchor_","evaluateLinkedSourceIdentity_","assertLinkedSourceIdentity_","linkedReportAgendaItems_","linkedEntryTdoc_","mergeLinkedTdocGroups_","downloadAndGroupLinkedTdocs_","linkedSourceKeyOf_","linkedMeetingSessionAutomatic_","mergeLinkedRevisionAnchors_","linkedReportTableTdocs_","linkedPreviewToken_","linkedTdocNumberProfile_","linkedMeetingPreview_","previewLinkedMeeting","linkedAcceptDecisions_","acceptLinkedMeeting","removeLinkedMeeting","setLinkedMeetingSessions","decideLinkedDuplicates","linkedMeetingsData","openLinkedMeetings","linkedMeetingsHtml_"];
+const I36_CHANGED_FUNCTIONS = ['downloadAndGroupTdocs_', 'issue28SessionResolver_', 'updateRevisions_', 'updateRevisionsFast_', 'readPortalTdocListPageScope_'];
+const I36_CREATOR_CHANGED_FUNCTIONS = ['buildTemplateReportMenu_'];
+const I36_CHANGES = [
+  ["function downloadAndGroupTdocs_(cfg, context, reallocationsSnapshot, use, linkedSource) {\n  const meetingUrl = cfg.TDOC_LIST_URL;\n  if (!meetingUrl) return {};\n  // Issue #36: a report with linked meetings reads every source, each with its own identity check (ISSUE 36 section).\n  if (!linkedSource && hasLinkedMeetings_(context)) return downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use);\n",
+   "function downloadAndGroupTdocs_(cfg, context, reallocationsSnapshot, use) {\n  const meetingUrl = cfg.TDOC_LIST_URL;\n  if (!meetingUrl) return {};\n"],
+  ["    // After T-2026.10.16: the list of this meeting, on its raw rows, or nothing. Issue #36: a linked meeting's list against its own record.\n    if (linkedSource && linkedSource.record) assertLinkedSourceIdentity_(data, linkedSource);\n    else assertTdocListIdentity_(data, cfg, context, use);\n",
+   "    // After T-2026.10.16: the list of this meeting, on its raw rows, or nothing.\n    assertTdocListIdentity_(data, cfg, context, use);\n"],
+  ["  // Issue #36: with sessions tied to linked meetings, a TDoc's automatic session is one of its own meeting (ISSUE 36 section).\n  const automatic = linkedMeetingSessionAutomatic_(rule === 'reservation-6h' ? reservationAutomatic : resolver.automatic, rule, resolver, toInstant, context);\n",
+   "  const automatic = rule === 'reservation-6h' ? reservationAutomatic : resolver.automatic;\n"],
+  ["  const anchorIndex = buildRevisionAnchorIndex_(anchors, url);\n  // Issue #36: the drafts of linked meetings' folders, for their own TDocs (ISSUE 36 section).\n  mergeLinkedRevisionAnchors_(anchorIndex, url, cfg, context);\n  perfCount_('revision anchors parsed', anchors.length);\n",
+   "  const anchorIndex = buildRevisionAnchorIndex_(anchors, url);\n  perfCount_('revision anchors parsed', anchors.length);\n"],
+  ["  const anchorIndex = buildRevisionAnchorIndex_(anchors, url);\n  // Issue #36: the drafts of linked meetings' folders, for their own TDocs (ISSUE 36 section).\n  mergeLinkedRevisionAnchors_(anchorIndex, url, cfg, context);\n  const props = getReportStateStore_(context);\n  // After the agent's import",
+   "  const anchorIndex = buildRevisionAnchorIndex_(anchors, url);\n  const props = getReportStateStore_(context);\n  // After the agent's import"],
+  ["  // Issue #36: the page holds one meeting's TDocs; a report with linked meetings cannot be checked against it.\n  try {\n    if (hasLinkedMeetings_(context)) return notOk('not used for a report with linked meetings (it shows the TDocs of one meeting only)');\n  } catch (e) {\n    return notOk(e.message);\n  }\n  const id = parseMeetingIdInput_(cfg.MEETING_ID);\n  if (!id.isValid) return notOk('this report has no meeting ID');\n  let html = '';\n",
+   "  const id = parseMeetingIdInput_(cfg.MEETING_ID);\n  if (!id.isValid) return notOk('this report has no meeting ID');\n  let html = '';\n"]
+];
+const I36_CREATOR_CHANGES = [
+  ["      .addItem('Edit Opening Details…', 'editAdhocOpeningDetails')\n      // Issue #36: an AHG report over several Portal meetings (e.g. across the year boundary).\n      .addItem('Linked Meetings…', 'openLinkedMeetings')\n",
+   "      .addItem('Edit Opening Details…', 'editAdhocOpeningDetails')\n"]
+];
+
+/** Code.js without issue #36, release header included: the Code.js of T-2026.10.36 (e00f5e5). { code, problems }. */
+function codeWithoutIssue36(code) {
+  const header = takeOut(code, null, null, RELEASE_2_32_0_CHANGES, 'RELEASE 2.32.0 HEADER');
+  const text = String(header.code).split(String.fromCharCode(13)).join('');
+  const view = takeOut(text.replace('\n' + I36_SECTION_START, I36_SECTION_START), I36_SECTION_START, I36_SECTION_END, I36_CHANGES, 'ISSUE 36');
+  return { code: view.code, problems: header.problems.concat(view.problems) };
+}
+
+/** template/ReportCreator.js without issue #36 (its menu item). { code, problems }. */
+function creatorWithoutIssue36(code) {
+  return takeOut(code, null, null, I36_CREATOR_CHANGES, 'ISSUE 36 (ReportCreator.js)');
+}
+
+/** True when `code` (Code.js) has issue #36. */
+function hasIssue36(code) {
+  return String(code).split(String.fromCharCode(13)).join('').indexOf(I36_SECTION_START) !== -1;
+}
+
+/** True when `code` (ReportCreator.js) has issue #36. */
+function creatorHasIssue36(code) {
+  return String(code).indexOf("'openLinkedMeetings'") !== -1;
+}
+
 // Issue #34 (after T-2026.10.35): the configurable discussion e-mail subject, deadline time zones, TITLE_SYNC_MODE=review
 // for new reports (docs/ISSUE34_DISCUSSION_SUBJECT.md). The newest layer, taken out before everything else: the release
 // header of 2.31.0, the section whole, its changes to released functions [now, before].
@@ -862,6 +918,8 @@ const I34_CREATOR_CHANGES = [
 
 /** Code.js without issue #34, release header included: the Code.js of T-2026.10.35 (c6db29a). { code, problems }. */
 function codeWithoutIssue34(code) {
+  // Issue #36 came after: its layer is taken out first when the code has it.
+  if (hasIssue36(code)) { const newer = codeWithoutIssue36(code); const rest = codeWithoutIssue34(newer.code); return { code: rest.code, problems: newer.problems.concat(rest.problems) }; }
   const header = takeOut(code, null, null, RELEASE_2_31_0_CHANGES, 'RELEASE 2.31.0 HEADER');
   const text = String(header.code).split(String.fromCharCode(13)).join('');
   const view = takeOut(text.replace('\n' + I34_SECTION_START, I34_SECTION_START), I34_SECTION_START, I34_SECTION_END, I34_CHANGES, 'ISSUE 34');
@@ -870,6 +928,8 @@ function codeWithoutIssue34(code) {
 
 /** template/ReportCreator.js without issue #34 (the settings of a new report). { code, problems }. */
 function creatorWithoutIssue34(code) {
+  // Issue #36 came after: its changes are taken out first when the code has them.
+  if (creatorHasIssue36(code)) { const newer = creatorWithoutIssue36(code); const rest = creatorWithoutIssue34(newer.code); return { code: rest.code, problems: newer.problems.concat(rest.problems) }; }
   return takeOut(code, null, null, I34_CREATOR_CHANGES, 'ISSUE 34 (ReportCreator.js)');
 }
 
@@ -1651,6 +1711,6 @@ function codeBeforeStructureFix(code) {
   return { code: view.code, problems: dispositionless.problems.concat(attendanceless.problems, abstractless.problems, unreleased.problems, guardless.problems, view.problems) };
 }
 
-module.exports = { codeWithoutIssue34, creatorWithoutIssue34, hasIssue34, creatorHasIssue34, I34_SECTION_START, I34_SECTION_FUNCTIONS, I34_CHANGED_FUNCTIONS, I34_CREATOR_CHANGED_FUNCTIONS, codeWithoutIssue28C, creatorWithoutIssue28C, hasIssue28C, I28C_SECTION_FUNCTIONS, I28C_CHANGED_FUNCTIONS, codeWithoutIssue28B, creatorWithoutIssue28B, hasIssue28B, I28B_SECTION_START, I28B_SECTION_FUNCTIONS, I28B_CHANGED_FUNCTIONS, codeWithoutIssue28A, creatorWithoutIssue28A, hasIssue28A, RELEASE_2_28_0_CHANGES, I28A_SECTION_START, I28A_SECTION_END, I28A_SECTION_FUNCTIONS, I28A_CHANGED_FUNCTIONS, I28A_CHANGES, I28A_CREATOR_CHANGED_FUNCTIONS, codeWithoutHandedToPlenary, HANDED_TO_PLENARY_NEW_FUNCTIONS, HANDED_TO_PLENARY_CHANGED_FUNCTIONS, codeWithoutCloseReportValidation, codeWithoutRelease2_27_1Header, CLOSE_VALIDATION_SECTION_START, CLOSE_VALIDATION_SECTION_END, CLOSE_VALIDATION_SECTION_FUNCTIONS, CLOSE_VALIDATION_CHANGED_FUNCTIONS, codeWithoutUndisposedDocuments, codeWithoutRelease2_27_0Header, UNDISPOSED_SECTION_START, UNDISPOSED_SECTION_END, UNDISPOSED_SECTION_FUNCTIONS, UNDISPOSED_CHANGED_FUNCTIONS, codeWithoutRelease2_26_15Header, codeWithoutRelease2_26_14Header, codeWithoutGoesToPlenary, creatorWithoutGoesToPlenary, PLENARY_SECTION_START, PLENARY_SECTION_END, PLENARY_SECTION_FUNCTIONS, PLENARY_CHANGED_FUNCTIONS, PLENARY_CREATOR_CHANGED_FUNCTIONS, codeWithoutOvernightPause, OVERNIGHT_PAUSE_NEW_FUNCTIONS, OVERNIGHT_PAUSE_CHANGED_FUNCTIONS, codeWithoutRevisionsCellCleanup, CELL_CLEANUP_NEW_FUNCTIONS, CELL_CLEANUP_CHANGED_FUNCTIONS, codeWithoutLocalListingAgent, LOCAL_LISTING_AGENT_NEW_FUNCTIONS, LOCAL_LISTING_AGENT_CHANGED_FUNCTIONS, codeWithoutSessionSectionFix, SESSION_SECTION_NEW_FUNCTIONS, SESSION_SECTION_CHANGED_FUNCTIONS, codeWithoutSessionTimesBuild, codeWithoutMainMeetingNumber, MAIN_MEETING_NUMBER_SECTION_START, MAIN_MEETING_NUMBER_SECTION_END, MAIN_MEETING_NUMBER_SECTION_FUNCTIONS, MAIN_MEETING_NUMBER_CHANGED_FUNCTIONS, codeWithoutDualRevisions, creatorWithoutDualRevisions, DUAL_REVISIONS_NEW_FUNCTIONS, DUAL_REVISIONS_CHANGED_FUNCTIONS, DUAL_REVISIONS_CREATOR_CHANGED_FUNCTIONS, codeWithoutLocalRevisions, LOCAL_REVISIONS_NEW_FUNCTIONS, LOCAL_REVISIONS_CHANGED_FUNCTIONS, codeWithoutSessionTimes, creatorWithoutSessionTimes, SESSION_TIMES_NEW_FUNCTIONS, SESSION_TIMES_CHANGED_FUNCTIONS, SESSION_TIMES_CREATOR_NEW_FUNCTIONS, SESSION_TIMES_CREATOR_CHANGED_FUNCTIONS, codeWithoutMeetingTimeZones, creatorWithoutMeetingTimeZones, MEETING_TIME_ZONES_SECTION_START, MEETING_TIME_ZONES_SECTION_END, MEETING_TIME_ZONES_SECTION_FUNCTIONS, codeWithoutLargeBuildCheckpoints, LARGE_BUILD_SECTION_START, LARGE_BUILD_SECTION_END, LARGE_BUILD_SECTION_FUNCTIONS, LARGE_BUILD_CHANGED_FUNCTIONS, LARGE_BUILD_DOCUMENT_ACCESS_COUNT, codeWithoutTdocListDownload, TDOC_LIST_DOWNLOAD_SECTION_START, TDOC_LIST_DOWNLOAD_SECTION_END, TDOC_LIST_DOWNLOAD_SECTION_FUNCTIONS, TDOC_LIST_DOWNLOAD_CHANGED_FUNCTIONS, codeWithoutAgendaReaders, AGENDA_READERS_SECTION_START, AGENDA_READERS_SECTION_END, AGENDA_READERS_SECTION_FUNCTIONS, AGENDA_READERS_CHANGED_FUNCTIONS, codeWithoutAgendaWordConversion,AGENDA_CONVERSION_SECTION_START, AGENDA_CONVERSION_SECTION_END, AGENDA_CONVERSION_SECTION_FUNCTIONS, AGENDA_CONVERSION_CHANGED_FUNCTIONS, codeWithoutCloseReportPageFallback,PAGE_FALLBACK_SECTION_START, PAGE_FALLBACK_SECTION_END, PAGE_FALLBACK_SECTION_FUNCTIONS, PAGE_FALLBACK_CHANGED_FUNCTIONS, codeWithoutReportLocalScope, REPORT_LOCAL_SCOPE_NEW_FUNCTIONS, REPORT_LOCAL_SCOPE_CHANGED_FUNCTIONS, codeWithoutListIdentity, IDENTITY_SECTION_START, IDENTITY_SECTION_END, IDENTITY_SECTION_FUNCTIONS, IDENTITY_CHANGED_FUNCTIONS, codeWithoutDispositionSummary, creatorWithoutDispositionSummary, DISPOSITION_SECTION_START, DISPOSITION_SECTION_END, DISPOSITION_SECTION_FUNCTIONS, DISPOSITION_CHANGED_FUNCTIONS, DISPOSITION_CREATOR_CHANGED_FUNCTIONS,
+module.exports = { codeWithoutIssue36, creatorWithoutIssue36, hasIssue36, creatorHasIssue36, I36_SECTION_START, I36_SECTION_FUNCTIONS, I36_CHANGED_FUNCTIONS, I36_CREATOR_CHANGED_FUNCTIONS, codeWithoutIssue34, creatorWithoutIssue34, hasIssue34, creatorHasIssue34, I34_SECTION_START, I34_SECTION_FUNCTIONS, I34_CHANGED_FUNCTIONS, I34_CREATOR_CHANGED_FUNCTIONS, codeWithoutIssue28C, creatorWithoutIssue28C, hasIssue28C, I28C_SECTION_FUNCTIONS, I28C_CHANGED_FUNCTIONS, codeWithoutIssue28B, creatorWithoutIssue28B, hasIssue28B, I28B_SECTION_START, I28B_SECTION_FUNCTIONS, I28B_CHANGED_FUNCTIONS, codeWithoutIssue28A, creatorWithoutIssue28A, hasIssue28A, RELEASE_2_28_0_CHANGES, I28A_SECTION_START, I28A_SECTION_END, I28A_SECTION_FUNCTIONS, I28A_CHANGED_FUNCTIONS, I28A_CHANGES, I28A_CREATOR_CHANGED_FUNCTIONS, codeWithoutHandedToPlenary, HANDED_TO_PLENARY_NEW_FUNCTIONS, HANDED_TO_PLENARY_CHANGED_FUNCTIONS, codeWithoutCloseReportValidation, codeWithoutRelease2_27_1Header, CLOSE_VALIDATION_SECTION_START, CLOSE_VALIDATION_SECTION_END, CLOSE_VALIDATION_SECTION_FUNCTIONS, CLOSE_VALIDATION_CHANGED_FUNCTIONS, codeWithoutUndisposedDocuments, codeWithoutRelease2_27_0Header, UNDISPOSED_SECTION_START, UNDISPOSED_SECTION_END, UNDISPOSED_SECTION_FUNCTIONS, UNDISPOSED_CHANGED_FUNCTIONS, codeWithoutRelease2_26_15Header, codeWithoutRelease2_26_14Header, codeWithoutGoesToPlenary, creatorWithoutGoesToPlenary, PLENARY_SECTION_START, PLENARY_SECTION_END, PLENARY_SECTION_FUNCTIONS, PLENARY_CHANGED_FUNCTIONS, PLENARY_CREATOR_CHANGED_FUNCTIONS, codeWithoutOvernightPause, OVERNIGHT_PAUSE_NEW_FUNCTIONS, OVERNIGHT_PAUSE_CHANGED_FUNCTIONS, codeWithoutRevisionsCellCleanup, CELL_CLEANUP_NEW_FUNCTIONS, CELL_CLEANUP_CHANGED_FUNCTIONS, codeWithoutLocalListingAgent, LOCAL_LISTING_AGENT_NEW_FUNCTIONS, LOCAL_LISTING_AGENT_CHANGED_FUNCTIONS, codeWithoutSessionSectionFix, SESSION_SECTION_NEW_FUNCTIONS, SESSION_SECTION_CHANGED_FUNCTIONS, codeWithoutSessionTimesBuild, codeWithoutMainMeetingNumber, MAIN_MEETING_NUMBER_SECTION_START, MAIN_MEETING_NUMBER_SECTION_END, MAIN_MEETING_NUMBER_SECTION_FUNCTIONS, MAIN_MEETING_NUMBER_CHANGED_FUNCTIONS, codeWithoutDualRevisions, creatorWithoutDualRevisions, DUAL_REVISIONS_NEW_FUNCTIONS, DUAL_REVISIONS_CHANGED_FUNCTIONS, DUAL_REVISIONS_CREATOR_CHANGED_FUNCTIONS, codeWithoutLocalRevisions, LOCAL_REVISIONS_NEW_FUNCTIONS, LOCAL_REVISIONS_CHANGED_FUNCTIONS, codeWithoutSessionTimes, creatorWithoutSessionTimes, SESSION_TIMES_NEW_FUNCTIONS, SESSION_TIMES_CHANGED_FUNCTIONS, SESSION_TIMES_CREATOR_NEW_FUNCTIONS, SESSION_TIMES_CREATOR_CHANGED_FUNCTIONS, codeWithoutMeetingTimeZones, creatorWithoutMeetingTimeZones, MEETING_TIME_ZONES_SECTION_START, MEETING_TIME_ZONES_SECTION_END, MEETING_TIME_ZONES_SECTION_FUNCTIONS, codeWithoutLargeBuildCheckpoints, LARGE_BUILD_SECTION_START, LARGE_BUILD_SECTION_END, LARGE_BUILD_SECTION_FUNCTIONS, LARGE_BUILD_CHANGED_FUNCTIONS, LARGE_BUILD_DOCUMENT_ACCESS_COUNT, codeWithoutTdocListDownload, TDOC_LIST_DOWNLOAD_SECTION_START, TDOC_LIST_DOWNLOAD_SECTION_END, TDOC_LIST_DOWNLOAD_SECTION_FUNCTIONS, TDOC_LIST_DOWNLOAD_CHANGED_FUNCTIONS, codeWithoutAgendaReaders, AGENDA_READERS_SECTION_START, AGENDA_READERS_SECTION_END, AGENDA_READERS_SECTION_FUNCTIONS, AGENDA_READERS_CHANGED_FUNCTIONS, codeWithoutAgendaWordConversion,AGENDA_CONVERSION_SECTION_START, AGENDA_CONVERSION_SECTION_END, AGENDA_CONVERSION_SECTION_FUNCTIONS, AGENDA_CONVERSION_CHANGED_FUNCTIONS, codeWithoutCloseReportPageFallback,PAGE_FALLBACK_SECTION_START, PAGE_FALLBACK_SECTION_END, PAGE_FALLBACK_SECTION_FUNCTIONS, PAGE_FALLBACK_CHANGED_FUNCTIONS, codeWithoutReportLocalScope, REPORT_LOCAL_SCOPE_NEW_FUNCTIONS, REPORT_LOCAL_SCOPE_CHANGED_FUNCTIONS, codeWithoutListIdentity, IDENTITY_SECTION_START, IDENTITY_SECTION_END, IDENTITY_SECTION_FUNCTIONS, IDENTITY_CHANGED_FUNCTIONS, codeWithoutDispositionSummary, creatorWithoutDispositionSummary, DISPOSITION_SECTION_START, DISPOSITION_SECTION_END, DISPOSITION_SECTION_FUNCTIONS, DISPOSITION_CHANGED_FUNCTIONS, DISPOSITION_CREATOR_CHANGED_FUNCTIONS,
   codeBeforeStructureFix,codeWithoutConfigurationGuard, codeWithoutReleaseHeader, codeWithoutAbstractCacheChange, ABSTRACT_CACHE_CHANGED_FUNCTIONS, codeWithoutAttendanceEmptyTextFix, ATTENDANCE_EMPTY_TEXT_CHANGED_FUNCTIONS, creatorWithoutConfigurationGuard, GUARD_CREATOR_CHANGED_FUNCTIONS, SECTION_START, SECTION_END, SECTION_FUNCTIONS, CHANGED_FUNCTIONS,
   GUARD_SECTION_START, GUARD_SECTION_END, GUARD_SECTION_FUNCTIONS, GUARD_CHANGED_FUNCTIONS };

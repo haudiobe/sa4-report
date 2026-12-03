@@ -1,0 +1,350 @@
+/**
+ * Issue #36 (Code.js 2.32.0, after T-2026.10.36): linked meetings for ad-hoc reports -- docs/ISSUE36_LINKED_MEETINGS.md.
+ *
+ * One AHG report over two Portal meeting IDs, across the year boundary: the report's own meeting (85916, agenda TDoc
+ * S4aA260090, TDocs S4aA2691nn) and a linked one (90123, agenda TDoc S4aA270001, TDocs S4aA2700nn). These tests run the
+ * REAL build, update and Close Report of tests/helpers/template-report.js; the fake Portal serves each meeting's list by
+ * its meeting ID.
+ *
+ *   A.  backward compatibility: without LINKED_MEETINGS the run is that of T-2026.10.36, byte for byte
+ *   B.  cross-year: the linked meeting's TDocs in the report, under the report's agenda; provenance
+ *   C.  identity: a swapped list of either meeting is refused and changes nothing; the primary needs its own evidence
+ *   D.  duplicates: a number in both lists stops the run until a source is chosen
+ *   E.  agenda: no new heading from a linked list; explicit mapping or exclusion
+ *   F.  a malformed configuration and a main meeting fail closed
+ *   G.  Close Report: both lists; the Portal page fallback is not used
+ *   H.  sessions tied to a meeting; revisions from a linked drafts folder
+ *   I.  Linked Meetings…: preview (read only), accept with token and decisions, remove (blocked with TDocs)
+ *   J.  pure rules
+ *   K.  what changed in Code.js and ReportCreator.js
+ *
+ * Run: node tests/i36-linked-meetings.test.js
+ */
+
+const fs = require('fs');
+const path = require('path');
+const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
+const { templateReport } = require('./helpers/template-report.js');
+const { codeWithoutIssue36, creatorWithoutIssue36, I36_SECTION_START, I36_SECTION_FUNCTIONS, I36_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
+
+let failures = 0;
+function check(name, actual, expected) {
+  const a = JSON.stringify(actual);
+  const e = JSON.stringify(expected);
+  if (a === e) {
+    console.log('  ok   ' + name);
+  } else {
+    failures++;
+    console.log('  FAIL ' + name + '\n         expected ' + e + '\n         actual   ' + a);
+  }
+}
+
+const CODE = fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '');
+const CREATOR = fs.readFileSync(path.join(__dirname, '..', 'template', 'ReportCreator.js'), 'utf8').replace(/\r/g, '');
+const PRIMARY_ID = '85916';
+const LINKED_ID = '90123';
+const LIST_URL = (mid) => 'https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=' + mid;
+const a = (n) => 'S4aA2691' + String(n).padStart(2, '0');   // the report's own meeting
+const b = (n) => 'S4aA2700' + String(n).padStart(2, '0');   // the linked meeting, after the year boundary
+const t = (tdoc, agenda, extra) => Object.assign({ id: tdoc, agenda: agenda, status: 'available', uploaded: true }, extra || {});
+const cellLink = (cell) => cell.editAsText().getLinkUrl(0) || '';
+const snapshot = (body) => JSON.stringify(body._children.map((c) => (c.getType() === 'TABLE'
+  ? ['T', Array.from({ length: c.getNumRows() }, (x, r) => Array.from({ length: c.getRow(r).getNumCells() }, (y, k) => [c.getRow(r).getCell(k).getText(), c.getRow(r).getCell(k)._dropdown ? c.getRow(r).getCell(k)._dropdown.optionId : null, cellLink(c.getRow(r).getCell(k))]))]
+  : ['P', c.getHeading(), c.getText()])));
+const props = (r) => JSON.stringify(Object.keys(r.docProps._store).sort().map((k) => [k, r.docProps._store[k]]));
+/** The document properties without their clock values (two runs a moment apart). */
+const propsNoClock = (r) => props(r).replace(/\\"ts\\":\d+/g, 'ts').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'iso');
+const headings = (r) => r.outline().filter((x) => x.indexOf('# ') === 0);
+const record = (extra) => Object.assign({ key: 'L1', meetingId: LINKED_ID, name: 'Synthetic AHG call (continued)', startDate: '2027-01-12', endDate: '2027-01-12',
+  tdocListUrl: LIST_URL(LINKED_ID), agendaTdoc: 'S4aA270001', anchor: null, ftpBase: '', revisionsUrl: '', agendaMap: {} }, extra || {});
+const linkedConfig = (records, sessionSources) => JSON.stringify({ v: 1, sources: records, sessionSources: sessionSources || {} });
+
+function withDialogs(r) {
+  r.s.HtmlService = { createHtmlOutput: (html) => { const o = { setWidth: () => o, setHeight: () => o, getContent: () => html }; return o; } };
+  r.ui.showModalDialog = (output, title) => { r.ui.alerts.push([title, r.logs[r.logs.length - 1], 'dialog']); };
+  return r;
+}
+
+/**
+ * A report of meeting 85916 whose fake Portal serves each meeting's list by its ID: `lists` { meetingId: { tdocs, agenda } }.
+ * Built and updated once as a single-meeting report. `code`: another Code.js.
+ */
+function report(lists, options) {
+  const o = options || {};
+  const r = withDialogs(templateReport(Object.assign({ tdocs: lists[PRIMARY_ID].tdocs, tableSeparators: true, endParagraph: true }, o)));
+  r.lists = lists;
+  r.listReads = [];
+  const fetch = r.s.UrlFetchApp.fetch;
+  r.s.UrlFetchApp.fetch = (url, opt) => {
+    const m = /GenerateDocumentList\.aspx\?meetingId=(\d+)/.exec(String(url));
+    if (m) {
+      r.listReads.push(m[1]);
+      const list = r.lists[m[1]] || { tdocs: [], agenda: null };
+      r.tdocs = list.tdocs;
+      r.listAgenda = list.agenda;
+    }
+    return fetch(url, opt);
+  };
+  if (o.noBuild) return r;
+  const built = r.build();
+  if (!built.ok) throw new Error('build failed: ' + (built.error || built.message));
+  const u = r.update();
+  if (!u.success) throw new Error('update failed: ' + u.error);
+  return r;
+}
+const PRIMARY = () => ({ tdocs: [t(a(1), '4.3'), t(a(2), '4.4'), t(a(3), '4.5')], agenda: 'S4aA260090' });
+const LINKED = () => ({ tdocs: [t(b(2), '4.3'), t(b(3), '4.4'), t(b(4), '7.1'), t(b(5), '4.6')], agenda: 'S4aA270001' });
+
+// ---------------------------------------------------------------- A
+console.log('A. Backward compatibility');
+{
+  const released = codeWithoutIssue36(fs.readFileSync(CODE_JS_PATH, 'utf8'));
+  check('the code without this layer is T-2026.10.36 (no problem taking it out)', released.problems, []);
+  const now = report({ [PRIMARY_ID]: PRIMARY() });
+  const before = report({ [PRIMARY_ID]: PRIMARY() }, { code: released.code });
+  check('no LINKED_MEETINGS: build and update give the document of T-2026.10.36, byte for byte', snapshot(now.body) === snapshot(before.body), true);
+  check('... and the same document properties (no provenance, no new key; clock values aside)', propsNoClock(now) === propsNoClock(before), true);
+  check('... and the same list reads (one meeting)', [now.listReads, before.listReads], [before.listReads, now.listReads]);
+  now.docProps.setProperty('LINKED_MEETINGS', '');
+  check('an empty LINKED_MEETINGS is no linked meeting', now.exec(() => now.s.hasLinkedMeetings_()), false);
+  const u = now.update();
+  check('... the update is the single-meeting one', [u.success, now.docProps.getProperty('LINKED_TDOC_SOURCES')], [true, null]);
+}
+
+// ---------------------------------------------------------------- B, E
+console.log('B/E. Cross-year TDocs under the report\'s agenda');
+{
+  const r = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  const headsBefore = headings(r);
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record({ agendaMap: { '4.6': '4.5' } })]));
+  r.listReads.length = 0;
+  const u = r.update();
+  check('the update reads both lists, the linked one first', [u.success, r.listReads], [true, [LINKED_ID, PRIMARY_ID]]);
+  check('S4aA26.. and S4aA27.. TDocs in one report', r.order().slice().sort(), [a(1), a(2), a(3), b(2), b(3), b(5)].sort());
+  check('the linked TDocs are under the report\'s items (4.6 mapped to 4.5)', [r.field(b(2), 'Agenda Item') || r.outline().indexOf(b(2)) > r.outline().indexOf('# 4.3 Performance requirements')], [r.field(b(2), 'Agenda Item') || true]);
+  const outline = r.outline();
+  const under = (tdoc) => { const i = outline.indexOf(tdoc); for (let k = i; k >= 0; k--) if (outline[k].indexOf('# ') === 0) return outline[k]; return null; };
+  check('... each under its heading', [under(b(2)), under(b(3)), under(b(5))].map((h) => (h || '').split(' ')[1]), ['4.3', '4.4', '4.5']);
+  check('no heading created for 7.1 (not in the report) and none reordered', headings(r), headsBefore);
+  check('7.1 is skipped and noted, not placed', [r.order().indexOf(b(4)), JSON.parse(r.docProps.getProperty('LINKED_TDOC_SOURCES')).skipped.map((s) => [s.tdoc, s.source, s.item, s.reason])],
+    [-1, [[b(4), 'L1', '7.1', 'agenda item not in the report']]]);
+  const prov = JSON.parse(r.docProps.getProperty('LINKED_TDOC_SOURCES')).tdocs;
+  check('provenance: every placed TDoc has exactly one source', [prov[a(1)], prov[b(2)], prov[b(5)], Object.keys(prov).length], ['primary', 'L1', 'L1', 6]);
+  check('the primary anchor/agenda logic is unchanged: the primary keeps its agenda TDoc', r.docProps.getProperty('AGENDA_TDOC'), 'S4aA260090');
+  // Exclude 4.6 instead: not placed on the next run, the TDoc already written stays (nothing is deleted by an update).
+  const again = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  again.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record({ agendaMap: { '4.6': 'exclude' } })]));
+  again.update();
+  check('an excluded item: its TDocs are not placed', [again.order().indexOf(b(5)), JSON.parse(again.docProps.getProperty('LINKED_TDOC_SOURCES')).skipped.filter((s) => s.tdoc === b(5)).map((s) => s.reason)], [-1, ['excluded']]);
+  // A future year and another family: nothing depends on the year or the prefix.
+  const later = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: { tdocs: [t('S4aA280011', '4.3'), t('S4aB270012', '4.4')], agenda: 'S4aA280001' } });
+  later.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record({ agendaTdoc: 'S4aA280001' })]));
+  check('another year and another family prefix are linked the same way', [later.update().success, later.order().indexOf('S4aA280011') !== -1, later.order().indexOf('S4aB270012') !== -1], [true, true, true]);
+}
+
+// ---------------------------------------------------------------- C
+console.log('C. Identity of each list');
+{
+  const r = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()]));
+  r.update();
+  const doc = snapshot(r.body);
+  const store = props(r);
+  // The linked meeting's list is swapped for another meeting's (no row for S4aA270001) -- a TDoc of the report in it.
+  r.lists[LINKED_ID] = { tdocs: [t(b(2), '4.3'), t('S4aA279999', '4.3')], agenda: null };
+  const u = r.update();
+  check('a swapped linked list: refused, "not updated", the reason names the linked meeting', [u.success, u.notUpdated, /no row for S4aA270001/.test(u.error), /linked meeting 90123/.test(u.error)], [false, true, true, true]);
+  check('... the document and its properties identical', [snapshot(r.body) === doc, props(r) === store], [true, true]);
+  r.lists[LINKED_ID] = LINKED();
+  // The primary's list is swapped: refused as before.
+  r.lists[PRIMARY_ID] = { tdocs: [t(a(1), '4.3'), t('S4aA269999', '4.4')], agenda: null };
+  const u2 = r.update();
+  check('a swapped primary list: refused, nothing changed', [u2.success, u2.notUpdated, /no row for S4aA260090/.test(u2.error), snapshot(r.body) === doc, props(r) === store], [false, true, true, true, true]);
+  r.lists[PRIMARY_ID] = PRIMARY();
+  check('both lists right again: the update goes on', r.update().success, true);
+  // An anchor instead of an agenda TDoc for the linked meeting: its row must be in the list.
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record({ agendaTdoc: '', anchor: { tdoc: b(3), acceptedAt: '2027-01-12T10:00:00Z' } })]));
+  check('a linked meeting identified by its anchor: accepted while the anchor is in its list', r.update().success, true);
+  r.lists[LINKED_ID] = { tdocs: [t(b(2), '4.3')], agenda: null };
+  const u3 = r.update();
+  check('... refused when the anchor is gone', [u3.success, /no row for S4aA270003, a TDoc of the list this meeting had before/.test(u3.error)], [false, true]);
+  r.lists[LINKED_ID] = LINKED();
+  // Linked mode needs the primary's own evidence: no agenda TDoc and no anchor -> refused (the report's tables are no evidence).
+  const n = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  // An agenda document that is not an identity TDoc (the setup accepts it; the identity guard does not).
+  n.docProps.setProperty('AGENDA_TDOC', 'S4aA260090-manual');
+  n.docProps.deleteProperty('TDOC_LIST_ANCHOR');
+  n.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()]));
+  const before = snapshot(n.body);
+  const u4 = n.update();
+  check('the primary without agenda TDoc and anchor: refused in linked mode, no list read, nothing changed', [u4.success, u4.notUpdated, /neither an agenda TDoc nor an accepted TDoc list/.test(u4.error), snapshot(n.body) === before], [false, true, true, true]);
+}
+
+// ---------------------------------------------------------------- D
+console.log('D. Duplicate TDoc numbers');
+{
+  const lists = { [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: { tdocs: [t(a(2), '4.4', { status: 'agreed' }), t(b(3), '4.4')], agenda: 'S4aA270001' } };
+  const r = report(lists);
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()]));
+  const doc = snapshot(r.body);
+  const u = r.update();
+  check('a number in both lists without a decision: refused, nothing changed', [u.success, u.notUpdated, /S4aA269102: primary\/L1/.test(u.error), snapshot(r.body) === doc], [false, true, true, true]);
+  r.exec(() => r.s.decideLinkedDuplicates({ [a(2)]: 'primary' }));
+  const u2 = r.update();
+  const prov = JSON.parse(r.docProps.getProperty('LINKED_TDOC_SOURCES')).tdocs;
+  check('decided for the primary: one table, from the primary', [u2.success, r.order().filter((x) => x === a(2)).length, prov[a(2)], prov[b(3)]], [true, 1, 'primary', 'L1']);
+  check('a decision for an unknown source is refused', (() => { try { r.exec(() => r.s.decideLinkedDuplicates({ [a(2)]: 'L9' })); return 'accepted'; } catch (e) { return /Unknown source L9/.test(e.message); } })(), true);
+}
+
+// ---------------------------------------------------------------- F
+console.log('F. Fail closed');
+{
+  const r = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  const doc = snapshot(r.body);
+  ['{not json', JSON.stringify({ v: 2, sources: [] }), linkedConfig([record({ key: '2026' })]), linkedConfig([record(), record()]),
+    linkedConfig([record({ agendaTdoc: '', anchor: null })]), linkedConfig([record({ tdocListUrl: 'http://example.invalid/x' })]), linkedConfig([record()], { s1: 'L7' })]
+    .forEach((bad, i) => {
+      r.docProps.setProperty('LINKED_MEETINGS', bad);
+      r.listReads.length = 0;
+      const u = r.update();
+      check('malformed configuration ' + (i + 1) + ': refused before any list is read, nothing changed', [u.success, u.notUpdated, /^.*Linked meetings: LINKED_MEETINGS/.test(u.error), r.listReads.length, snapshot(r.body) === doc], [false, true, true, 0, true]);
+    });
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()]));
+  r.docProps.setProperty('MEETING_TYPE', 'main');
+  const m = r.exec(() => { try { r.s.downloadAndGroupTdocs_(r.s.getReportConfig_(), undefined, {}, 'read'); return 'read'; } catch (e) { return e.message; } });
+  check('a main-meeting report with LINKED_MEETINGS: refused (main meetings are a future extension)', /only ad-hoc reports can link meetings/.test(m), true);
+}
+
+// ---------------------------------------------------------------- G
+console.log('G. Close Report');
+{
+  const r = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  r.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record({ agendaMap: { '4.6': '4.5' } })]));
+  r.update();
+  r.user(() => [a(1), a(2), a(3), b(2), b(3), b(5)].forEach((x) => r.api.pick(x, 'noted')));
+  const store = props(r);
+  r.listReads.length = 0;
+  const c = r.exec(() => r.s.closeReportCore_());
+  check('Close Report checks against both lists (linked first)', [c.externalVerified, r.listReads], [true, [LINKED_ID, PRIMARY_ID]]);
+  check('... and stores no provenance (a reader)', JSON.parse(props(r)).filter(([k]) => k === 'LINKED_TDOC_SOURCES')[0][1] === JSON.parse(store).filter(([k]) => k === 'LINKED_TDOC_SOURCES')[0][1], true);
+  r.lists[LINKED_ID] = { tdocs: [t(b(2), '4.3')], agenda: null };
+  const f = r.fetches.length;
+  const c2 = r.exec(() => r.s.closeReportCore_());
+  check('a linked list refused: not verified, and the Portal page (one meeting only) is not tried', [c2.externalVerified, r.fetches.slice(f).filter((x) => /TdocList\.aspx/.test(x)).length, /not used for a report with linked meetings/.test(c2.problems.join(' '))], [false, 0, true]);
+}
+
+// ---------------------------------------------------------------- H
+console.log('H. Sessions and revisions');
+{
+  const loaded = loadCode({ documentProperties: { MEETING_TYPE: 'adhoc', LINKED_MEETINGS: linkedConfig([record()], { s1: 'primary', s2: 'L1' }) } });
+  const s = loaded.sandbox;
+  const sessions = [{ id: 's1', label: 'A01', date: '2026-12-15', start: '14:00', end: '16:00' }, { id: 's2', label: 'A02', date: '2027-01-12', start: '14:00', end: '16:00' }];
+  const resolver = { sessions: sessions, clock: 'utc', uploaded: (td) => td.uploaded };
+  const base = (td) => s.assignAdhocSession_(td.uploaded, sessions);
+  const auto = s.linkedMeetingSessionAutomatic_(base, 'upload', resolver, null, undefined);
+  const dec = { at: '2026-12-10T09:00:00' };
+  check('a TDoc of the linked meeting uploaded in December: its automatic session is the linked meeting\'s (A02), not A01', [auto({ uploaded: dec, linkedSource: 'L1' }).sessionId, auto({ uploaded: dec }).sessionId, base({ uploaded: dec }).sessionId], ['s2', 's1', 's1']);
+  check('a primary TDoc after its last session: none (the linked session is not its)', auto({ uploaded: { at: '2026-12-20T09:00:00' } }).reason, 'after-last');
+  const plain = loadCode({ documentProperties: { MEETING_TYPE: 'adhoc' } }).sandbox;
+  check('without linked meetings (or without tied sessions) the rule is the released one itself', [plain.linkedMeetingSessionAutomatic_(base, 'upload', resolver, null, undefined) === base,
+    loadCode({ documentProperties: { MEETING_TYPE: 'adhoc', LINKED_MEETINGS: linkedConfig([record()]) } }).sandbox.linkedMeetingSessionAutomatic_(base, 'upload', resolver, null, undefined) === base], [true, true]);
+  check('the reservation rule is filtered the same way', s.linkedMeetingSessionAutomatic_(base, 'reservation-6h', resolver, (w) => Date.parse(w + 'Z'), undefined)({ reserved: { at: '2026-12-10T09:00:00' }, linkedSource: 'L1' }).sessionId, 's2');
+
+  // Revisions: the linked folder is read for the linked meeting's TDocs only.
+  const rv = loadCode({ documentProperties: { MEETING_TYPE: 'adhoc', LINKED_MEETINGS: linkedConfig([record({ revisionsUrl: 'https://example.invalid/linked/Drafts/' })]),
+    LINKED_TDOC_SOURCES: JSON.stringify({ v: 1, tdocs: { [a(1)]: 'primary', [b(2)]: 'L1' } }) } }).sandbox;
+  const asked = [];
+  rv.safeFetch_ = (cfg, url) => { asked.push(url); return { ok: true, code: 200, text: '<a href="' + b(2) + '_r01.zip">' + b(2) + '_r01.zip</a> <a href="' + a(1) + '_r01.zip">' + a(1) + '_r01.zip</a>' }; };
+  const index = new Map();
+  const added = rv.mergeLinkedRevisionAnchors_(index, 'https://example.invalid/primary/Drafts/', {}, undefined);
+  check('a linked drafts folder: read once, its draft added for its own TDoc only (not for a primary TDoc)', [asked, added, index.has(b(2)), index.has(a(1)), (index.get(b(2)) || [])[0] && /linked\/Drafts\/S4aA270002_r01\.zip$/.test(index.get(b(2))[0].url)],
+    [['https://example.invalid/linked/Drafts/'], 1, true, false, true]);
+  asked.length = 0;
+  check('the same folder as the primary\'s (an AHG series): not read twice', [rv.mergeLinkedRevisionAnchors_(new Map(), 'https://example.invalid/linked/Drafts', {}, undefined), asked.length], [0, 0]);
+  rv.safeFetch_ = () => ({ ok: false, code: 403, text: '' });
+  const logs = [];
+  rv.Logger = { log: (m) => logs.push(String(m)) };
+  check('a folder that cannot be read: logged, no failure', [rv.mergeLinkedRevisionAnchors_(new Map(), 'https://example.invalid/primary/', {}, undefined), logs.some((l) => /not readable \(HTTP 403\)/.test(l))], [0, true]);
+}
+
+// ---------------------------------------------------------------- I
+console.log('I. Linked Meetings…: preview, accept, remove');
+{
+  const r = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: { tdocs: [t(a(2), '4.4'), t(b(3), '4.4'), t(b(4), '7.1')], agenda: 'S4aA270001' } });
+  r.s.LockService = { getDocumentLock: () => ({ tryLock: () => true, releaseLock: () => {} }) };
+  const portal = { [LINKED_ID]: { meeting: { name: 'Synthetic AHG call (continued)', type: 'adhoc', startDate: '2027-01-12', endDate: '2027-01-12' }, sources: { ftpBase: 'https://example.invalid/Docs/', revisionsUrlCandidate: 'https://example.invalid/Inbox/Drafts/' }, documents: { agendaTdoc: 'S4aA270001', agendaAmbiguous: false } },
+    '60780': { meeting: { name: 'SA4#138', type: 'main' }, sources: {}, documents: {} } };
+  r.s.resolveMeetingById_ = (mid) => portal[mid] || { meeting: null, warnings: ['not found'] };
+  r.s.validateRevisionsUrlCandidate_ = (u) => ({ ok: true, revisionsUrl: u });
+  const doc = snapshot(r.body);
+  const store = props(r);
+  const p = r.exec(() => r.s.previewLinkedMeeting(LINKED_ID));
+  check('preview: ok, the record it would add, counts and the number profile (year 27 and 26)', [p.ok, p.record.key, p.record.tdocListUrl, p.record.agendaTdoc, p.counts.tdocs, p.profile.years],
+    [true, 'L1', LIST_URL(LINKED_ID), 'S4aA270001', 3, { 26: 1, 27: 2 }]);
+  check('... the TDoc already in the report and the item the report does not have', [p.duplicates, p.unmapped], [[{ tdoc: a(2), now: 'primary' }], [{ item: '7.1', tdocs: 1 }]]);
+  check('... read only: the document and its properties unchanged', [snapshot(r.body) === doc, props(r) === store], [true, true]);
+  check('preview refuses the report\'s own meeting, a main meeting and a bad ID', [r.exec(() => r.s.previewLinkedMeeting(PRIMARY_ID)).error, r.exec(() => r.s.previewLinkedMeeting('60780')).error, r.exec(() => r.s.previewLinkedMeeting('x')).ok],
+    ['Meeting 85916 is the report\'s own meeting.', 'Meeting 60780 (SA4#138) is not an ad-hoc meeting on the Portal.', false]);
+  check('accept: a stale token is refused', r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, 'deadbeef', {})).error, 'The list or the report changed since the preview: preview again.');
+  check('accept: the duplicate must be decided', /Choose the meeting of S4aA269102/.test(r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, {})).error), true);
+  check('accept: the missing item must be mapped or excluded', /Map agenda item 7.1/.test(r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, { duplicates: { [a(2)]: 'primary' }, agendaMap: { '7.1': '9.9' } })).error), true);
+  check('... nothing stored by the refusals', props(r) === store, true);
+  const ok = r.exec(() => r.s.acceptLinkedMeeting(LINKED_ID, p.token, { duplicates: { [a(2)]: 'primary' }, agendaMap: { '7.1': 'exclude' } }));
+  const cfg = JSON.parse(r.docProps.getProperty('LINKED_MEETINGS'));
+  check('accept: linked as L1 with its record, the decisions stored, the document untouched', [ok.ok, cfg.sources.map((x) => [x.key, x.meetingId, x.agendaTdoc, x.agendaMap, x.revisionsUrl]), JSON.parse(r.docProps.getProperty('LINKED_DUPLICATES')), snapshot(r.body) === doc],
+    [true, [['L1', LINKED_ID, 'S4aA270001', { '7.1': 'exclude' }, 'https://example.invalid/Inbox/Drafts/']], { [a(2)]: 'primary' }, true]);
+  check('preview again: already linked', r.exec(() => r.s.previewLinkedMeeting(LINKED_ID)).error, 'Meeting 90123 is already linked.');
+  check('the next update adds its TDocs', [r.update().success, r.order().indexOf(b(3)) !== -1, r.order().filter((x) => x === a(2)).length], [true, true, 1]);
+  const blocked = r.exec(() => r.s.removeLinkedMeeting('L1'));
+  check('remove: refused while the meeting has TDocs in the report', [blocked.ok, /has 1 TDoc\(s\) in the report \(S4aA270003\)/.test(blocked.error), !!r.docProps.getProperty('LINKED_MEETINGS')], [false, true, true]);
+  const data = r.exec(() => r.s.linkedMeetingsData());
+  check('the dialog data: primary and L1 with their TDoc counts', [data.adhoc, data.primary.agendaTdoc, data.sources.map((x) => [x.key, x.tdocs])], [true, 'S4aA260090', [['L1', 1]]]);
+  // A linked meeting with no TDoc in the report can be removed; its decisions go with it.
+  const fresh = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: LINKED() });
+  fresh.s.LockService = r.s.LockService;
+  fresh.docProps.setProperty('LINKED_MEETINGS', linkedConfig([record()], {}));
+  fresh.docProps.setProperty('LINKED_DUPLICATES', JSON.stringify({ [a(2)]: 'L1' }));
+  const removed = fresh.exec(() => fresh.s.removeLinkedMeeting('L1'));
+  check('remove without TDocs in the report: done, the configuration and its decisions gone', [removed.ok, fresh.docProps.getProperty('LINKED_MEETINGS'), fresh.docProps.getProperty('LINKED_DUPLICATES')], [true, null, '{}']);
+  const html = r.s.linkedMeetingsHtml_();
+  check('the page escapes what it shows and calls only the five functions', [/function esc\(/.test(html), (html.match(/\.(linkedMeetingsData|previewLinkedMeeting|acceptLinkedMeeting|removeLinkedMeeting|setLinkedMeetingSessions)\(/g) || []).length], [true, 5]);
+  // An anchor taken on first use when the Portal names no agenda TDoc.
+  portal[LINKED_ID].documents = { agendaTdoc: null };
+  const fresh2 = report({ [PRIMARY_ID]: PRIMARY(), [LINKED_ID]: { tdocs: [t(b(9), '4.3', { uploaded: false }), t(b(7), '4.3')], agenda: null } });
+  fresh2.s.resolveMeetingById_ = r.s.resolveMeetingById_;
+  fresh2.s.validateRevisionsUrlCandidate_ = () => ({ ok: false, reason: 'HTTP 404' });
+  const p2 = fresh2.exec(() => fresh2.s.previewLinkedMeeting(LINKED_ID));
+  check('no agenda TDoc on the Portal: an anchor taken from the list (uploaded first), with a warning; the drafts folder not confirmed is a warning only',
+    [p2.ok, p2.record.agendaTdoc, p2.record.anchor && p2.record.anchor.tdoc, p2.warnings.length, p2.record.revisionsUrl], [true, '', b(7), 2, '']);
+}
+
+// ---------------------------------------------------------------- J
+console.log('J. Pure rules');
+{
+  const s = loadCode({}).sandbox;
+  const e = (tdoc, extra) => Object.assign({ row: [tdoc], tdocCol: 0 }, extra || {});
+  const m = s.mergeLinkedTdocGroups_({ '4.3': { tdocs: [e(a(1))] } }, [{ key: 'L1', groups: { '4.3': { tdocs: [e(b(1))] }, '9': { tdocs: [e(b(2))] } }, agendaMap: {} }], { '4.3': true }, {});
+  check('merge: placed, tagged, skipped', [m.ok, m.groups['4.3'].tdocs.map((x) => [s.tdocNumberOf_(x), x.linkedSource || '']), m.skipped.map((x) => x.tdoc)], [true, [[a(1), ''], [b(1), 'L1']], [b(2)]]);
+  const d = s.mergeLinkedTdocGroups_({ '4.3': { tdocs: [e(a(1))] } }, [{ key: 'L1', groups: { '4.3': { tdocs: [e(a(1))] } }, agendaMap: {} }], { '4.3': true }, {});
+  check('merge: an undecided duplicate is not ok', [d.ok, d.undecided], [false, [{ tdoc: a(1), sources: ['primary', 'L1'] }]]);
+  check('parse: absent is ok and empty; keys never from a year', [s.parseLinkedMeetings_(null).ok, s.parseLinkedMeetings_(linkedConfig([record({ key: 'L26' })])).ok, s.parseLinkedMeetings_(linkedConfig([record({ key: '27' })])).ok], [true, true, false]);
+  check('identity of a linked list: agenda TDoc, else anchor; never the report', [
+    s.evaluateLinkedSourceIdentity_([['TDoc'], ['S4aA270001']], record(), false).via,
+    s.evaluateLinkedSourceIdentity_([['TDoc'], [b(3)]], record({ agendaTdoc: '', anchor: { tdoc: b(3) } }), false).via,
+    s.evaluateLinkedSourceIdentity_([['TDoc'], [b(3)]], record({ agendaTdoc: '', anchor: null }), false).ok], ['agenda', 'anchor', false]);
+}
+
+// ---------------------------------------------------------------- K
+console.log('K. What changed');
+{
+  const section = CODE.slice(CODE.indexOf(I36_SECTION_START));
+  const declared = [...section.matchAll(/^function ([A-Za-z0-9_$]+)\(/gm)].map((x) => x[1]);
+  check('the section: these functions, nothing else', declared, I36_SECTION_FUNCTIONS);
+  check('the section has no year or TDoc prefix in its code (nothing inferred from them)', section.split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).filter((l) => /\b20(2|3)\d\b|S4a[A-Z]2\d/.test(l)), []);
+  check('the hooks are in the five released functions only', I36_CHANGED_FUNCTIONS, ['downloadAndGroupTdocs_', 'issue28SessionResolver_', 'updateRevisions_', 'updateRevisionsFast_', 'readPortalTdocListPageScope_']);
+  check('ReportCreator.js: one menu item in the ad-hoc submenu, nothing else', [creatorWithoutIssue36(CREATOR).problems, (CREATOR.match(/openLinkedMeetings/g) || []).length], [[], 1]);
+  check('the identity of the report\'s own list is still assertTdocListIdentity_() (unchanged)', /else assertTdocListIdentity_\(data, cfg, context, use\);/.test(CODE), true);
+}
+
+console.log(failures ? '\n' + failures + ' check(s) FAILED' : '\nall checks passed');
+process.exit(failures ? 1 : 0);

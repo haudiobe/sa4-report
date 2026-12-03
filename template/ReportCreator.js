@@ -809,6 +809,8 @@ function buildTemplateReportMenu_(ui) {
       .addItem('Refresh Attendance Section', 'refreshAdhocAttendanceSection')
       .addItem('Assign TDoc Sessions…', 'assignAdhocTdocSessions')
       .addItem('Edit Opening Details…', 'editAdhocOpeningDetails')
+      // Issue #36: an AHG report over several Portal meetings (e.g. across the year boundary).
+      .addItem('Linked Meetings…', 'openLinkedMeetings')
       .addItem('Post-meeting Statistics…', 'showAdhocSessionStatistics'));
   } else if (isMainReportForMenu_()) {
     // Issue #11: a main-meeting report can have session times, and nothing else of the ad-hoc sessions.

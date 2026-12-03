@@ -179,7 +179,7 @@ const REPORT_TREE_AFTER_SETUP = [
 // Document Reallocation. A report that is not ad-hoc keeps the tree above.
 const SESSIONS_SUBMENU = ['  🗓 Sessions and Attendance', '    Configure Sessions… -> configureAdhocSessions',
   '    Import Teams Attendance… -> importTeamsAttendance', '    Refresh Attendance Section -> refreshAdhocAttendanceSection',
-  '    Assign TDoc Sessions… -> assignAdhocTdocSessions', '    Edit Opening Details… -> editAdhocOpeningDetails', '    Post-meeting Statistics… -> showAdhocSessionStatistics'];
+  '    Assign TDoc Sessions… -> assignAdhocTdocSessions', '    Edit Opening Details… -> editAdhocOpeningDetails', '    Linked Meetings… -> openLinkedMeetings', '    Post-meeting Statistics… -> showAdhocSessionStatistics'];
 const REALLOCATION_END = REPORT_TREE_AFTER_SETUP.indexOf('    Remove All Reallocations… -> clearAllReallocations') + 1;
 const REPORT_TREE_ADHOC = REPORT_TREE_AFTER_SETUP.slice(0, REALLOCATION_END).concat(SESSIONS_SUBMENU, REPORT_TREE_AFTER_SETUP.slice(REALLOCATION_END));
 // Issue #11: a main-meeting report has session times only -- one submenu with Configure Sessions….
@@ -224,7 +224,7 @@ console.log('1. report menu after setup');
     reportTargets.filter((f) => typeof r.s[f] !== 'function' || /_$/.test(f)), []);
   check('no label is used twice', t.filter((l, i) => / -> /.test(l) && t.indexOf(l) !== i), []);
   check('ad-hoc report: 30 items after setup (two of the Disposition Summary, after T-2026.10.15; Import Local Inbox Listing…, issue #16; Set Up Goes to Plenary… and Check Report Integrity, after T-2026.10.29), 4 submenus', [reportTargets.length, r.ui.menus[0].entries.filter((e) => e.sub).map((e) => e.sub.name)],
-    [34, ['📄 Report', '🔀 Document Reallocation', '🗓 Sessions and Attendance', '🛠 Advanced and Repair']]); // + Review Title Changes… (issue #28 A), Revision Expected… (B)
+    [35, ['📄 Report', '🔀 Document Reallocation', '🗓 Sessions and Attendance', '🛠 Advanced and Repair']]); // + Review Title Changes… (issue #28 A), Revision Expected… (B), Linked Meetings… (issue #36)
   const main = runtime({ docId: REPORT_ID, props: SET_UP_MAIN });
   main.s.onOpen();
   check('main-meeting report: exact tree, without the Sessions and Attendance submenu, with Sessions > Configure Sessions… (issue #11)', tree(main.ui), REPORT_TREE_MAIN);
