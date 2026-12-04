@@ -1200,8 +1200,16 @@ function confirmTemplateBuildFromScratch_(ui) {
   } catch (e) {
     // The question is asked as for a report without attendance.
   }
+  // Issue #38: a build that changes the report's agenda says so first, with the copy of the report (Code.js).
+  let agendaChange = '';
+  try {
+    agendaChange = uploadedAgendaBuildWarning_();
+  } catch (e) {
+    agendaChange = '';
+  }
   return ui.alert(
     'Build Report from Scratch',
+    (agendaChange ? agendaChange + '\n\n' : '') +
     'This replaces the content of this document with a newly generated report.\n\n' +
     '⚠️ Everything that is in the document now is removed first. Meeting minutes and any other ' +
     'content entered by hand will be lost. ' + kept + '\n\n' +

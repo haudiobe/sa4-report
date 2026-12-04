@@ -19,6 +19,13 @@
  *     TDocs outside it are named, never placed under new headings. The
  *     Portal agenda stays the default. A background run by the CENTRAL
  *     add-on is refused for such a report (document mark).
+ *   - Owner review: the headings the build adds after the selection (Any
+ *     other business, Close of the session) never take the number of
+ *     another workbook item: the owner selects more or chooses free numbers
+ *     before Apply (5.5.8 alone: 5.7, 5.8). Build from Scratch says first
+ *     how it changes the agenda; Agenda Source… saves a copy of the report
+ *     before it. Registering a linked or uploaded-agenda report with CENTRAL
+ *     is not supported (the deployed CENTRAL does not know them).
  *   (Issue #36, on 2.31.0 / T-2026.10.36.)
  *   - Linked meetings for ad-hoc reports, opt-in (LINKED_MEETINGS): one
  *     AHG report over several Portal meeting IDs, e.g. across the year
@@ -13455,7 +13462,8 @@ function buildSkeletonWithTdocTables(options) {
   // (hasAOB is true there), so this added guard never changes their output.
   if (!hasAOB && !hasCloseOfSession) {
     const lastAgendaNum = filteredAgendaItems[filteredAgendaItems.length - 1].number;
-    const aobNum = incrementAgendaNumber_(lastAgendaNum);
+    // Issue #38: an uploaded agenda's number the owner applied (never one of another agenda item; ISSUE 38 section).
+    const aobNum = uploadedAgendaClosingNumber_('aob') || incrementAgendaNumber_(lastAgendaNum);
     body.appendParagraph(`${aobNum} Any other business`).setHeading(DocumentApp.ParagraphHeading.HEADING2);
     
     const aobHeader = findHeading_(sourceBody, /^X\.Y\s+/);
@@ -13466,7 +13474,8 @@ function buildSkeletonWithTdocTables(options) {
   
   if (!hasCloseOfSession) {
     const lastAgendaNum = filteredAgendaItems[filteredAgendaItems.length - 1].number;
-    const closeNum = hasAOB ? incrementAgendaNumber_(incrementAgendaNumber_(lastAgendaNum)) : incrementAgendaNumber_(lastAgendaNum);
+    // Issue #38: as for "Any other business" above (ISSUE 38 section).
+    const closeNum = uploadedAgendaClosingNumber_('close') || (hasAOB ? incrementAgendaNumber_(incrementAgendaNumber_(lastAgendaNum)) : incrementAgendaNumber_(lastAgendaNum));
     body.appendParagraph(`${closeNum} Close of the session`).setHeading(DocumentApp.ParagraphHeading.HEADING2);
     
     const closeHeader = findHeading_(sourceBody, /^X\.Z\s+/);
@@ -33555,22 +33564,34 @@ function discussionSubjectClientScript_() {
 //     never evaluated); macros and embedded programs refuse the file.
 //   - Applying changes configuration only. Headings change at the next
 //     Build from Scratch; an update never renames, moves or removes one.
-//   - CENTRAL cannot read the report's properties, so the report document
-//     carries a named range (SA4_UPLOADED_AGENDA) and a background run of
-//     such a report is refused (as for linked meetings).
+//     Build from Scratch says first what it replaces; Agenda Source… saves
+//     a copy of the report before it (copy-first).
+//   - The headings the build adds after the selection (Any other business,
+//     Close of the session) never take a number another workbook item owns:
+//     the owner selects more or chooses free numbers before Apply.
+//   - Registering such a report with the CENTRAL add-on is NOT supported:
+//     the deployed CENTRAL does not know uploaded agendas. CENTRAL cannot
+//     read the report's properties, so the report document carries a named
+//     range (SA4_UPLOADED_AGENDA) and a CENTRAL with this code refuses a
+//     background run (as for linked meetings) -- a safeguard, not a guarantee.
 //
 // STORED (document properties of the report):
 //   AGENDA_SOURCE              '' / 'portal' (default) or 'uploaded'
 //   UPLOADED_AGENDA            the index: { v, gen, n, len, hash, file, selected }
 //   UPLOADED_AGENDA_<g>_<i>    chunk i of generation g of the record
-//                              { v, file, items: [[number, title]], selection: [number], appliedAt }
+//                              { v, file, items: [[number, title]], selection: [number], closing: { aob, close }, appliedAt }
+//                              closing: the numbers of the headings the build adds (null: not added)
 //   UPLOADED_AGENDA_SELECTION  the selected numbers (the selector reads only this)
 //   UPLOADED_AGENDA_OUTSIDE    { v, at, total, items: { item: n }, tdocs: [[tdoc, item]] } of the last update/build
+//   UPLOADED_AGENDA_BACKUP     { v, at, name, url } of the last copy of the report saved in Agenda Source…
+//   UPLOADED_AGENDA_BUILT_CLOSING  { aob, close } the last Build from Scratch with the uploaded agenda wrote
 
 const AGENDA_SOURCE_KEY_ = 'AGENDA_SOURCE';
 const UPLOADED_AGENDA_KEY_ = 'UPLOADED_AGENDA';
 const UPLOADED_AGENDA_SELECTION_KEY_ = 'UPLOADED_AGENDA_SELECTION';
 const UPLOADED_AGENDA_OUTSIDE_KEY_ = 'UPLOADED_AGENDA_OUTSIDE';
+const UPLOADED_AGENDA_BACKUP_KEY_ = 'UPLOADED_AGENDA_BACKUP';
+const UPLOADED_AGENDA_BUILT_CLOSING_KEY_ = 'UPLOADED_AGENDA_BUILT_CLOSING';
 const UPLOADED_AGENDA_MARKER_ = 'SA4_UPLOADED_AGENDA';
 const UPLOADED_AGENDA_MAX_BYTES_ = 2 * 1024 * 1024;
 const UPLOADED_AGENDA_MAX_BASE64_CHARS_ = Math.ceil(UPLOADED_AGENDA_MAX_BYTES_ / 3) * 4;
@@ -33878,9 +33899,10 @@ function uploadedAgendaReportItems_(items, numbers) {
  * The headings a Build from Scratch writes from these agenda items, in order: [{ text, style, admin }]. The same rules as
  * buildSkeletonWithTdocTables() for an ad-hoc report (tests compare the two): one dot Heading 2, more Heading 3; the
  * opening block (opening, registration) after the opening item's subtree; the IPR children; "Documents" only when TDocs
- * are filed under the opening item (`documents`); a closing "Any other business"/"Close of the session" when missing.
+ * are filed under the opening item (`documents`); a closing "Any other business"/"Close of the session" when missing,
+ * numbered by `closing` ({ aob, close }: uploadedAgendaClosingPlan_()); null: without them.
  */
-function uploadedAgendaOutline_(reportItems, documents) {
+function uploadedAgendaOutline_(reportItems, documents, closing) {
   const items = reportItems || [];
   const out = [];
   if (!items.length) return out;
@@ -33889,13 +33911,8 @@ function uploadedAgendaOutline_(reportItems, documents) {
   const ipr = function (base, offset) {
     ['Introduction', 'Call for IPRs', 'Statement regarding competition law', 'Consensus principles reminder'].forEach(function (t, i) { push(base + '.' + (offset + i + 1) + ' ' + t, 'HEADING3', true); });
   };
-  let hasAOB = false;
-  let hasClose = false;
   items.forEach(function (item) {
     push(item.number + ' ' + item.title, (item.number.match(/\./g) || []).length === 1 ? 'HEADING2' : 'HEADING3', false);
-    const lower = item.title.toLowerCase();
-    if (lower.includes('any other business') || lower.includes('aob')) hasAOB = true;
-    if (lower.includes('close of') || lower.includes('closing')) hasClose = true;
     if (item.number === anchors.iprSection && anchors.iprEmitAfter === anchors.iprSection) ipr(anchors.iprSection, anchors.iprChildOffset);
     if (anchors.openingEmitAfter && item.number === anchors.openingEmitAfter) {
       push(anchors.openingSubSection + ' Opening of the session', 'HEADING3', true);
@@ -33905,32 +33922,146 @@ function uploadedAgendaOutline_(reportItems, documents) {
     }
     if (anchors.iprSection && anchors.iprEmitAfter !== anchors.iprSection && item.number === anchors.iprEmitAfter) ipr(anchors.iprSection, anchors.iprChildOffset);
   });
-  const last = items[items.length - 1].number;
-  if (!hasAOB && !hasClose) push(incrementAgendaNumber_(last) + ' Any other business', 'HEADING2', true);
-  if (!hasClose) push((hasAOB ? incrementAgendaNumber_(incrementAgendaNumber_(last)) : incrementAgendaNumber_(last)) + ' Close of the session', 'HEADING2', true);
+  if (closing === null) return out;
+  const numbers = closing || uploadedAgendaClosingRoles_(items);
+  if (numbers.aob) push(numbers.aob + ' Any other business', 'HEADING2', true);
+  if (numbers.close) push(numbers.close + ' Close of the session', 'HEADING2', true);
   return out;
 }
 
 /**
- * The numbering conflicts of an outline (the preview shows them; they do not stop the apply): a heading the build adds
- * whose number the workbook gives to an item that is not selected, two headings with one number, and several sections
- * whose opening administration the build writes only once. [text].
+ * The closing headings the build adds after these items, with their natural numbers: { aob, close } (null: not added).
+ * The rule of buildSkeletonWithTdocTables(): none when an item is a closing one; "Close of the session" only when an item
+ * is "Any other business"; else both. Unlike the released Portal path (which gives both the same number), they follow
+ * each other: last + 1, last + 2.
  */
-function uploadedAgendaHeadingWarnings_(outline, items, numbers) {
-  const warnings = [];
+function uploadedAgendaClosingRoles_(items) {
+  let hasAOB = false;
+  let hasClose = false;
+  (items || []).forEach(function (item) {
+    const lower = String(item.title).toLowerCase();
+    if (lower.includes('any other business') || lower.includes('aob')) hasAOB = true;
+    if (lower.includes('close of') || lower.includes('closing')) hasClose = true;
+  });
+  if (!items || !items.length || hasClose) return { aob: null, close: null };
+  const first = incrementAgendaNumber_(items[items.length - 1].number);
+  return hasAOB ? { aob: null, close: incrementAgendaNumber_(first) } : { aob: first, close: incrementAgendaNumber_(first) };
+}
+
+const UPLOADED_AGENDA_CLOSING_LABEL_ = { aob: 'Any other business', close: 'Close of the session' };
+
+/**
+ * Owner review of PR #39 (C): the numbers of the headings the build adds after the selection. A number that another
+ * item of the workbook owns (selected or not) or that the report uses already would make the report call something
+ * 5.5.9 that is not 5.5.9 of the agenda: it is never written. The owner selects more (e.g. the section's closing item)
+ * or chooses free numbers (`choice` { aob, close }); `alternative` proposes the first free ones after every number of
+ * the last item's section (5.5.8 alone -> 5.7, 5.8). The administration the build adds (opening, registration, IPR)
+ * is checked as well; a clash there has no alternative and blocks (`blocking`).
+ * { numbers: { aob, close } | null (a choice is needed), natural, clashes: [text], alternative, suggest: [{ number,
+ *   title }], blocking: [text], chosen, error }. Pure (no service).
+ */
+function uploadedAgendaClosingPlan_(items, numbers, choice) {
   const titleOf = {};
   (items || []).forEach(function (it) { titleOf[it.number] = it.title; });
   const selected = {};
   (numbers || []).forEach(function (n) { selected[n] = true; });
-  const seen = {};
-  (outline || []).forEach(function (h) {
-    const number = String(h.text).split(' ')[0];
-    if (seen[number]) warnings.push('Two headings get the number ' + number + ': "' + seen[number] + '" and "' + h.text + '".');
-    else seen[number] = h.text;
-    if (h.admin && titleOf[number] !== undefined && !selected[number]) {
-      warnings.push('The build adds "' + h.text + '", but in the workbook ' + number + ' is "' + titleOf[number] + '" (not selected): the report would use ' + number + ' for something else. Select the section\'s closing item or that item.');
-    }
+  const reportItems = uploadedAgendaReportItems_(items, numbers);
+  const natural = uploadedAgendaClosingRoles_(reportItems);
+  const out = { numbers: null, natural: natural, clashes: [], alternative: null, suggest: [], blocking: [], chosen: false, error: '' };
+  if (!reportItems.length) { out.numbers = natural; return out; }
+  // The headings of the report without the closing ones ("Documents" included: it may be added).
+  const body = uploadedAgendaOutline_(reportItems, true, null);
+  const used = {};
+  body.forEach(function (h) {
+    const n = String(h.text).split(' ')[0];
+    if (used[n]) out.blocking.push('Two headings would get the number ' + n + ': "' + used[n].text + '" and "' + h.text + '".');
+    else used[n] = h;
+    if (h.admin && titleOf[n] !== undefined) out.blocking.push('The build adds "' + h.text + '", but ' + n + ' is "' + titleOf[n] + '" in the workbook. Select ' + n + ' too: the build then numbers its administration after it.');
   });
+  // "Document Reallocations" is written under the opening item whenever the report has a reallocation, which can be
+  // added after Apply: its number is reserved as well.
+  const anchors = getAdministrativeAgendaAnchors_({ meeting: { type: 'adhoc' } }, reportItems, '');
+  const realloc = anchors.reallocationSection;
+  if (realloc && !used[realloc]) {
+    used[realloc] = { text: realloc + ' Document Reallocations', admin: true };
+    if (titleOf[realloc] !== undefined) out.blocking.push('The build adds "' + realloc + ' Document Reallocations" when the report has a reallocation, but ' + realloc + ' is "' + titleOf[realloc] + '" in the workbook. Select ' + realloc + ' too: the build then numbers its administration after it.');
+  }
+  // Numbers are compared as numbers: 5.06 is 5.6.
+  const canon = function (n) { return String(n).split('.').map(function (p) { return String(parseInt(p, 10)); }).join('.'); };
+  const wbKey = {};
+  Object.keys(titleOf).forEach(function (k) { wbKey[canon(k)] = k; });
+  const usedKey = {};
+  Object.keys(used).forEach(function (k) { usedKey[canon(k)] = k; });
+  const owner = function (n) {
+    const w = wbKey[canon(n)];
+    if (w !== undefined) return '"' + w + ' ' + titleOf[w] + '" in the workbook' + (selected[w] ? '' : ' (not selected)');
+    const u = usedKey[canon(n)];
+    return u !== undefined ? '"' + used[u].text + '" in the report' : '';
+  };
+  const taken = function (n) { return wbKey[canon(n)] !== undefined || usedKey[canon(n)] !== undefined; };
+  const roles = ['aob', 'close'].filter(function (role) { return natural[role]; });
+  roles.forEach(function (role) {
+    const n = natural[role];
+    if (!UPLOADED_AGENDA_CODE_RE_.test(n)) out.clashes.push(UPLOADED_AGENDA_CLOSING_LABEL_[role] + ' would be ' + n + ', a number the report cannot use.');
+    else if (taken(n)) out.clashes.push(UPLOADED_AGENDA_CLOSING_LABEL_[role] + ' would be ' + n + ', but ' + n + ' is ' + owner(n) + '.');
+  });
+  const last = reportItems[reportItems.length - 1].number;
+  const parts = last.split('.');
+  if (roles.length) {
+    const all = Object.keys(titleOf).concat(Object.keys(used));
+    let max = 0;
+    all.forEach(function (n) {
+      const p = n.split('.');
+      if (parts.length > 1 && p.length > 1 && p[0] === parts[0]) max = Math.max(max, parseInt(p[1], 10));
+      if (parts.length === 1) max = Math.max(max, parseInt(p[0], 10));
+    });
+    const alt = { aob: null, close: null };
+    roles.forEach(function (role, i) { alt[role] = (parts.length > 1 ? parts[0] + '.' : '') + String(max + i + 1); });
+    if (roles.every(function (role) { return UPLOADED_AGENDA_CODE_RE_.test(alt[role]) && !taken(alt[role]); })) out.alternative = alt;
+    // A closing item of the section that is not selected: selecting it means the build adds no closing heading.
+    out.suggest = (items || []).filter(function (it) {
+      const lower = String(it.title).toLowerCase();
+      const near = parts.length > 1 ? it.number.split('.')[0] === parts[0] : compareAgendaNumbers_(it.number, last) > 0;
+      return !selected[it.number] && near && (lower.includes('close of') || lower.includes('closing'));
+    }).slice(0, 3).map(function (it) { return { number: it.number, title: it.title }; });
+  }
+  if (choice !== undefined && choice !== null && roles.length) {
+    const c = typeof choice === 'object' ? choice : {};
+    const pick = { aob: null, close: null };
+    for (let i = 0; i < roles.length; i++) {
+      const role = roles[i];
+      const label = UPLOADED_AGENDA_CLOSING_LABEL_[role];
+      const v = typeof c[role] === 'string' ? c[role].trim() : '';
+      if (!UPLOADED_AGENDA_CODE_RE_.test(v) || /(^|\.)0\d/.test(v)) { out.error = 'Give "' + label + '" a number such as ' + (out.alternative ? out.alternative[role] : '5.7') + '.'; return out; }
+      if (taken(v)) { out.error = '"' + label + '" cannot be ' + v + ': ' + v + ' is ' + owner(v) + '.'; return out; }
+      if (compareAgendaNumbers_(v, last) <= 0) { out.error = '"' + label + '" cannot be ' + v + ': it must come after the last selected item (' + last + ').'; return out; }
+      pick[role] = v;
+    }
+    if (pick.aob && pick.close && compareAgendaNumbers_(pick.aob, pick.close) >= 0) { out.error = '"Close of the session" must come after "Any other business".'; return out; }
+    out.numbers = pick;
+    out.chosen = true;
+  } else if (!out.clashes.length) {
+    out.numbers = { aob: natural.aob, close: natural.close };
+  }
+  return out;
+}
+
+/** Apply's refusal for a plan without numbers or with a blocking clash ('' when it can be applied). */
+function uploadedAgendaClosingError_(plan) {
+  if (plan.error) return plan.error;
+  if (plan.blocking.length) return plan.blocking.join(' ');
+  if (plan.numbers) return '';
+  return plan.clashes.join(' ') + ' A heading of the report must not take the number of another agenda item. Select ' +
+    (plan.suggest.length ? plan.suggest.map(function (x) { return x.number + ' "' + x.title + '"'; }).join(' or ') : 'more items') +
+    ', or choose free numbers' + (plan.alternative ? ' (e.g. ' + [plan.alternative.aob, plan.alternative.close].filter(Boolean).join(' and ') + ')' : '') + ' and preview again.';
+}
+
+/**
+ * The warnings of an outline that do not stop the apply: several sections whose opening administration the build
+ * writes only once. (Numbers another item owns are refused: uploadedAgendaClosingPlan_().) [text].
+ */
+function uploadedAgendaHeadingWarnings_(outline, items, numbers) {
+  const warnings = [];
   const roots = {};
   (numbers || []).forEach(function (n) { roots[n.split('.')[0]] = true; });
   const first = (outline || []).filter(function (h) { return h.admin && / Opening of the session$/.test(h.text); })[0];
@@ -33981,6 +34112,8 @@ function readUploadedAgenda_(store) {
   const numbers = {};
   record.items.forEach(function (x) { numbers[x[0]] = true; });
   if (!record.selection.length || !record.selection.every(function (n) { return numbers[n]; })) return invalid('selection');
+  const closing = record.closing;
+  if (!closing || typeof closing !== 'object' || !['aob', 'close'].every(function (k) { return closing[k] === null || (typeof closing[k] === 'string' && UPLOADED_AGENDA_CODE_RE_.test(closing[k])); })) return invalid('closing numbers');
   return { status: 'ok', record: record, index: index, error: '' };
 }
 
@@ -34052,6 +34185,18 @@ function uploadedAgendaSelector_(context) {
 }
 
 /**
+ * The numbers of the closing headings of the Build from Scratch running now with an uploaded agenda (its record's
+ * `closing`); null otherwise. Set by prepareUploadedAgendaForBuild_(), cleared when the build is done (one execution).
+ */
+const uploadedAgendaBuildClosing_ = { numbers: null };
+
+/** buildSkeletonWithTdocTables(): the number of a closing heading ('aob' | 'close') of an uploaded agenda; '' otherwise. */
+function uploadedAgendaClosingNumber_(role) {
+  const numbers = uploadedAgendaBuildClosing_.numbers;
+  return numbers && numbers[role] ? String(numbers[role]) : '';
+}
+
+/**
  * Set by prepareUploadedAgendaForBuild_() for the Build from Scratch running now when it builds from the Portal agenda
  * while an uploaded selection is in effect; cleared when that build is done (one execution).
  */
@@ -34107,6 +34252,7 @@ function assertUploadedAgendaUsable_(context) {
  */
 function prepareUploadedAgendaForBuild_(cfg, reallocations) {
   uploadedAgendaPortalBuild_.on = false;
+  uploadedAgendaBuildClosing_.numbers = null;
   const identity = getMeetingIdentityConfig_();
   if (identity.MEETING_TYPE !== 'adhoc') return null;
   const state = uploadedAgendaState_(null);
@@ -34117,7 +34263,15 @@ function prepareUploadedAgendaForBuild_(cfg, reallocations) {
     return null;
   }
   if (!state.ok) assertUploadedAgendaUsable_(null);
-  const items = uploadedAgendaReportItems_(state.record.items.map(function (x) { return { number: x[0], title: x[1] }; }), state.record.selection);
+  const all = state.record.items.map(function (x) { return { number: x[0], title: x[1] }; });
+  // The closing numbers the owner applied, checked again: never a number another agenda item owns.
+  const plan = uploadedAgendaClosingPlan_(all, state.record.selection, state.record.closing);
+  const fits = plan.numbers && plan.numbers.aob === state.record.closing.aob && plan.numbers.close === state.record.closing.close;
+  if (!fits || plan.blocking.length) {
+    throw new Error('Cannot build report yet.\n\n• The numbers of the headings the build adds to the uploaded agenda do not fit (' + (uploadedAgendaClosingError_(plan) || 'they changed') + ').\n\nOpen 🗓 Sessions and Attendance › Agenda Source…, preview and apply the agenda again.');
+  }
+  uploadedAgendaBuildClosing_.numbers = { aob: state.record.closing.aob, close: state.record.closing.close };
+  const items = uploadedAgendaReportItems_(all, state.record.selection);
   const problems = findReallocationBuildProblems_(reallocations, null, items.map(function (it) { return it.number; }));
   if (problems.length) refuseBuildForReallocations_(problems);
   Logger.log('Agenda structure from the uploaded agenda ' + JSON.stringify((state.record.file || {}).name || '') + ': ' + items.length + ' items');
@@ -34186,11 +34340,28 @@ function uploadedAgendaPending_(context, record) {
     const store = getReportStateStore_(context);
     const effective = readUploadedAgendaEffectiveSelection_(store);
     if (effective.status === 'invalid') return 'invalid';
-    if (effective.status === 'ok') return JSON.stringify(effective.numbers) === JSON.stringify(record.selection) ? '' : 'pending';
-    return uploadedAgendaBuilt_(store) ? 'pending' : '';
+    if (effective.status !== 'ok') return uploadedAgendaBuilt_(store) ? 'pending' : '';
+    if (JSON.stringify(effective.numbers) !== JSON.stringify(record.selection)) return 'pending';
+    return uploadedAgendaChangeOf_(store, record).none ? '' : 'pending';
   } catch (e) {
     return '';
   }
+}
+
+/**
+ * What the next Build from Scratch with `record` changes against the agenda in use: the selected items against
+ * PARSED_AGENDA (added, removed, retitled, moved) and the closing numbers against those of the last build.
+ * { none, diff, closing (true: other numbers), built ({ aob, close } of the last build or null) }.
+ */
+function uploadedAgendaChangeOf_(store, record) {
+  const inUse = JSON.parse(store.getProperty('PARSED_AGENDA') || '[]').map(function (x) { return [String(x.number), String(x.title)]; });
+  const chosen = {};
+  record.selection.forEach(function (n) { chosen[n] = true; });
+  const diff = diffUploadedAgenda_(inUse, record.items.filter(function (x) { return chosen[x[0]]; }));
+  let built = null;
+  try { built = JSON.parse(store.getProperty(UPLOADED_AGENDA_BUILT_CLOSING_KEY_) || 'null'); } catch (e) { built = null; }
+  const closing = !built || built.aob !== record.closing.aob || built.close !== record.closing.close;
+  return { none: diff.none && !closing, diff: diff, closing: closing, built: built };
 }
 
 /** Whether the report has been built (it has a parsed agenda). */
@@ -34205,10 +34376,10 @@ function uploadedAgendaStatusLines_(context) {
   if (state.active && !state.ok) lines.push('\n🚩 UPLOADED AGENDA: ' + state.error + ' Builds and updates are refused until it is uploaded again.\n');
   const pending = state.active && state.ok ? uploadedAgendaPending_(context, state.record) : '';
   if (pending === 'invalid') lines.push('\n🚩 UPLOADED AGENDA: the agenda selection in effect cannot be read. Updates are refused; apply the agenda again and run Build from Scratch.\n');
-  else if (pending) lines.push('\nℹ UPLOADED AGENDA: the applied agenda takes effect at the next Build from Scratch; until then updates keep the agenda the report was built with.\n');
+  else if (pending) lines.push('\n⚠ UPLOADED AGENDA: an agenda change is pending. It takes effect at the next Build from Scratch, which replaces the whole document: minutes typed in it are removed. Save a copy of the report first (Agenda Source…). Until then updates keep the agenda the report was built with.\n');
   const inEffect = (function () { try { return uploadedAgendaInEffect_(getReportStateStore_(context)); } catch (e) { return false; } })();
   if (!state.active && inEffect) lines.push('\nℹ UPLOADED AGENDA: the Portal agenda is the source; the report keeps the uploaded agenda it was built with until the next Build from Scratch.\n');
-  if (inEffect && uploadedAgendaMarkerMissing_(context)) lines.push('\n⚠ UPLOADED AGENDA: the document mark that stops CENTRAL background updates is missing. Run Update Report Now to set it.\n');
+  if (inEffect && uploadedAgendaMarkerMissing_(context)) lines.push('\n⚠ UPLOADED AGENDA: the document mark is missing (a safeguard for a CENTRAL add-on with this release; the deployed CENTRAL does not read it). Run Update Report Now to set it.\n');
   const text = uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(context));
   if (text) lines.push('\n🚩 UPLOADED AGENDA: ' + text + '\n');
   return lines;
@@ -34217,13 +34388,19 @@ function uploadedAgendaStatusLines_(context) {
 /** Build from Scratch: the mark again (the body was cleared), and the TDocs outside the selection. The note ('' when nothing). */
 function finishUploadedAgendaBuild_() {
   uploadedAgendaPortalBuild_.on = false;
+  uploadedAgendaBuildClosing_.numbers = null;
   let note = '';
   // The selection this build used is now the one in effect (updates use it); a build from another source ends it.
   try {
     const store = getReportStateStore_(null);
     const state = uploadedAgendaState_(null);
-    if (state.active && state.ok) store.setProperty(UPLOADED_AGENDA_SELECTION_KEY_, JSON.stringify(state.record.selection));
-    else if (!state.active && store.getProperty(UPLOADED_AGENDA_SELECTION_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_SELECTION_KEY_);
+    if (state.active && state.ok) {
+      store.setProperty(UPLOADED_AGENDA_SELECTION_KEY_, JSON.stringify(state.record.selection));
+      store.setProperty(UPLOADED_AGENDA_BUILT_CLOSING_KEY_, JSON.stringify({ aob: state.record.closing.aob, close: state.record.closing.close }));
+    } else if (!state.active) {
+      if (store.getProperty(UPLOADED_AGENDA_SELECTION_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_SELECTION_KEY_);
+      if (store.getProperty(UPLOADED_AGENDA_BUILT_CLOSING_KEY_) !== null) store.deleteProperty(UPLOADED_AGENDA_BUILT_CLOSING_KEY_);
+    }
   } catch (e) {
     note += '\n\n⚠ Uploaded agenda: the agenda selection of this build could not be saved (' + e.message + '). Run Build from Scratch again before the next update.';
   }
@@ -34231,6 +34408,105 @@ function finishUploadedAgendaBuild_() {
   const text = uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(null));
   if (text) note += '\n\n🚩 ' + text;
   return note;
+}
+
+// ---------------------------------------------------------------- Build from Scratch changes the agenda (owner review D)
+
+/** The last copy of the report saved in Agenda Source… ({ at, name, url }) or null. Never throws. */
+function readUploadedAgendaBackup_(store) {
+  try {
+    const v = JSON.parse(String(store.getProperty(UPLOADED_AGENDA_BACKUP_KEY_) || 'null'));
+    if (!v || typeof v.at !== 'string' || typeof v.name !== 'string' || typeof v.url !== 'string') return null;
+    return { at: v.at, name: v.name, url: /^https:\/\/docs\.google\.com\//.test(v.url) ? v.url : '' };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * ReportCreator.js, the question before Build from Scratch: what the build does to the agenda of a built report
+ * ('' when it does not change it). The agenda it writes against the one in use (PARSED_AGENDA), what is lost, and
+ * whether a copy of the report was saved after the agenda was applied. Never throws.
+ */
+function uploadedAgendaBuildWarning_() {
+  try {
+    const store = getReportStateStore_(null);
+    if (!uploadedAgendaBuilt_(store) || getMeetingIdentityConfig_().MEETING_TYPE !== 'adhoc') return '';
+    const state = uploadedAgendaState_(null);
+    const list = function (a) { return a.slice(0, 12).join(', ') + (a.length > 12 ? ' and ' + (a.length - 12) + ' more' : ''); };
+    let what;
+    let since = '';
+    if (state.active && state.ok) {
+      const change = uploadedAgendaChangeOf_(store, state.record);
+      if (change.none) return '';
+      const diff = change.diff;
+      const closing = [state.record.closing.aob, state.record.closing.close].filter(Boolean);
+      what = 'this build writes the uploaded agenda "' + state.record.file.name + '" (' + state.record.selection.length + ' items) instead of the agenda the report has now:' +
+        (diff.added.length ? '\n• new headings: ' + list(diff.added) : '') +
+        (diff.removed.length ? '\n• headings that go, with their minutes and TDoc tables: ' + list(diff.removed) : '') +
+        (diff.retitled.length ? '\n• renamed: ' + list(diff.retitled.map(function (x) { return x.number; })) : '') +
+        (diff.moved.length ? '\n• in another order: ' + list(diff.moved) : '') +
+        (change.closing && closing.length ? '\n• the headings the build adds (Any other business, Close of the session): ' + closing.join(', ') : '');
+      since = String(state.record.appliedAt || '');
+    } else if (!state.active && uploadedAgendaInEffect_(store)) {
+      what = 'this build returns to the Portal agenda: the headings of the uploaded agenda the report has now are replaced by the Portal ones.';
+    } else {
+      return '';
+    }
+    const backup = readUploadedAgendaBackup_(store);
+    const when = backup ? backup.at.slice(0, 16).replace('T', ' ') + ' UTC' : '';
+    const copy = backup && since && backup.at >= since ? '✅ A copy of the report was saved at ' + when + ', after the agenda was applied: "' + backup.name + '".'
+      : backup && !since ? 'ℹ The last copy of the report was saved at ' + when + ': "' + backup.name + '". If minutes were typed since, answer No and save a new one (🗓 Sessions and Attendance › Agenda Source… › Save a copy of this report).'
+        : '❌ No copy of the report was saved after the agenda was applied. To keep the minutes, answer No and use 🗓 Sessions and Attendance › Agenda Source… › Save a copy of this report.';
+    return '⚠️ AGENDA CHANGE: ' + what + '\n\nMinutes typed under ANY heading are removed, also under the headings that stay.\n' + copy;
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
+ * Agenda Source…: a copy of the report document, in its folder, before Build from Scratch writes a new agenda
+ * (copy-first). The copy keeps the minutes as they are; it is not updated. { ok, error, name, url, message }.
+ */
+function saveReportCopyBeforeAgendaChange() {
+  assertNotTemplateMaster_();
+  const lock = LockService.getDocumentLock();
+  if (!lock.tryLock(30000)) return { ok: false, error: 'Another run holds the report; try again.' };
+  try {
+    const file = DriveApp.getFileById(currentReportDocument_().getId());
+    const at = new Date().toISOString();
+    const name = String(file.getName()).slice(0, 180) + ' (copy before agenda change ' + at.slice(0, 16).replace('T', ' ') + ' UTC)';
+    const parents = file.getParents();
+    const copy = parents.hasNext() ? file.makeCopy(name, parents.next()) : file.makeCopy(name);
+    const url = String(copy.getUrl());
+    getReportStateStore_(null).setProperty(UPLOADED_AGENDA_BACKUP_KEY_, JSON.stringify({ v: 1, at: at, name: name, url: url }));
+    Logger.log('Uploaded agenda: a copy of the report was saved before the agenda change');
+    return { ok: true, name: name, url: url, message: 'A copy of the report was saved in its folder: "' + name + '". It keeps the minutes as they are now; it is not updated (do not build or update it).' };
+  } catch (e) {
+    return { ok: false, error: 'The copy of the report could not be saved (' + e.message + '). Nothing was changed.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// ---------------------------------------------------------------- linked meetings: a TDoc mapped outside the report
+
+/**
+ * linkedSkippedSummary_() (issue #36): whether a TDoc of a linked meeting that was not placed although its item is mapped
+ * is still not placed -- its map names an item the report does not have (PARSED_AGENDA), e.g. one outside an uploaded
+ * agenda's selection. Such a TDoc vanished from the build note, Update Report Now and Report Status Summary, as if it
+ * had been mapped since. false when it is excluded now or its map names an item of the report (the next update places
+ * it). Never throws (true when the agenda cannot be read: it stays named).
+ */
+function linkedSkipStillOpen_(entry, map, context) {
+  if (!entry || entry.reason !== 'mapped item not in the report') return false;
+  const target = (map || {})[entry.item];
+  if (target === 'exclude') return false;
+  try {
+    return !JSON.parse(getReportStateStore_(context).getProperty('PARSED_AGENDA') || '[]').some(function (x) { return String(x.number) === String(target); });
+  } catch (e) {
+    return true;
+  }
 }
 
 // ---------------------------------------------------------------- CENTRAL (background) fails closed
@@ -34350,7 +34626,7 @@ function uploadedAgendaTdocChecks_(items, numbers, context) {
   } catch (e) { /* the linked-meetings dialog says why */ }
   const realloc = (function () { try { return getReallocationMap_(context); } catch (e) { return {}; } })();
   return sources.map(function (src) {
-    const out = { key: src.key, meetingId: src.meetingId, ok: false, error: '', tdocs: 0, placed: 0, outside: [], unknown: [], conflicts: [] };
+    const out = { key: src.key, meetingId: src.meetingId, ok: false, error: '', tdocs: 0, placed: 0, placedItems: [], outside: [], unknown: [], conflicts: [] };
     if (!src.url) { out.error = 'No TDoc list is configured.'; return out; }
     const workbook = readTdocListWorkbook_(src.url);
     if (!workbook.ok) { out.error = workbook.reason; return out; }
@@ -34358,7 +34634,9 @@ function uploadedAgendaTdocChecks_(items, numbers, context) {
     const header = (rows[0] || []).map(function (h) { return String(h === null || h === undefined ? '' : h).trim(); });
     const descCol = header.indexOf('Agenda item description');
     const itemCol = header.indexOf('Agenda item');
+    if (header.indexOf('TDoc') === -1 || itemCol === -1) { out.error = 'The TDoc list has no "TDoc" or "Agenda item" column, so its TDocs could not be checked.'; return out; }
     const description = {};
+    const placedItems = {};
     if (descCol !== -1 && itemCol !== -1) rows.slice(1).forEach(function (row) { const n = String(row[itemCol] || '').trim(); if (n && !(n in description)) description[n] = String(row[descCol] || '').trim(); });
     const allocations = computeEffectiveTdocAllocations_(rows, src.map ? {} : realloc);
     const outside = {};
@@ -34368,7 +34646,7 @@ function uploadedAgendaTdocChecks_(items, numbers, context) {
       out.tdocs++;
       let item = a.effective;
       if (src.map && Object.prototype.hasOwnProperty.call(src.map, item)) { if (src.map[item] === 'exclude') return; item = String(src.map[item]); }
-      if (selected[item]) { out.placed++; return; }
+      if (selected[item]) { out.placed++; placedItems[item] = true; return; }
       if (titleOf[item] !== undefined) outside[item] = (outside[item] || 0) + 1;
       else unknown[item] = (unknown[item] || 0) + 1;
     });
@@ -34377,6 +34655,7 @@ function uploadedAgendaTdocChecks_(items, numbers, context) {
         out.conflicts.push({ item: n, list: description[n].slice(0, 120), workbook: titleOf[n].slice(0, 120) });
       }
     });
+    out.placedItems = Object.keys(placedItems).sort(compareAgendaNumbers_);
     out.outside = Object.keys(outside).sort(compareAgendaNumbers_).map(function (k) { return { item: k, tdocs: outside[k] }; });
     out.unknown = Object.keys(unknown).sort(compareAgendaNumbers_).map(function (k) { return { item: k, tdocs: unknown[k] }; });
     out.ok = true;
@@ -34385,9 +34664,9 @@ function uploadedAgendaTdocChecks_(items, numbers, context) {
 }
 
 /** The token of a preview: what was read, what was chosen, and the agenda it would replace. */
-function uploadedAgendaToken_(file, sheet, numbers, store) {
+function uploadedAgendaToken_(file, sheet, numbers, store, closing) {
   const current = String(store.getProperty(UPLOADED_AGENDA_KEY_) || '');
-  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([file.sha256, sheet, numbers, current, String(store.getProperty(AGENDA_SOURCE_KEY_) || '')]), Utilities.Charset.UTF_8);
+  const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, JSON.stringify([file.sha256, sheet, numbers, current, String(store.getProperty(AGENDA_SOURCE_KEY_) || ''), closing || null]), Utilities.Charset.UTF_8);
   return digest.map(function (b) { return ('0' + ((b + 256) % 256).toString(16)).slice(-2); }).join('').slice(0, 24);
 }
 
@@ -34415,9 +34694,15 @@ function uploadedAgendaPreview_(request, store, context) {
     items: items.map(function (it) { return [it.number, it.title]; }), selection: chosen.numbers, appliedAt: new Date(0).toISOString() }).length;
   if (size > UPLOADED_AGENDA_MAX_STORED_CHARS_) { out.ok = false; out.error = 'The sheet is too large to be stored in the report (' + size + ' characters; at most ' + UPLOADED_AGENDA_MAX_STORED_CHARS_ + '). Remove rows that are not agenda items, or shorten the titles.'; return out; }
   out.numbers = chosen.numbers;
-  out.outline = uploadedAgendaOutline_(reportItems, false);
-  out.headingWarnings = uploadedAgendaHeadingWarnings_(out.outline, items, chosen.numbers);
+  // The numbers of the headings the build adds (owner review C): with r.closing, the ones the owner chose.
+  out.closing = uploadedAgendaClosingPlan_(items, chosen.numbers, r.closing);
+  if (out.closing.error) { out.ok = false; out.error = out.closing.error; return out; }
   out.checks = uploadedAgendaTdocChecks_(items, chosen.numbers, context);
+  // "Documents" under the opening item when a TDoc is filed there, as the build does.
+  const anchors = getAdministrativeAgendaAnchors_({ meeting: { type: 'adhoc' } }, reportItems, '');
+  const documents = out.checks.some(function (c) { return c.placedItems.some(function (n) { return isBeforeAdminBoundary_(n, anchors); }); });
+  out.outline = uploadedAgendaOutline_(reportItems, documents, out.closing.numbers || out.closing.natural);
+  out.headingWarnings = uploadedAgendaHeadingWarnings_(out.outline, items, chosen.numbers);
   const current = readUploadedAgenda_(store);
   const pairs = function (list, numbers) { const s = {}; numbers.forEach(function (n) { s[n] = true; }); return list.filter(function (x) { return s[x[0]]; }); };
   const afterPairs = pairs(items.map(function (it) { return [it.number, it.title]; }), chosen.numbers);
@@ -34431,7 +34716,7 @@ function uploadedAgendaPreview_(request, store, context) {
   const identity = getMeetingIdentityConfig_();
   out.portalAgendaTdoc = String(cfg.AGENDA_TDOC || '') || (isAdhocAgendaCsvUrlFor_(identity.AGENDA_CSV_URL, identity.FTP_BASE) ? 'agenda.csv' : '');
   out.unchecked = out.checks.filter(function (c) { return !c.ok; }).length;
-  out.token = uploadedAgendaToken_(wb.file, sheet.name, chosen.numbers, store);
+  out.token = uploadedAgendaToken_(wb.file, sheet.name, chosen.numbers, store, out.closing.numbers);
   return out;
 }
 
@@ -34459,7 +34744,10 @@ function uploadedAgendaData() {
     storedError: stored.status === 'invalid' ? stored.error : '',
     outside: uploadedAgendaOutsideText_(uploadedAgendaOutsideSummary_(null)),
     markMissing: source === 'uploaded' && uploadedAgendaMarkerMissing_(null),
-    pending: source === 'uploaded' && stored.status === 'ok' ? uploadedAgendaPending_(null, stored.record) : ''
+    pending: source === 'uploaded' && stored.status === 'ok' ? uploadedAgendaPending_(null, stored.record) : '',
+    portalPending: source !== 'uploaded' && uploadedAgendaInEffect_(store),
+    built: uploadedAgendaBuilt_(store),
+    backup: readUploadedAgendaBackup_(store)
   };
 }
 
@@ -34473,8 +34761,9 @@ function previewUploadedAgenda(request) {
 
 /**
  * Agenda Source…: store the selected agenda and make it the agenda source. Read again and checked here (never the
- * client's reading); the token of the preview must match. acks: { outside, diff, override, background } as the preview
- * requires. The document is not changed (Build from Scratch writes the headings).
+ * client's reading); the token of the preview must match. closing: the numbers chosen for the headings the build adds
+ * (when the natural ones belong to other items). acks: { outside, diff, override, unchecked, rebuild, background } as
+ * the preview requires. The document is not changed (Build from Scratch writes the headings).
  */
 function applyUploadedAgenda(request) {
   assertNotTemplateMaster_();
@@ -34489,13 +34778,16 @@ function applyUploadedAgenda(request) {
     if (!preview.ok) return { ok: false, error: preview.error };
     if (!preview.numbers) return { ok: false, error: 'Choose the sections and items first.' };
     if (r.token !== preview.token) return { ok: false, error: 'The workbook, the selection or the report changed since the preview: preview again.' };
+    const closingError = uploadedAgendaClosingError_(preview.closing);
+    if (closingError) return { ok: false, error: closingError };
     const acks = r.acks || {};
     const outside = preview.checks.reduce(function (n, c) { return n + c.outside.reduce(function (m, o) { return m + o.tdocs; }, 0) + c.unknown.reduce(function (m, o) { return m + o.tdocs; }, 0); }, 0);
     if (outside && acks.outside !== true) return { ok: false, error: 'Confirm that the ' + outside + ' TDoc(s) under items outside the selection are not placed in the report (they are named after each update).' };
     if (preview.diff && !preview.diff.none && preview.built && acks.diff !== true) return { ok: false, error: 'Approve the changes to the report\'s agenda (they take effect at the next Build from Scratch).' };
     if (preview.portalAgendaTdoc && acks.override !== true) return { ok: false, error: 'The Portal has the agenda ' + (preview.portalAgendaTdoc === 'agenda.csv' ? '(agenda.csv)' : 'TDoc ' + preview.portalAgendaTdoc) + '. Confirm that the uploaded agenda replaces it as the agenda of the report.' };
     if (preview.unchecked && acks.unchecked !== true) return { ok: false, error: preview.unchecked + ' TDoc list(s) could not be read, so their TDocs were not checked against the selection. Confirm to go on without that check.' };
-    if (acks.background !== true) return { ok: false, error: 'Confirm that this report is not updated by the CENTRAL add-on in the background, or that CENTRAL runs Code.js 2.32.0 or later.' };
+    if (preview.built && acks.rebuild !== true) return { ok: false, error: 'This report is built: the new agenda takes effect only at Build from Scratch, which replaces the whole document and removes the minutes typed in it. Confirm that you will save a copy of the report before Build from Scratch (Save a copy of this report) or that it has nothing to keep.' };
+    if (acks.background !== true) return { ok: false, error: 'Confirm that this report is not registered with the CENTRAL add-on. Registration is not supported for a report with an uploaded agenda: the deployed CENTRAL does not know uploaded agendas.' };
     const wb = uploadedAgendaWorkbookOf_(r, store);
     const sheet = wb.sheets.filter(function (s) { return s.name === preview.sheet; })[0];
     const now = new Date().toISOString();
@@ -34511,12 +34803,13 @@ function applyUploadedAgenda(request) {
     // The mark first: a report CENTRAL could not recognize is not created.
     if (!setUploadedAgendaMarker_(true, null)) return { ok: false, error: 'The document mark that stops CENTRAL background updates could not be set, so nothing was changed. Try again.' };
     const file = wb.stored ? Object.assign({}, wb.file) : { name: wb.file.name, bytes: wb.file.bytes, sha256: wb.file.sha256, sheet: preview.sheet, uploadedAt: now, driveFileId: driveFileId };
-    writeUploadedAgenda_(store, { v: 1, file: file, items: sheet.items.map(function (it) { return [it.number, it.title]; }), selection: preview.numbers, appliedAt: now });
+    writeUploadedAgenda_(store, { v: 1, file: file, items: sheet.items.map(function (it) { return [it.number, it.title]; }), selection: preview.numbers,
+      closing: { aob: preview.closing.numbers.aob, close: preview.closing.numbers.close }, appliedAt: now });
     if (readUploadedAgendaEffectiveSelection_(store).status === 'invalid') store.deleteProperty(UPLOADED_AGENDA_SELECTION_KEY_);
     store.setProperty(AGENDA_SOURCE_KEY_, 'uploaded');
     Logger.log('Uploaded agenda: ' + preview.numbers.length + ' items of ' + JSON.stringify(file.name) + ' (sha256 ' + file.sha256.slice(0, 12) + ') applied');
     return { ok: true, message: 'The uploaded agenda is the agenda source of this report (' + preview.numbers.length + ' agenda items). ' +
-      (preview.built ? 'It takes effect at the next Build from Scratch, which writes its headings; until then the report and its updates keep the agenda the report was built with.' : 'Build from Scratch writes its headings.') };
+      (preview.built ? 'It is PENDING: it takes effect only at the next Build from Scratch, which replaces the whole document (minutes typed in it are removed). Until then the report and its updates keep the agenda the report was built with.' : 'Build from Scratch writes its headings.') };
   } finally {
     lock.releaseLock();
   }
@@ -34532,10 +34825,9 @@ function useUploadedAgendaSource(on) {
   try {
     const store = getReportStateStore_(null);
     if (on) {
+      // The stored agenda again: through the preview and Apply (its numbers, TDocs and acknowledgements are checked again).
       if (readUploadedAgenda_(store).status !== 'ok') return { ok: false, error: 'No uploaded agenda is stored: upload one first.' };
-      if (!setUploadedAgendaMarker_(true, null)) return { ok: false, error: 'The document mark that stops CENTRAL background updates could not be set, so nothing was changed.' };
-      store.setProperty(AGENDA_SOURCE_KEY_, 'uploaded');
-      return { ok: true, message: 'The stored uploaded agenda is the agenda source again. Build from Scratch writes its headings.' };
+      return { ok: false, error: 'Use "Use or change the selection of the stored workbook": the preview checks it again, then Apply makes it the agenda source.' };
     }
     store.setProperty(AGENDA_SOURCE_KEY_, 'portal');
     if (!uploadedAgendaInEffect_(store)) {
@@ -34552,7 +34844,8 @@ function useUploadedAgendaSource(on) {
 function uploadedAgendaConfigStatus_() {
   try {
     const data = uploadedAgendaData();
-    if (data.source === 'uploaded' && data.stored) return 'Agenda source: uploaded agenda ' + data.stored.file.name + ' (' + data.stored.selected + ' items, section(s) ' + data.stored.sections.join(', ') + ').';
+    if (data.source === 'uploaded' && data.stored) return 'Agenda source: uploaded agenda ' + data.stored.file.name + ' (' + data.stored.selected + ' items, section(s) ' + data.stored.sections.join(', ') + ').' +
+      (data.pending === 'pending' ? ' PENDING: it takes effect at the next Build from Scratch, which replaces the whole document.' : '');
     if (data.source === 'uploaded') return 'Agenda source: uploaded agenda -- it cannot be read: ' + data.storedError;
     if (data.stored) return 'An uploaded agenda (' + data.stored.file.name + ') is stored but not used: the Portal agenda is the source.';
     return '';
@@ -34566,11 +34859,11 @@ function uploadedAgendaHtml_() {
   return '<!DOCTYPE html><html><head><base target="_top"><style>' +
     'body{font-family:Arial,sans-serif;font-size:13px;margin:12px}h3{margin:12px 0 6px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #ddd;padding:3px 6px;text-align:left;vertical-align:top}' +
     '.err{color:#b00020}.warn{color:#8a5a00}.note{color:#555}.ok{color:#1b5e20}.tree label{display:block}.d2{margin-left:22px}.d3{margin-left:44px}.d4{margin-left:66px}.admin{color:#555;font-style:italic}' +
-    '.H2{font-weight:bold}.H3{margin-left:16px}button{margin:4px 6px 4px 0}' +
+    '.H2{font-weight:bold}.H3{margin-left:16px}button{margin:4px 6px 4px 0}.box{border:2px solid #b00020;background:#fff5f5;padding:6px 10px;margin:8px 0}' +
     '</style></head><body><div id=state>Loading…</div><div id=work></div><div id=msg></div>' +
     '<script>' +
     'function esc(s){return String(s===null||s===undefined?"":s).replace(/[&<>"\']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;","\\"":"&quot;","\'":"&#39;"}[c];});}' +
-    'var data=null,file=null,read=null,pv=null;' +
+    'var data=null,file=null,read=null,pv=null,lastSel=null,closing=null;' +
     'function el(i){return document.getElementById(i);}' +
     'function msg(t,c){el("msg").innerHTML=t?"<p class="+(c||"note")+">"+esc(t)+"</p>":"";}' +
     'function fail(e){msg(e&&e.message||e,"err");}' +
@@ -34580,18 +34873,21 @@ function uploadedAgendaHtml_() {
     'h+="<p class=note>Portal: "+(d.portal.agendaTdoc?"agenda TDoc "+esc(d.portal.agendaTdoc):(d.portal.agendaCsv?"validated agenda.csv":"no agenda found"))+"</p>";' +
     'if(d.stored)h+="<p class=note>Stored workbook: "+esc(d.stored.file.name)+" (sheet "+esc(d.stored.file.sheet)+", sha256 "+esc(String(d.stored.file.sha256).slice(0,12))+"…, "+d.stored.selected+" items, section(s) "+esc(d.stored.sections.join(", "))+")</p>";' +
     'if(d.storedError)h+="<p class=err>"+esc(d.storedError)+"</p>";' +
-    'if(d.pending==="pending")h+="<p class=warn>The applied agenda takes effect at the next Build from Scratch; until then updates keep the agenda the report was built with.</p>";else if(d.pending==="invalid")h+="<p class=err>The agenda selection in effect cannot be read: apply the agenda again and run Build from Scratch.</p>";' +
-    'if(d.markMissing)h+="<p class=err>The document mark that stops background updates by the CENTRAL add-on is missing. Run Update Report Now to set it.</p>";' +
+    'if(d.pending==="pending"||d.portalPending)h+="<div class=box><b>⚠ Agenda change pending.</b> "+(d.portalPending?"The Portal agenda is chosen, but":"The applied agenda is")+" not in the report yet: it takes effect only at Build from Scratch. That build replaces the whole document: minutes and anything typed by hand are removed, under every heading. It keeps the Document Reallocations table and, when sessions are configured, the imported attendance and the opening details of the sessions. Until then updates keep the agenda the report was built with: they never renumber or remove a heading. Save a copy of the report first.</div>";else if(d.pending==="invalid")h+="<p class=err>The agenda selection in effect cannot be read: apply the agenda again and run Build from Scratch.</p>";' +
+    'if(d.built){var bu=d.backup;h+="<p>"+(bu?"Last copy of the report: "+(bu.url?"<a href=\'"+esc(bu.url)+"\' target=_blank>"+esc(bu.name)+"</a>":esc(bu.name))+" ("+esc(String(bu.at).slice(0,16).replace("T"," "))+" UTC). ":"No copy of the report was saved yet. ")+"<button onclick=\'saveCopy()\'>Save a copy of this report</button><br><span class=note>Copy-first: the copy keeps the minutes as they are now, so they can be copied back after Build from Scratch. It is not updated.</span></p>";}' +
+    'if(d.markMissing)h+="<p class=err>The document mark is missing (a safeguard for a CENTRAL add-on with this release; the deployed CENTRAL does not read it). Run Update Report Now to set it.</p>";' +
     'if(d.outside)h+="<p class=err>"+esc(d.outside)+"</p>";' +
     'h+="<p><label>Excel agenda (.xlsx, columns A number, B title): <input type=file id=file accept=\'.xlsx\'></label> <button onclick=\'readFile()\'>Read the workbook</button>";' +
-    'if(d.stored)h+=" <button onclick=\'readStored()\'>Change the selection of the stored workbook</button>";' +
-    'h+="</p>";if(d.source==="uploaded")h+="<p><button onclick=\'source(false)\'>Use the Portal agenda again</button></p>";else if(d.stored&&!d.storedError)h+="<p><button onclick=\'source(true)\'>Use the stored uploaded agenda again</button></p>";' +
+    'if(d.stored&&!d.storedError)h+=" <button onclick=\'readStored()\'>Use or change the selection of the stored workbook</button>";' +
+    'h+="</p>";if(d.source==="uploaded")h+="<p><button onclick=\'source(false)\'>Use the Portal agenda again</button></p>";' +
     'el("state").innerHTML=h;}' +
     'function toBase64(buffer){var bytes=new Uint8Array(buffer);var b="";for(var i=0;i<bytes.length;i+=8192)b+=String.fromCharCode.apply(null,bytes.subarray(i,i+8192));return btoa(b);}' +
     'function readFile(){var f=el("file").files&&el("file").files[0];if(!f){msg("Choose a file first.","err");return;}if(f.size>' + UPLOADED_AGENDA_MAX_BYTES_ + '){msg("The file is larger than 2 MB.","err");return;}msg("Reading…");var rd=new FileReader();rd.onerror=function(){fail("The file could not be read.");};' +
     'rd.onload=function(){file={base64:toBase64(rd.result),fileName:f.name};preview(null);};rd.readAsArrayBuffer(f);}' +
     'function readStored(){file={useStored:true};preview(null);}' +
-    'function req(sel){var r={selection:sel,sheet:(!file.useStored&&el("sheet"))?el("sheet").value:null};for(var k in file)r[k]=file[k];return r;}' +
+    'function req(sel){var r={selection:sel,sheet:(!file.useStored&&el("sheet"))?el("sheet").value:null};if(sel&&closing)r.closing=closing;for(var k in file)r[k]=file[k];return r;}' +
+    'function saveCopy(){msg("Saving a copy of the report…");google.script.run.withSuccessHandler(function(x){msg(x.ok?x.message:x.error,x.ok?"ok":"err");load();}).withFailureHandler(fail).saveReportCopyBeforeAgendaChange();}' +
+    'function renumber(){var c={};["aob","close"].forEach(function(k){if(el("num_"+k))c[k]=el("num_"+k).value;});closing=c;preview(lastSel);}' +
     'function preview(sel){msg("Reading…");google.script.run.withSuccessHandler(function(p){if(!p.ok){msg(p.error,"err");if(!sel)el("work").innerHTML="";return;}msg("");if(!sel){read=p;tree(p);}else{pv=p;result(p);}}).withFailureHandler(fail).previewUploadedAgenda(req(sel));}' +
     'function tree(p){var h="<h3>Sections and items of "+esc(p.file.name)+"</h3>";' +
     'if(p.sheets.length>1)h+="<p>Sheet: <select id=sheet onchange=\'preview(null)\'>"+p.sheets.map(function(s){return "<option"+(s.name===p.sheet?" selected":"")+">"+esc(s.name)+"</option>";}).join("")+"</select></p>";' +
@@ -34602,22 +34898,25 @@ function uploadedAgendaHtml_() {
     'function rootChanged(cb){var r=cb.getAttribute("data-r");Array.prototype.forEach.call(document.querySelectorAll("input.item"),function(x){if(x.getAttribute("data-r")===r)x.checked=cb.checked;});}' +
     'function doPreview(){var items=[];Array.prototype.forEach.call(document.querySelectorAll("input.item"),function(x){if(x.checked)items.push(x.getAttribute("data-n"));});' +
     'var roots=[];Array.prototype.forEach.call(document.querySelectorAll("input.root"),function(x){if(!x.checked)return;if(x.getAttribute("data-n"))items.push(x.getAttribute("data-n"));else if(!Array.prototype.some.call(document.querySelectorAll("input.item"),function(y){return y.getAttribute("data-r")===x.getAttribute("data-r")&&y.checked;}))roots.push(x.getAttribute("data-r"));});' +
-    'preview({roots:roots,items:items,exclude:[]});}' +
-    'function result(p){var h="<h3>The report agenda (headings of the next Build from Scratch)</h3><table><tr><th>Heading</th><th>Style</th></tr>"+p.outline.map(function(o){return "<tr class="+(o.admin?"admin":"")+"><td class="+(o.style==="HEADING2"?"H2":"H3")+">"+esc(o.text)+"</td><td>"+(o.style==="HEADING2"?"Heading 2":"Heading 3")+(o.admin?" (added by the build)":"")+"</td></tr>";}).join("")+"</table>";' +
+    'closing=null;lastSel={roots:roots,items:items,exclude:[]};preview(lastSel);}' +
+    'function result(p){var cl=p.closing,closingRow=function(o){return !cl.numbers&&o.admin&&/ (Any other business|Close of the session)$/.test(o.text);};var h="<h3>The report agenda (headings of the next Build from Scratch)</h3><table><tr><th>Heading</th><th>Style</th></tr>"+p.outline.map(function(o){return "<tr class="+(o.admin?"admin":"")+"><td class="+(o.style==="HEADING2"?"H2":"H3")+">"+esc(o.text)+"</td><td>"+(o.style==="HEADING2"?"Heading 2":"Heading 3")+(o.admin?" (added by the build)":"")+(closingRow(o)?" <b class=err>⛔ number taken</b>":"")+"</td></tr>";}).join("")+"</table>";' +
+    'cl.blocking.forEach(function(w){h+="<p class=err>⛔ "+esc(w)+"</p>";});' +
+    'if(cl.clashes.length||cl.chosen){var roles=["aob","close"].filter(function(k){return cl.natural[k];});h+="<div class=box><b>Numbers of the headings the build adds.</b> "+cl.clashes.map(esc).join(" ")+(cl.chosen?" Numbers chosen: "+roles.map(function(k){return esc(cl.numbers[k]);}).join(", ")+".":"")+"<br>A heading of the report must not take the number of another agenda item. Either select "+(cl.suggest.length?cl.suggest.map(function(x){return esc(x.number+" "+x.title);}).join(" or "):"more items")+", or give them free numbers: "+roles.map(function(k){return esc(k==="aob"?"Any other business":"Close of the session")+" <input id=num_"+k+" size=8 value=\'"+esc((cl.numbers||cl.alternative||{})[k]||"")+"\'>";}).join(" ")+" <button onclick=\'renumber()\'>Preview with these numbers</button></div>";}' +
     '(p.headingWarnings||[]).forEach(function(w){h+="<p class=warn>⚠ "+esc(w)+"</p>";});' +
     'h+="<p class=note>Other sections of the report (Session administration, Attendance) do not depend on the agenda and are not shown. \\"Documents\\" is added under the opening item only when TDocs are filed there.</p>";' +
     'var outside=0;h+="<h3>TDoc lists of the report</h3><table><tr><th>Meeting</th><th>TDocs</th><th>In the selection</th><th>Not in the report</th><th>Titles that differ</th></tr>";' +
     'p.checks.forEach(function(c){var o=c.outside.concat(c.unknown);o.forEach(function(x){outside+=x.tdocs;});h+="<tr><td>"+esc(c.key)+" "+esc(c.meetingId)+"</td>"+(c.ok?"<td>"+c.tdocs+"</td><td>"+c.placed+"</td><td"+(o.length?" class=err":"")+">"+(o.length?c.outside.map(function(x){return esc(x.item)+" ("+x.tdocs+")";}).concat(c.unknown.map(function(x){return esc(x.item)+" ("+x.tdocs+", not in the workbook)";})).join(", "):"none")+"</td><td"+(c.conflicts.length?" class=warn":"")+">"+(c.conflicts.length?c.conflicts.map(function(x){return esc(x.item)+": list \\""+esc(x.list)+"\\", workbook \\""+esc(x.workbook)+"\\"";}).join("<br>"):"none")+"</td>":"<td colspan=4 class=err>"+esc(c.error)+"</td>")+"</tr>";});h+="</table>";' +
     'if(p.diff&&!p.diff.none){h+="<h3>Changes to the agenda in use</h3><ul>"+(p.diff.added.length?"<li>added: "+esc(p.diff.added.join(", "))+"</li>":"")+(p.diff.removed.length?"<li class=err>removed: "+esc(p.diff.removed.join(", "))+"</li>":"")+p.diff.retitled.map(function(x){return "<li class=warn>"+esc(x.number)+" retitled: \\""+esc(x.from)+"\\" → \\""+esc(x.to)+"\\"</li>";}).join("")+(p.diff.moved.length?"<li class=warn>order changed: "+esc(p.diff.moved.join(", "))+"</li>":"")+"</ul><p class=note>Nothing in the report changes now. The next Build from Scratch writes the new headings; until then the report and its updates keep the agenda it was built with.</p>";}' +
-    'h+="<h3>Apply</h3>";if(outside)h+="<p><label><input type=checkbox id=ackOutside> "+outside+" TDoc(s) under items outside the selection are not placed in the report (they are named after each update).</label></p>";' +
+    'h+="<h3>Apply</h3>";if(cl.blocking.length||!cl.numbers){h+="<p class=err>Apply is not possible yet: "+(cl.blocking.length?"select the items named above.":"choose the numbers of the headings the build adds (above), or select more items.")+"</p>";el("result").innerHTML=h;return;}if(outside)h+="<p><label><input type=checkbox id=ackOutside> "+outside+" TDoc(s) under items outside the selection are not placed in the report (they are named after each update).</label></p>";' +
     'if(p.diff&&!p.diff.none&&p.built)h+="<p><label><input type=checkbox id=ackDiff> I approve these changes to the report\'s agenda.</label></p>";' +
     'if(p.portalAgendaTdoc)h+="<p><label><input type=checkbox id=ackOverride> The uploaded agenda replaces the Portal agenda "+esc(p.portalAgendaTdoc)+" as the agenda of this report (override).</label></p>";' +
     'if(p.unchecked)h+="<p><label><input type=checkbox id=ackUnchecked> "+p.unchecked+" TDoc list(s) could not be read: go on without checking them.</label></p>";' +
-    'h+="<p><label><input type=checkbox id=ackBackground> This report is not updated by the CENTRAL add-on in the background, or CENTRAL runs Code.js 2.32.0 or later.</label></p>";' +
+    'if(p.built)h+="<div class=box><label><input type=checkbox id=ackRebuild> I understand: this agenda takes effect only at Build from Scratch, which replaces the whole document and removes the minutes typed in it. I will save a copy of the report (Save a copy of this report, above) after this Apply and before Build from Scratch, or it has nothing to keep.</label></div>";' +
+    'h+="<p><label><input type=checkbox id=ackBackground> CENTRAL: registering this report with the CENTRAL add-on is <b>not supported</b>. The deployed CENTRAL does not know uploaded agendas and would update the report as if it had none. This report is not registered with CENTRAL, and I will not register it: its own automatic updates (🔄 Automatic Updates…) keep it up to date.</label></p>";' +
     'if(!p.stored)h+="<p><label><input type=checkbox id=keepCopy checked> Keep a private copy of the workbook in my Drive (provenance).</label></p>";' +
     'h+="<button onclick=\'apply()\'>Use this agenda</button>";el("result").innerHTML=h;}' +
     'function ck(i){return !!(el(i)&&el(i).checked);}' +
-    'function apply(){var r=req(pv?{items:pv.numbers}:null);r.token=pv.token;r.acks={outside:ck("ackOutside"),diff:ck("ackDiff"),override:ck("ackOverride"),unchecked:ck("ackUnchecked"),background:ck("ackBackground")};r.keepCopy=ck("keepCopy");msg("Saving…");' +
+    'function apply(){var r=req(pv?{items:pv.numbers}:null);r.token=pv.token;if(closing)r.closing=closing;r.acks={outside:ck("ackOutside"),diff:ck("ackDiff"),override:ck("ackOverride"),unchecked:ck("ackUnchecked"),rebuild:ck("ackRebuild"),background:ck("ackBackground")};r.keepCopy=ck("keepCopy");msg("Saving…");' +
     'google.script.run.withSuccessHandler(function(x){if(!x.ok){msg(x.error,"err");return;}el("work").innerHTML="";msg(x.message,"ok");load();}).withFailureHandler(fail).applyUploadedAgenda(r);}' +
     'function source(on){google.script.run.withSuccessHandler(function(x){msg(x.ok?x.message:x.error,x.ok?"ok":"err");load();}).withFailureHandler(fail).useUploadedAgendaSource(on);}' +
     'load();' +
@@ -35044,7 +35343,9 @@ function linkedSkippedSummary_(context) {
     const maps = {};
     readLinkedMeetings_(context).sources.forEach(function (x) { maps[x.key] = x.agendaMap || {}; });
     const stored = (prov.skipped || []).filter(function (x) { return x && x.reason !== 'excluded'; });
-    const list = stored.filter(function (x) { return !Object.prototype.hasOwnProperty.call(maps[x.source] || {}, x.item); })
+    // Issue #38: a TDoc mapped to an item the report does not have (e.g. outside an uploaded agenda's selection) stays
+    // listed until its map names an item of the report or excludes it (ISSUE 38 section).
+    const list = stored.filter(function (x) { return !Object.prototype.hasOwnProperty.call(maps[x.source] || {}, x.item) || linkedSkipStillOpen_(x, maps[x.source], context); })
       .map(function (x) { return { tdoc: x.tdoc, source: x.source, item: x.item, reason: x.reason }; });
     const total = Math.max(list.length, (typeof prov.skippedTotal === 'number' ? prov.skippedTotal : stored.length) - (stored.length - list.length));
     return { list: list, total: total };
@@ -35061,7 +35362,7 @@ function linkedSkippedForStatus_(context) {
 /** Report Status Summary: the warning lines, first. [] when nothing is missing. */
 function linkedSkippedStatusLines_(context) {
   const mark = linkedMeetingsMarkerMissing_(context)
-    ? ['\n⚠ LINKED MEETINGS: the document mark that stops CENTRAL background updates is missing. Run Update Report Now to set it.\n'] : [];
+    ? ['\n⚠ LINKED MEETINGS: the document mark is missing (a safeguard for a CENTRAL add-on with this release; the deployed CENTRAL does not read it). Run Update Report Now to set it.\n'] : [];
   const summary = linkedSkippedSummary_(context);
   const skipped = summary.list;
   if (!summary.total) return mark;
@@ -35346,8 +35647,9 @@ function acceptLinkedMeeting(meetingId, token, decisions) {
     const known = [LINKED_PRIMARY_KEY_].concat(config.sources.map(function (s) { return s.key; }));
     const settled = linkedAcceptDecisions_(preview, decisions, known);
     if (!settled.ok) return { ok: false, error: settled.error };
-    // A CENTRAL add-on older than 2.32.0 does not know the mark: the owner confirms the report is not updated by it.
-    if (!decisions || decisions.background !== 'confirmed') return { ok: false, error: 'Confirm that this report is not updated by the CENTRAL add-on in the background, or that CENTRAL runs Code.js 2.32.0 or later.' };
+    // Issue #38 owner review: registering a linked report with the CENTRAL add-on is not supported -- the deployed
+    // CENTRAL does not know the mark. The owner confirms the report is not registered.
+    if (!decisions || decisions.background !== 'confirmed') return { ok: false, error: 'Confirm that this report is not registered with the CENTRAL add-on. Registration is not supported for a report with linked meetings: the deployed CENTRAL does not know linked meetings.' };
     const record = preview.record;
     record.agendaMap = settled.agendaMap;
     record.linkedAt = new Date().toISOString();
@@ -35571,10 +35873,10 @@ function linkedMeetingsHtml_() {
     'function show(d){data=d;var h="";if(!d.adhoc)h+="<p class=err>This is not an ad-hoc report: linked meetings are not available.</p>";if(d.error)h+="<p class=err>"+esc(d.error)+"</p>";' +
     'h+="<table><tr><th>Source</th><th>Meeting</th><th>Identity</th><th>Drafts</th><th>TDocs</th><th></th></tr>";' +
     'h+="<tr><td>primary</td><td>"+esc(d.primary.meetingId)+"</td><td>"+(d.primary.agendaTdoc?"agenda "+esc(d.primary.agendaTdoc):(d.primary.anchor?"anchor "+esc(d.primary.anchor):"<span class=err>none yet</span>"))+"</td><td></td><td>"+(d.provenance.counts.primary||0)+"</td><td></td></tr>";' +
-    'if(d.markMissing){h+="<p class=err>The document mark that stops background updates by the CENTRAL add-on is missing. Run Update Report Now to set it.</p>";}' +
+    'if(d.markMissing){h+="<p class=err>The document mark is missing (a safeguard for a CENTRAL add-on with this release; the deployed CENTRAL does not read it). Run Update Report Now to set it.</p>";}' +
     'if(d.skipped&&d.skipped.length){var g={};d.skipped.forEach(function(x){var k=x.source+"|"+x.item;(g[k]=g[k]||[]).push(x.tdoc);});h="<div style=\'border:2px solid #b00020;padding:6px;margin-bottom:8px\'><b class=err>"+(d.skippedTotal||d.skipped.length)+" TDoc(s) of linked meetings are NOT in the report</b> (their agenda item is not in it). Place them under an agenda item of the report, or exclude them:<table><tr><th>Meeting</th><th>Item</th><th>TDocs</th><th>Place under</th></tr>"+Object.keys(g).map(function(k){var p=k.split("|");return "<tr><td>"+esc(p[0])+"</td><td>"+esc(p[1])+"</td><td>"+g[k].map(esc).join(", ")+"</td><td><select data-m=\'"+esc(k)+"\'><option value=\'\'>choose…</option><option value=exclude>exclude</option>"+d.reportItems.map(function(i){return "<option>"+esc(i)+"</option>";}).join("")+"</select></td></tr>";}).join("")+"</table><button onclick=\'saveMap()\'>Save</button></div>"+h;}' +
     'd.sources.forEach(function(s){h+="<tr><td>"+esc(s.key)+"</td><td>"+esc(s.meetingId)+" "+esc(s.name)+"<br><span class=note>"+esc(s.startDate||"")+" – "+esc(s.endDate||"")+"</span></td><td>"+(s.agendaTdoc?"agenda "+esc(s.agendaTdoc):"anchor "+esc(s.anchor))+"</td><td>"+(s.revisionsUrl?esc(s.revisionsUrl):"<span class=note>not set</span>")+"</td><td>"+s.tdocs+"</td><td><button onclick=\\"removeSrc(\'"+esc(s.key)+"\')\\">Remove</button></td></tr>";});' +
-    'h+="</table><p class=note>The CENTRAL add-on (Code.js 2.32.0 or later) refuses background updates of a report with linked meetings and changes nothing: use the report\'s own automatic updates.</p>";' +
+    'h+="</table><p class=note>Registering a report with linked meetings with the CENTRAL add-on is <b>not supported</b>: the deployed CENTRAL does not know linked meetings and would read one TDoc list only. Use the report\'s own automatic updates. (A CENTRAL with this release refuses such a report by its document mark: a safeguard, not a guarantee.)</p>";' +
     'h+="<p><button onclick=\'checkLists()\'>Check the lists now</button> <span id=chk></span></p>";' +
     'h+="<p class=note>Last update: "+esc(d.provenance.at||"never")+(d.provenance.skipped?"; "+d.provenance.skipped+" TDoc(s) not placed (agenda item not in the report; see the log)":"")+"</p>";' +
     'if(d.sources.length&&d.sessions.length){h+="<section><b>Sessions</b> (automatic assignment only; manual ones stay)<table><tr><th>Session</th><th>Meeting</th></tr>";' +
@@ -35594,7 +35896,7 @@ function linkedMeetingsHtml_() {
     'p.warnings.forEach(function(w){h+="<p class=err>"+esc(w)+"</p>";});if(p.incomplete){el.innerHTML=h;return;}' +
     'if(p.duplicates.length){h+="<b>TDocs already in the report</b><table><tr><th>TDoc</th><th>Belongs to</th></tr>";p.duplicates.forEach(function(d){h+="<tr><td>"+esc(d.tdoc)+"</td><td><select data-d=\'"+esc(d.tdoc)+"\'><option value=\'\'>choose…</option><option value=\'"+esc(d.now)+"\'>"+esc(d.now)+" (where it is now)</option><option value=\'"+esc(r.key)+"\'>"+esc(r.key)+" (new)</option></select></td></tr>";});h+="</table>";}' +
     'if(p.unmapped.length){h+="<b>Agenda items the report does not have</b> (no heading is created)<table><tr><th>Item</th><th>TDocs</th><th>Place under</th></tr>";p.unmapped.forEach(function(u){h+="<tr><td>"+esc(u.item)+"</td><td>"+u.tdocs+"</td><td><select data-a=\'"+esc(u.item)+"\'><option value=\'\'>choose…</option><option value=exclude>exclude</option>"+p.reportItems.map(function(i){return "<option>"+esc(i)+"</option>";}).join("")+"</select></td></tr>";});h+="</table>";}' +
-    'h+="<p><label><input type=checkbox id=bg> This report is not updated by the CENTRAL add-on in the background, or CENTRAL runs Code.js 2.32.0 or later (which refuses linked reports).</label></p><button onclick=\'accept()\'>Link this meeting</button>";el.innerHTML=h;}' +
+    'h+="<p><label><input type=checkbox id=bg> This report is not registered with the CENTRAL add-on, and I will not register it: registration is not supported for a report with linked meetings.</label></p><button onclick=\'accept()\'>Link this meeting</button>";el.innerHTML=h;}' +
     'function accept(){var dec={duplicates:{},agendaMap:{}};document.querySelectorAll("select[data-d]").forEach(function(s){dec.duplicates[s.getAttribute("data-d")]=s.value;});document.querySelectorAll("select[data-a]").forEach(function(s){dec.agendaMap[s.getAttribute("data-a")]=s.value;});dec.background=document.getElementById("bg").checked?"confirmed":"";' +
     'google.script.run.withSuccessHandler(function(r){alert(r.ok?r.message:r.error);if(r.ok){document.getElementById("preview").innerHTML="";load();}}).withFailureHandler(fail).acceptLinkedMeeting(pv.record.meetingId,pv.token,dec);}' +
     'load();' +

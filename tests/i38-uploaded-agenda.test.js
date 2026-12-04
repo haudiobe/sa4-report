@@ -30,6 +30,7 @@ const { templateReport } = require('./helpers/template-report.js');
 const { configurableReport } = require('./helpers/config-dialog.js');
 const { makeBlob, unzip } = require('./helpers/fake-zip.js');
 const { xlsx, POST_MEETING_ROWS } = require('./helpers/fake-xlsx.js');
+const { makeFakeDrive } = require('./helpers/fake-drive-files.js');
 const { codeWithoutIssue38, creatorWithoutIssue38, I38_SECTION_START, I38_SECTION_FUNCTIONS, I38_CHANGED_FUNCTIONS, I38_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
@@ -109,14 +110,23 @@ function report(lists, options) {
     return fetch(url, opt);
   };
   r.preview = (request) => r.exec(() => r.s.previewUploadedAgenda(request));
-  /** Preview, then apply with the preview's token. acks: true for every acknowledgement unless given. */
+  /**
+   * Preview, then apply with the preview's token. acks: true for every acknowledgement unless given. closing: the numbers
+   * of the headings the build adds; by default the preview's alternative when the natural ones belong to other items
+   * (null: none chosen, as a user who did not choose).
+   */
   r.apply = (selection, extra) => {
     const e = extra || {};
     const request = Object.assign({ base64: e.base64 || WORKBOOK, fileName: 'Synthetic post meeting agenda.xlsx', selection: selection }, e.request || {});
     if (e.useStored) { delete request.base64; request.useStored = true; }
-    const pv = r.preview(request);
+    if (e.closing) request.closing = e.closing;
+    let pv = r.preview(request);
+    if (pv.ok && e.closing === undefined && !pv.closing.numbers && pv.closing.alternative) {
+      request.closing = pv.closing.alternative;
+      pv = r.preview(request);
+    }
     if (!pv.ok) return { ok: false, error: 'preview: ' + pv.error, preview: pv };
-    const acks = Object.assign({ outside: true, diff: true, override: true, background: true }, e.acks || {});
+    const acks = Object.assign({ outside: true, diff: true, override: true, unchecked: false, rebuild: true, background: true }, e.acks || {});
     const out = r.exec(() => r.s.applyUploadedAgenda(Object.assign({}, request, { token: e.token || pv.token, acks: acks, keepCopy: !!e.keepCopy })));
     out.preview = pv;
     return out;
@@ -248,8 +258,10 @@ console.log('D. The preview shows the headings Build from Scratch writes');
   [true, true, ['5.1.1', '5.1.2', '5.1.5', '5.1.5.1', '5.1.5.2', '5.1.5.3', '5.1.5.4']]);
   check('a complete section: no numbering conflict', six.headingWarnings, []);
   const child = r.preview({ base64: WORKBOOK, fileName: 'x.xlsx', selection: { items: ['5.5.8'] } });
-  check('one child item: the closing headings the build adds take 5.5.9, which the workbook gives to another item -- named', [child.headingWarnings.length,
-    /Two headings get the number 5\.5\.9/.test(child.headingWarnings.join('|')), /in the workbook 5\.5\.9 is "6G key issue 9" \(not selected\)/.test(child.headingWarnings.join('|'))], [3, true, true]);
+  check('one child item (owner review C): the natural closing numbers 5.5.9/5.5.10 belong to other workbook items -- named, no numbers until the owner chooses',
+    [child.closing.numbers, child.closing.clashes, child.closing.alternative, child.closing.suggest, child.headingWarnings],
+    [null, ['Any other business would be 5.5.9, but 5.5.9 is "5.5.9 6G key issue 9" in the workbook (not selected).', 'Close of the session would be 5.5.10, but 5.5.10 is "5.5.10 6G key issue 10" in the workbook (not selected).'],
+      { aob: '5.7', close: '5.8' }, [{ number: '5.6', title: 'Close of the session' }], []]);
   const both = r.preview({ base64: WORKBOOK, fileName: 'x.xlsx', selection: { roots: ['1', '5'] } });
   check('Audio and 6G: the opening administration is written once (named)', [both.headingWarnings.length, /once, as 1\.1\.1/.test(both.headingWarnings[0])], [1, true]);
 }
@@ -330,7 +342,8 @@ console.log('G. Override of a Portal agenda; back to the Portal');
   check('back to the Portal agenda: the workbook stays stored; the mark stays until Build from Scratch (the report keeps the uploaded agenda until then)', [r.exec(() => r.s.useUploadedAgendaSource(false)).ok, r.marks(), r.docProps.getProperty('AGENDA_SOURCE'), !!r.docProps.getProperty('UPLOADED_AGENDA')], [true, ['SA4_UPLOADED_AGENDA'], 'portal', true]);
   r.build();
   check('... Build from Scratch: the Portal agenda again; the mark and the selection in effect end', [headings(r).slice(0, 3), r.marks(), r.docProps.getProperty('UPLOADED_AGENDA_SELECTION')], [portalHeads.slice(0, 3), [], null]);
-  check('the stored agenda again (no new upload): the mark first', [r.exec(() => r.s.useUploadedAgendaSource(true)).ok, r.marks(), r.docProps.getProperty('AGENDA_SOURCE')], [true, ['SA4_UPLOADED_AGENDA'], 'uploaded']);
+  check('the stored agenda again: not by a switch (owner review: it is checked again) ...', [/preview checks it again/.test(r.exec(() => r.s.useUploadedAgendaSource(true)).error), r.marks(), r.docProps.getProperty('AGENDA_SOURCE')], [true, [], 'portal']);
+  check('... but through the preview and Apply of the stored workbook: the mark first', [r.apply({ roots: ['1'] }, { useStored: true }).ok, r.marks(), r.docProps.getProperty('AGENDA_SOURCE')], [true, ['SA4_UPLOADED_AGENDA'], 'uploaded']);
 }
 
 // ---------------------------------------------------------------- H
@@ -475,7 +488,7 @@ console.log('K. CENTRAL fails closed');
   m.build();
   const carrier = m.doc.getNamedRanges('SA4_UPLOADED_AGENDA')[0].el;
   m.body._children.splice(m.body._children.indexOf(carrier), 1);
-  check('the paragraph of the mark deleted: Report Status Summary says so', /mark that stops CENTRAL background updates is missing/.test(m.exec(() => m.s.uploadedAgendaStatusLines_(null)).join('')), true);
+  check('the paragraph of the mark deleted: Report Status Summary says so', /UPLOADED AGENDA: the document mark is missing \(a safeguard/.test(m.exec(() => m.s.uploadedAgendaStatusLines_(null)).join('')), true);
   check('... the next own update sets it again', [m.update().success, m.marks()], [true, ['SA4_UPLOADED_AGENDA']]);
   m.docProps.setProperty('AGENDA_SOURCE', 'portal');
   m.docProps.deleteProperty('UPLOADED_AGENDA_SELECTION');
@@ -488,7 +501,7 @@ console.log('L. Storage');
   const r = report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
   const emoji = '\uD83C\uDFB5';
   const items = []; for (let i = 1; i <= 120; i++) items.push(['1.' + i, 'Item ' + emoji.repeat(i % 7 + 1) + ' x'.repeat(i % 13)]);
-  const rec = { v: 1, file: { name: 'n.xlsx', sha256: 'a'.repeat(64), sheet: 'Feuil1' }, items: items, selection: items.map((x) => x[0]), appliedAt: 'now' };
+  const rec = { v: 1, file: { name: 'n.xlsx', sha256: 'a'.repeat(64), sheet: 'Feuil1' }, items: items, selection: items.map((x) => x[0]), closing: { aob: '1.121', close: '1.122' }, appliedAt: 'now' };
   r.exec(() => r.s.writeUploadedAgenda_(r.docProps, rec));
   const chunks = Object.keys(r.docProps._store).filter((k) => /^UPLOADED_AGENDA_1_/.test(k)).map((k) => r.docProps._store[k]);
   check('several chunks; none ends in half a character', [chunks.length > 1, chunks.every((c) => { const x = c.charCodeAt(c.length - 1); return !(x >= 0xD800 && x <= 0xDBFF); })], [true, true]);
@@ -625,6 +638,251 @@ console.log('N. Independent review: the selection takes effect at the build; fai
   check('Configure Meeting of a main meeting: no Agenda Source link', /openUploadedAgenda/.test(mainDialog.dialogs[mainDialog.dialogs.length - 1].html), false);
 }
 
+// ---------------------------------------------------------------- O
+console.log('O. Owner review of PR #39: numbers the build adds; Build from Scratch and minutes; CENTRAL; switching; 3GPP data; linked maps');
+{
+  const STYLE = { HEADING2: 'H2', HEADING3: 'H3' };
+  const builtHeadings = (r) => r.body._children.filter((c) => c.getType() !== 'TABLE' && c.getHeading && c.getHeading() !== 'NORMAL').map((c) => [c.getText(), c.getHeading()]);
+  const previewed = (applied) => applied.preview.outline.map((h) => [h.text, STYLE[h.style]]);
+  const WB_NUMBERS = POST_MEETING_ROWS().map((x) => String(x[0])).filter((n) => /^\d+(\.\d+)*$/.test(n));
+  /** Heading numbers of the built report that a workbook item owns although it is not selected ([] is right). */
+  const foreign = (r) => { const sel = JSON.parse(r.docProps.getProperty('UPLOADED_AGENDA_SELECTION') || '[]'); return builtHeadings(r).map((h) => h[0].split(' ')[0]).filter((n) => WB_NUMBERS.indexOf(n) !== -1 && sel.indexOf(n) === -1); };
+  const fresh = (options) => report({ [PRIMARY_ID]: AUDIO_LIST() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA, options || {}));
+
+  // C. 5.5.8 alone: refused until numbers are chosen; the proposed free numbers; the build writes what the preview showed.
+  const a = fresh();
+  const refused = a.apply({ items: ['5.5.8'] }, { closing: null });
+  check('C: 5.5.8 alone, no numbers chosen -- Apply refused, naming the workbook items that own 5.5.9/5.5.10 and the remedies; nothing stored, no mark',
+    [refused.ok, /5\.5\.9 is "5\.5\.9 6G key issue 9" in the workbook \(not selected\)/.test(refused.error), /Select 5\.6 "Close of the session", or choose free numbers \(e\.g\. 5\.7 and 5\.8\)/.test(refused.error), a.docProps.getProperty('UPLOADED_AGENDA'), a.marks()],
+    [false, true, true, null, []]);
+  check('... the preview marks the two headings and offers the free numbers', [refused.preview.closing.numbers, refused.preview.outline.slice(-2).map((h) => h.text), refused.preview.closing.alternative],
+    [null, ['5.5.9 Any other business', '5.5.10 Close of the session'], { aob: '5.7', close: '5.8' }]);
+  const applied = a.apply({ items: ['5.5.8'] });
+  const built = a.build();
+  check('... with the free numbers 5.7/5.8: applied and built; every heading is the preview\'s, style for style', [applied.ok, built.ok, JSON.stringify(builtHeadings(a)) === JSON.stringify(previewed(applied))], [true, true, true]);
+  check('... the report ends with 5.7 Any other business and 5.8 Close of the session (Heading 2); 5.5.8 keeps its TDoc', [builtHeadings(a).slice(-2), a.outline().indexOf('S4aA260221') > a.outline().indexOf('# 5.5.8 6G key issue 8')],
+    [[['5.7 Any other business', 'H2'], ['5.8 Close of the session', 'H2']], true]);
+  check('... no heading takes the number of a workbook item that is not selected; the record keeps the numbers', [foreign(a), JSON.parse(a.exec(() => JSON.stringify(a.s.readUploadedAgenda_(a.docProps).record.closing)))], [[], { aob: '5.7', close: '5.8' }]);
+  const before = JSON.stringify(builtHeadings(a));
+  check('... an update keeps them: nothing renumbered or added', [a.update().success, JSON.stringify(builtHeadings(a)) === before], [true, true]);
+  const own = fresh();
+  const ownApplied = own.apply({ items: ['5.5.8'] }, { closing: { aob: '5.20', close: '5.21' } });
+  own.build();
+  check('C: numbers the owner types (5.20, 5.21): applied and written by the build', [ownApplied.ok, builtHeadings(own).slice(-2).map((h) => h[0])], [true, ['5.20 Any other business', '5.21 Close of the session']]);
+  const tryNumbers = (closing) => { const x = fresh(); const res = x.apply({ items: ['5.5.8'] }, { closing: closing }); return [res.ok ? 'applied' : res.error.replace(/^preview: /, ''), x.docProps.getProperty('UPLOADED_AGENDA')]; };
+  check('C: numbers that are taken, before the selection, out of order, or not numbers -- refused, nothing stored', [
+    tryNumbers({ aob: '5.5.9', close: '5.8' }), tryNumbers({ aob: '5.3', close: '5.8' }), tryNumbers({ aob: '5.0.1', close: '5.8' }), tryNumbers({ aob: '5.4.1', close: '5.8' }),
+    tryNumbers({ aob: '5.8', close: '5.7' }), tryNumbers({ aob: '5.7', close: '5.7' }), tryNumbers({ aob: 'x', close: '5.8' }), tryNumbers({ aob: '5.7' })], [
+    ['"Any other business" cannot be 5.5.9: 5.5.9 is "5.5.9 6G key issue 9" in the workbook (not selected).', null],
+    ['"Any other business" cannot be 5.3: 5.3 is "5.3 6G media study overview" in the workbook (not selected).', null],
+    ['"Any other business" cannot be 5.0.1: 5.0.1 is "5.0.1 Opening of the session" in the report.', null],
+    ['"Any other business" cannot be 5.4.1: it must come after the last selected item (5.5.8).', null],
+    ['"Close of the session" must come after "Any other business".', null], ['"Close of the session" must come after "Any other business".', null],
+    ['Give "Any other business" a number such as 5.7.', null], ['Give "Close of the session" a number such as 5.8.', null]]);
+  const tk = fresh();
+  const tokenPv = tk.preview({ base64: WORKBOOK, fileName: 'x.xlsx', selection: { items: ['5.5.8'] }, closing: { aob: '5.7', close: '5.8' } });
+  const swapped = tk.exec(() => tk.s.applyUploadedAgenda({ base64: WORKBOOK, fileName: 'x.xlsx', selection: { items: ['5.5.8'] }, closing: { aob: '5.20', close: '5.21' }, token: tokenPv.token, acks: { outside: true, background: true } }));
+  check('C: the token covers the numbers: numbers other than the previewed ones are refused', [swapped.ok, /changed since the preview/.test(swapped.error)], [false, true]);
+  // Mixed SWG subsets and other single items: real builds, compared with the preview; never a number of an unselected item.
+  [['Audio 1.7 and 6G 5.5.8', { items: ['1.7', '5.5.8'] }, { aob: '5.7', close: '5.8' }], ['Video 3.4 and the RTC section (which has its closing item)', { roots: ['4'], items: ['3.4'] }, { aob: null, close: null }],
+    ['the Audio section and 6G 5.5.8', { roots: ['1'], items: ['5.5.8'] }, { aob: null, close: null }], ['MBS 2.3 and 6G 5.5.14 (free natural numbers)', { items: ['2.3', '5.5.14'] }, { aob: '5.5.15', close: '5.5.16' }],
+    ['Video 3.2 alone', { items: ['3.2'] }, { aob: '3.7', close: '3.8' }], ['6G without its closing item (AOB and Close no longer share one number)', { roots: ['5'], exclude: ['5.6'] }, { aob: '5.5.15', close: '5.5.16' }]].forEach(([name, selection, numbers]) => {
+    const r = fresh();
+    const ap = r.apply(selection);
+    const bt = r.build();
+    check('C: ' + name + ' -- applied, built as previewed, closing numbers ' + JSON.stringify(numbers) + ', no number of an unselected workbook item',
+      [ap.ok, bt.ok, JSON.stringify(builtHeadings(r)) === JSON.stringify(previewed(ap)), ap.preview.closing.numbers, foreign(r)], [true, true, true, numbers, []]);
+  });
+  // A heading of the administration on a workbook number: no alternative -- blocked until that item is selected.
+  const ADMIN_ROWS = [['5.0', '6G SWG meeting'], ['5.0.1', 'Welcome'], ['5.5', '6G key issues'], ['5.5.7', 'KI 7'], ['5.5.8', 'KI 8'], ['5.6', 'Close of the session']];
+  const adm = fresh();
+  const blocked = adm.apply({ items: ['5.5.8'] }, { base64: B64({ sheets: [{ name: 'Feuil1', rows: ADMIN_ROWS }] }) });
+  check('C: the build would write "5.0.1 Opening of the session" where the workbook has 5.0.1 "Welcome": Apply refused, naming it', [blocked.ok, blocked.error, adm.docProps.getProperty('UPLOADED_AGENDA')],
+    [false, 'The build adds "5.0.1 Opening of the session", but 5.0.1 is "Welcome" in the workbook. Select 5.0.1 too: the build then numbers its administration after it.', null]);
+  const admOk = adm.apply({ items: ['5.0.1', '5.5.8'] }, { base64: B64({ sheets: [{ name: 'Feuil1', rows: ADMIN_ROWS }] }) });
+  const admBuilt = adm.build();
+  check('... with 5.0.1 selected: the administration follows it (5.0.2), built as previewed', [admOk.ok, admBuilt.ok, JSON.stringify(builtHeadings(adm)) === JSON.stringify(previewed(admOk)), builtHeadings(adm).map((h) => h[0]).filter((h) => /Opening of the session/.test(h))],
+    [true, true, true, ['5.0.2 Opening of the session']]);
+  // Stored numbers that no longer fit (a tampered record) or are missing: the build is refused before the document changes.
+  const tampered = fresh();
+  tampered.apply({ items: ['5.5.8'] });
+  tampered.build();
+  const tamperedDoc = snapshot(tampered.body);
+  const record = JSON.parse(tampered.exec(() => JSON.stringify(tampered.s.readUploadedAgenda_(tampered.docProps).record)));
+  record.closing = { aob: '5.5.9', close: '5.5.10' };
+  tampered.exec(() => tampered.s.writeUploadedAgenda_(tampered.docProps, record));
+  const tb = tampered.build();
+  check('C: stored numbers that belong to other items: Build from Scratch refused, the document as it was', [tb.ok, /do not fit .*5\.5\.9 is "5\.5\.9 6G key issue 9"/.test(tb.error || tb.message), snapshot(tampered.body) === tamperedDoc], [false, true, true]);
+  delete record.closing;
+  tampered.exec(() => tampered.s.writeUploadedAgenda_(tampered.docProps, record));
+  const tu = tampered.update();
+  check('... a record without its numbers cannot be read: the update is refused too, nothing changed', [/cannot be read \(closing numbers\)/.test(tampered.exec(() => tampered.s.uploadedAgendaState_(null)).error), tu.success, snapshot(tampered.body) === tamperedDoc], [true, false, true]);
+
+  // D. Build from Scratch: pending agenda, minutes, the warning, copy-first.
+  const m = fresh({ drive: makeFakeDrive() });
+  const copies = [];
+  let copyFails = false;
+  m.s.DriveApp.getFileById = (id) => {
+    if (id !== 'REPORTdoc000000000000000000000000000000000') throw new Error('File not found: ' + id);
+    return { getName: () => 'SA4 report (synthetic)', getParents: () => { let n = 1; return { hasNext: () => n-- > 0, next: () => ({ folder: 'reports' }) }; },
+      makeCopy: (name, folder) => { if (copyFails) throw new Error('Drive quota'); copies.push([name, !!folder]); return { getUrl: () => 'https://docs.google.com/document/d/COPY' + copies.length + '/edit' }; } };
+  };
+  let asked = '';
+  const ui = { alert: (title, text) => { asked = text; return 'NO'; }, ButtonSet: { YES_NO: 'YES_NO' }, Button: { YES: 'YES', NO: 'NO' } };
+  const question = () => { m.exec(() => m.s.confirmTemplateBuildFromScratch_(ui)); return asked; };
+  m.apply({ roots: ['1'] });
+  m.build();
+  check('D: built, nothing pending: the Build from Scratch question is as before (no agenda warning)', /^This replaces the content of this document/.test(question()), true);
+  const at17 = m.body._children.findIndex((c) => c.getText && c.getText() === '1.7 Audio liaison statements');
+  m.body.insertParagraph(at17 + 1, 'MINUTES: the group agreed the liaison reply.');
+  const heads = headings(m);
+  const noAck = m.apply({ roots: ['1', '3'] }, { acks: { rebuild: false } });
+  check('D: a new agenda for a built report: Apply needs the explicit acknowledgement that Build from Scratch replaces the minutes', [noAck.ok, /Build from Scratch, which replaces the whole document and removes the minutes typed in it/.test(noAck.error)], [false, true]);
+  const pending = m.apply({ roots: ['1', '3'] });
+  check('... with it: applied, the message says PENDING and what the build will do', [pending.ok, /It is PENDING: it takes effect only at the next Build from Scratch, which replaces the whole document/.test(pending.message)], [true, true]);
+  check('... Report Status Summary, the dialog and Configure Meeting show the pending change', [/agenda change is pending.*Save a copy of the report first/.test(m.exec(() => m.s.uploadedAgendaStatusLines_(null)).join('')),
+    m.exec(() => m.s.uploadedAgendaData()).pending, /PENDING: it takes effect at the next Build from Scratch/.test(m.exec(() => m.s.uploadedAgendaConfigStatus_()))], [true, 'pending', true]);
+  const mu = m.update();
+  check('D: Update Report Now with the change pending: no heading renumbered, added or removed, the minutes kept', [mu.success, JSON.stringify(headings(m)) === JSON.stringify(heads),
+    m.body._children.some((c) => c.getText && c.getText() === 'MINUTES: the group agreed the liaison reply.')], [true, true, true]);
+  const warned = question();
+  check('D: the Build from Scratch question starts with the agenda change: new headings, minutes removed everywhere, no copy saved', [/^⚠️ AGENDA CHANGE: this build writes the uploaded agenda "Synthetic post meeting agenda\.xlsx" \(16 items\)/.test(warned),
+    /new headings: 3\.0, 3\.1, 3\.2, 3\.3, 3\.4, 3\.5, 3\.6/.test(warned), /Minutes typed under ANY heading are removed/.test(warned), /❌ No copy of the report was saved after the agenda was applied/.test(warned), /This replaces the content of this document/.test(warned)],
+    [true, true, true, true, true]);
+  const saved = m.exec(() => m.s.saveReportCopyBeforeAgendaChange());
+  check('D: Save a copy of this report: a copy in the report\'s folder, recorded', [saved.ok, copies.length, copies[0][1], /^SA4 report \(synthetic\) \(copy before agenda change \d{4}-\d\d-\d\d \d\d:\d\d UTC\)$/.test(saved.name), m.exec(() => m.s.uploadedAgendaData()).backup.url],
+    [true, 1, true, true, 'https://docs.google.com/document/d/COPY1/edit']);
+  check('... the question names the copy', /✅ A copy of the report was saved at .*"SA4 report \(synthetic\) \(copy before agenda change/.test(question()), true);
+  m.docProps.setProperty('UPLOADED_AGENDA_BACKUP', JSON.stringify({ v: 1, at: '2000-01-01T00:00:00.000Z', name: 'old copy', url: 'https://docs.google.com/document/d/OLD/edit' }));
+  check('... a copy older than the agenda change does not count', /❌ No copy/.test(question()), true);
+  m.docProps.setProperty('UPLOADED_AGENDA_BACKUP', JSON.stringify({ v: 1, at: '2999-01-01T00:00:00.000Z', name: 'x', url: 'javascript:alert(1)' }));
+  check('... a stored link that is not a Google Docs link is never shown as a link', m.exec(() => m.s.uploadedAgendaData()).backup.url, '');
+  copyFails = true;
+  const failedCopy = m.exec(() => m.s.saveReportCopyBeforeAgendaChange());
+  check('... a copy that cannot be saved: the reason, nothing changed', [failedCopy.ok, failedCopy.error, JSON.parse(m.docProps.getProperty('UPLOADED_AGENDA_BACKUP')).name], [false, 'The copy of the report could not be saved (Drive quota). Nothing was changed.', 'x']);
+  const mb = m.build();
+  check('D: Build from Scratch then writes the new agenda; nothing is pending and the question has no warning any more', [mb.ok, headings(m).indexOf('3.4 Video topic C') !== -1 || headings(m).some((h) => /^3\.4 /.test(h)), m.exec(() => m.s.uploadedAgendaData()).pending, /^This replaces/.test(question())], [true, true, '', true]);
+  m.exec(() => m.s.useUploadedAgendaSource(false));
+  check('D: switched to the Portal agenda while the uploaded one is in effect: the question warns that the build returns to the Portal agenda', /⚠️ AGENDA CHANGE: this build returns to the Portal agenda/.test(question()), true);
+  check('... the dialog shows it as pending', m.exec(() => m.s.uploadedAgendaData()).portalPending, true);
+  // The scripts of the two dialogs parse (the page is built from strings).
+  const scriptOf = (html) => html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
+  const parses = (html) => { try { new Function(scriptOf(html)); return true; } catch (e) { return e.message; } };
+  check('D/A: the Agenda Source and Linked Meetings pages are valid scripts', [parses(m.exec(() => m.s.uploadedAgendaHtml_())), parses(m.exec(() => m.s.linkedMeetingsHtml_()))], [true, true]);
+
+  // A. CENTRAL: registration is not supported (the deployed CENTRAL does not know linked or uploaded-agenda reports).
+  const page = m.exec(() => m.s.uploadedAgendaHtml_());
+  const linkedPage = m.exec(() => m.s.linkedMeetingsHtml_());
+  check('A: the dialogs say that registering with CENTRAL is not supported; nothing promises a "2.32.0 or later" CENTRAL any more',
+    [/registering this report with the CENTRAL add-on is <b>not supported<\/b>/.test(page), /Registering a report with linked meetings with the CENTRAL add-on is <b>not supported<\/b>/.test(linkedPage), /registration is not supported for a report with linked meetings/.test(linkedPage), /2\.32\.0 or later/.test(CODE)],
+    [true, true, true, false]);
+  const noCentral = fresh().apply({ roots: ['1'] }, { acks: { background: false } });
+  check('... Apply without the confirmation: refused, saying registration is not supported', noCentral.error, 'Confirm that this report is not registered with the CENTRAL add-on. Registration is not supported for a report with an uploaded agenda: the deployed CENTRAL does not know uploaded agendas.');
+
+  // 4. Switching Portal <-> uploaded with builds and updates in between.
+  const sw = report({ [PRIMARY_ID]: Object.assign(AUDIO_LIST(), { agenda: 'S4aA260090' }) });
+  const portalHeads = headings(sw);
+  const state = () => [sw.docProps.getProperty('AGENDA_SOURCE'), sw.marks(), JSON.parse(sw.docProps.getProperty('UPLOADED_AGENDA_SELECTION') || 'null')];
+  sw.apply({ items: ['1.7', '5.5.8'] });
+  const step1 = [sw.update().success, JSON.stringify(headings(sw)) === JSON.stringify(portalHeads)].concat(state());
+  sw.build();
+  const uploadedHeads = headings(sw);
+  const step2 = [uploadedHeads[0], uploadedHeads.slice(-2)].concat(state());
+  sw.exec(() => sw.s.useUploadedAgendaSource(false));
+  const step3 = [sw.update().success, JSON.stringify(headings(sw)) === JSON.stringify(uploadedHeads)].concat(state());
+  sw.build();
+  sw.update(); // as report() made the first one: built, then updated
+  const step4 = [JSON.stringify(headings(sw)) === JSON.stringify(portalHeads)].concat(state());
+  const again = sw.apply({ items: ['1.7', '5.5.8'] }, { useStored: true });
+  sw.build();
+  const step5 = [again.ok, JSON.stringify(headings(sw)) === JSON.stringify(uploadedHeads)].concat(state());
+  check('4: Portal -> uploaded (pending; the update keeps the Portal headings) -> built -> Portal (the update keeps the uploaded headings) -> built -> uploaded again',
+    [step1, step2, step3, step4, step5], [
+      [true, true, 'uploaded', ['SA4_UPLOADED_AGENDA'], null],
+      ['1.0 Audio SWG meeting', ['5.7 Any other business', '5.8 Close of the session'], 'uploaded', ['SA4_UPLOADED_AGENDA'], ['1.0', '1.7', '5.0', '5.5', '5.5.8']],
+      [true, true, 'portal', ['SA4_UPLOADED_AGENDA'], ['1.0', '1.7', '5.0', '5.5', '5.5.8']],
+      [true, 'portal', [], null],
+      [true, true, 'uploaded', ['SA4_UPLOADED_AGENDA'], ['1.0', '1.7', '5.0', '5.5', '5.5.8']]]);
+
+  // 4. Missing or malformed 3GPP data.
+  const down = fresh();
+  down.apply({ roots: ['1'] });
+  down.build();
+  const downDoc = snapshot(down.body);
+  const fetch = down.s.UrlFetchApp.fetch;
+  down.s.UrlFetchApp.fetch = (url, opt) => (/GenerateDocumentList/.test(url) ? { getResponseCode: () => 503, getContentText: () => 'Service Unavailable', getBlob: () => null, getContent: () => [] } : fetch(url, opt));
+  const du = down.update();
+  const db = down.build();
+  down.s.UrlFetchApp.fetch = fetch;
+  check('4: the Portal TDoc list cannot be read (HTTP 503): update and Build from Scratch refused with the reason, the document as it was',
+    [du.success, /Could not download TDOC list: HTTP 503/.test(du.error), db.ok, /HTTP 503/.test(db.error || db.message), snapshot(down.body) === downDoc], [false, true, false, true, true]);
+  const odd = report({ [PRIMARY_ID]: { tdocs: [t('S4aA260218', '1.7'), t('S4aA260240', 'TBD'), t('S4aA260241', ' 1.7 '), t('S4aA260243', '1.7.'), t('S4aA260244', '5.5.8')], agenda: null } }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+  const oddApplied = odd.apply({ roots: ['1'] });
+  const oddBuilt = odd.build();
+  check('4: malformed agenda items in the list ("TBD", "1.7.", " 1.7 "): the padded one placed, the others named in the preview and the build, never a heading',
+    [oddApplied.preview.checks[0].unknown, oddBuilt.ok, odd.order(), /TBD \(1\), 1\.7\. \(1\), 5\.5\.8 \(1\)/.test(buildNote(oddBuilt)), headings(odd).filter((h) => /^(TBD|1\.7\.) /.test(h))],
+    [[{ item: 'TBD', tdocs: 1 }, { item: '1.7.', tdocs: 1 }], true, ['S4aA260218', 'S4aA260241'], true, []]);
+  const cols = fresh();
+  cols.s.readTdocListWorkbook_ = () => ({ ok: true, values: [['TDoc', 'Title'], ['S4aA260218', 'x']], reason: '' });
+  const colsPv = cols.apply({ roots: ['1'] });
+  check('4: a list without its "Agenda item" column: not checked (never "0 outside"), Apply needs the explicit acknowledgement', [colsPv.preview.checks[0].error, colsPv.preview.unchecked, colsPv.ok],
+    ['The TDoc list has no "TDoc" or "Agenda item" column, so its TDocs could not be checked.', 1, false]);
+
+  // 4. Linked source mapping: a linked TDoc mapped to an item outside the selection stays named (it vanished before).
+  const linkedRecord = { key: 'L1', meetingId: LINKED_ID, name: 'Synthetic AHG call (continued)', startDate: '2027-01-12', endDate: '2027-01-12',
+    tdocListUrl: LIST_URL(LINKED_ID), agendaTdoc: '', anchor: { tdoc: 'S4aA270001', acceptedAt: '2027-01-12T10:00:00Z' }, ftpBase: '', revisionsUrl: '', agendaMap: { '1.12': '3.3', '5.5.8': '1.7' } };
+  const lk = report({ [PRIMARY_ID]: { tdocs: [t('S4aA260218', '1.7')], agenda: 'S4aA260090' }, [LINKED_ID]: { tdocs: [t('S4aA270001', '1.3'), t('S4aA270003', '5.5.8'), t('S4aA270004', '1.12')], agenda: null } }, { noBuild: true });
+  lk.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, sources: [linkedRecord], sessionSources: {} }));
+  const lkApplied = lk.apply({ roots: ['1'] });
+  const lkBuilt = lk.build();
+  check('4: linked map 5.5.8 -> 1.7 (in the selection) and 1.12 -> 3.3 (outside): the preview counts each; the build places S4aA270003 under 1.7 and not S4aA270004',
+    [lkApplied.preview.checks[1].placedItems, lkApplied.preview.checks[1].outside, lkBuilt.ok, lk.outline().indexOf('S4aA270003') > lk.outline().indexOf('# 1.7 Audio liaison statements'), lk.order().indexOf('S4aA270004')],
+    [['1.3', '1.7'], [{ item: '3.3', tdocs: 1 }], true, true, -1]);
+  const lkU = lk.update();
+  check('... the TDoc mapped outside the report is named by the build, Update Report Now and Report Status Summary (it was silent)',
+    [/S4aA270004 \(L1, 1\.12\)/.test(buildNote(lkBuilt)), (lkU.linkedSkipped || []).map((x) => x.tdoc), /S4aA270004 \(L1, agenda item 1\.12\)/.test(lk.exec(() => lk.s.linkedSkippedStatusLines_(null)).join('\n'))], [true, ['S4aA270004'], true]);
+  linkedRecord.agendaMap['1.12'] = 'exclude';
+  lk.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, sources: [linkedRecord], sessionSources: {} }));
+  check('... excluded on purpose: no longer named', lk.exec(() => lk.s.linkedSkippedStatusLines_(null)).join(''), '');
+  linkedRecord.agendaMap['1.12'] = '1.6';
+  lk.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, sources: [linkedRecord], sessionSources: {} }));
+  check('... mapped to an item of the report: not named, and the next update places it under 1.6', [lk.exec(() => lk.s.linkedSkippedStatusLines_(null)).join(''), lk.update().success,
+    lk.outline().indexOf('S4aA270004') > lk.outline().indexOf('# 1.6 Audio topic D') && lk.outline().indexOf('S4aA270004') < lk.outline().indexOf('# 1.7 Audio liaison statements')], ['', true, true]);
+
+  // Third independent review.
+  // 1. "Document Reallocations" (opening item + 3) is reserved: a workbook item there blocks, and no typed number may take it.
+  const REALLOC_ROWS = [['5.0', '6G SWG meeting'], ['5.0.3', 'Approval of the agenda'], ['5.5', '6G key issues'], ['5.5.8', 'KI 8'], ['5.6', 'Close of the session']];
+  const ra = fresh().apply({ items: ['5.5.8'] }, { base64: B64({ sheets: [{ name: 'Feuil1', rows: REALLOC_ROWS }] }) });
+  check('R1: the build writes "5.0.3 Document Reallocations" when the report has a reallocation, but the workbook has 5.0.3: Apply refused', [ra.ok, /"5\.0\.3 Document Reallocations" when the report has a reallocation, but 5\.0\.3 is "Approval of the agenda"/.test(ra.error)], [false, true]);
+  check('... a typed closing number on the reallocation heading is refused', tryNumbers({ aob: '5.0.3', close: '5.21' })[0], '"Any other business" cannot be 5.0.3: 5.0.3 is "5.0.3 Document Reallocations" in the report.');
+  // 3. Numbers compare as numbers; no leading zeros.
+  check('R3: 5.06 is 5.6 (a workbook item); a leading zero is refused', [tryNumbers({ aob: '5.06', close: '5.07' })[0], tryNumbers({ aob: '5.07', close: '5.08' })[0]],
+    ['Give "Any other business" a number such as 5.7.', 'Give "Any other business" a number such as 5.7.']);
+  // 4. A natural number the report cannot store is a clash, not a record that cannot be read.
+  const big = fresh().preview({ base64: B64({ sheets: [{ name: 'Feuil1', rows: [['7.0', 'X'], ['7.999', 'Last']] }] }), fileName: 'x.xlsx', selection: { roots: ['7'] } });
+  check('R4: after 7.999 the natural 7.1000 cannot be stored: a choice is needed (7.1000 is never stored)', [big.closing.numbers, /7\.1000, a number the report cannot use/.test(big.closing.clashes[0])], [null, true]);
+  // 5. An agenda numbered 1, 2, 3: the closing item after the selection is suggested.
+  const flat = fresh().preview({ base64: B64({ sheets: [{ name: 'Feuil1', rows: [['1', 'Audio'], ['2', 'Video'], ['3', 'Close of the meeting']] }] }), fileName: 'x.xlsx', selection: { items: ['1'] } });
+  check('R5: agendas numbered 1, 2, 3: "3 Close of the meeting" suggested', flat.closing.suggest, [{ number: '3', title: 'Close of the meeting' }]);
+  // 2. A pending retitle or other closing numbers (the same selected numbers) shows as pending.
+  const rt = fresh();
+  rt.apply({ roots: ['1'] });
+  rt.build();
+  check('R2: built: nothing pending', rt.exec(() => rt.s.uploadedAgendaData()).pending, '');
+  const renamed = POST_MEETING_ROWS().map((x) => (x[0] === '1.3' ? ['1.3', 'Audio topic A (renamed)'] : x));
+  rt.apply({ roots: ['1'] }, { base64: B64({ sheets: [{ name: 'Feuil1', rows: renamed }] }) });
+  check('... the same numbers with 1.3 retitled: pending in the dialog, the status and Configure Meeting; the question names it',
+    [rt.exec(() => rt.s.uploadedAgendaData()).pending, /agenda change is pending/.test(rt.exec(() => rt.s.uploadedAgendaStatusLines_(null)).join('')), /PENDING/.test(rt.exec(() => rt.s.uploadedAgendaConfigStatus_())), /renamed: 1\.3/.test(rt.exec(() => rt.s.uploadedAgendaBuildWarning_()))],
+    ['pending', true, true, true]);
+  const cn = fresh();
+  cn.apply({ items: ['5.5.8'] });
+  cn.build();
+  cn.apply({ items: ['5.5.8'] }, { useStored: true, closing: { aob: '5.20', close: '5.21' } });
+  check('... the same selection with other closing numbers: pending, and the question names the new numbers', [cn.exec(() => cn.s.uploadedAgendaData()).pending, /headings the build adds .*: 5\.20, 5\.21/.test(cn.exec(() => cn.s.uploadedAgendaBuildWarning_()))], ['pending', true]);
+  cn.build();
+  check('... built: they are written, nothing pending', [builtHeadings(cn).slice(-2).map((h) => h[0]), cn.exec(() => cn.s.uploadedAgendaData()).pending], [['5.20 Any other business', '5.21 Close of the session'], '']);
+}
+
 // ---------------------------------------------------------------- M
 console.log('M. What changed');
 {
@@ -633,8 +891,21 @@ console.log('M. What changed');
   const declared = [...section.matchAll(/^function ([A-Za-z0-9_$]+)\(/gm)].map((x) => x[1]);
   check('the section: these functions, nothing else', declared, I38_SECTION_FUNCTIONS);
   check('the section has no year, TDoc prefix or meeting ID in its code (nothing inferred from them)', section.split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).filter((l) => /\b20(2|3)\d\b|S4a[A-Z]2\d|\b8\d{4}\b/.test(l)), []);
-  check('the hooks are in these released functions only', I38_CHANGED_FUNCTIONS, ['getMeetingContext_', 'downloadAndGroupTdocs_', 'buildSkeletonWithTdocTables', 'continuousUpdateCore_', 'continuousUpdateForDocument_', 'enableAutomaticUpdatesForAddon', 'analyzeReportStatus', 'getBuildReadiness_', 'assertMeetingReadyToBuild_', 'configureMeetingSettings']);
-  check('ReportCreator.js: the menu item, the outcome text, the creation hint', [I38_CREATOR_CHANGED_FUNCTIONS, (CREATOR.match(/'openUploadedAgenda'/g) || []).length], [['buildTemplateReportMenu_', 'describeUpdateReportNowFailure_', 'describeNewReportProposal_'], 1]);
+  // The functions whose text differs from the code without this layer (derived, not the ledger's own list).
+  const END = '\n}\n';
+  const bodies = (code) => {
+    const m = {};
+    code.split(/\n(?=function [A-Za-z0-9_$]+\()/).forEach((p) => { const x = /^function ([A-Za-z0-9_$]+)\(/.exec(p); if (x) m[x[1]] = p.indexOf(END) === -1 ? p : p.slice(0, p.indexOf(END) + 2); });
+    return m;
+  };
+  const changed = (now, before) => { const a = bodies(now); const b = bodies(before); return Object.keys(b).filter((n) => a[n] !== undefined && a[n] !== b[n]).sort(); };
+  const codeChanged = changed(CODE, codeWithoutIssue38(CODE).code);
+  const creatorChanged = changed(CREATOR, creatorWithoutIssue38(CREATOR).code);
+  check('the hooks are in these released functions only (derived from the code; the PR #37 linked-meetings dialog for the CENTRAL wording)', codeChanged,
+    ['acceptLinkedMeeting', 'analyzeReportStatus', 'assertMeetingReadyToBuild_', 'buildSkeletonWithTdocTables', 'configureMeetingSettings', 'continuousUpdateCore_', 'continuousUpdateForDocument_', 'downloadAndGroupTdocs_', 'enableAutomaticUpdatesForAddon', 'getBuildReadiness_', 'getMeetingContext_', 'linkedMeetingsHtml_', 'linkedSkippedStatusLines_', 'linkedSkippedSummary_']);
+  check('... the ledger names the same functions', I38_CHANGED_FUNCTIONS.slice().sort(), codeChanged);
+  check('ReportCreator.js: the menu item, the outcome text, the creation hint, the Build from Scratch question (derived)', [creatorChanged, I38_CREATOR_CHANGED_FUNCTIONS.slice().sort(), (CREATOR.match(/'openUploadedAgenda'/g) || []).length],
+    [['buildTemplateReportMenu_', 'confirmTemplateBuildFromScratch_', 'describeNewReportProposal_', 'describeUpdateReportNowFailure_'], ['buildTemplateReportMenu_', 'confirmTemplateBuildFromScratch_', 'describeNewReportProposal_', 'describeUpdateReportNowFailure_'], 1]);
   check('the section stands before the ISSUE 36 section (which stays last)', start < CODE.indexOf('// ISSUE 36:'), true);
   check('the page escapes every workbook text it shows (no raw item, title, file or sheet name)', (() => {
     const html = CODE.slice(CODE.indexOf('function uploadedAgendaHtml_('));

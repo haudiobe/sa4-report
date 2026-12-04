@@ -15,7 +15,8 @@ TDoc. It has five SWG sections:
 - RTC 4.x
 - 6G 5.x, with the nested items 5.5.1 – 5.5.14
 
-The Portal TDoc lists of these meetings already use this numbering (87022: items 1.7; 87027: items 5.0 and 5.5.8). No
+The Portal TDoc lists of these meetings already use this numbering (on 2026-12-04, 87022: 13 TDocs under 1.7; 87027: one
+under 5.0, four under 5.5.7). No
 agenda TDoc exists, so a report could not be built: `AGENDA_TDOC_REQUIRED`. If it were built from another agenda,
 every TDoc would end up under a heading that does not match its number.
 
@@ -50,11 +51,28 @@ The upload happens in the report, not in the master template. Its configuration 
      administration the build adds: the opening block, registration, the IPR reminder and its four children, and an
      AOB/Close when the selection has none. The tests compare this list with the headings of a real build, heading
      by heading and style by style (D).
-   - **Numbering conflicts**, as warnings:
-     - a heading the build adds whose number the workbook gives to an unselected item (for example, "5.5.9 Any other
-       business" when only 5.5.8 is chosen);
-     - two headings with one number;
-     - several sections, whose opening administration the build writes once.
+   - **The numbers of the headings the build adds** (owner review C, `uploadedAgendaClosingPlan_()`). A selection
+     without its own closing item gets "Any other business" and "Close of the session" after its last item. Their
+     natural numbers are last + 1 and last + 2. **A number that another workbook item owns, or that the report already
+     uses, is never written.** For 5.5.8 alone, 5.5.9 and 5.5.10 belong to key issues 9 and 10, so the preview:
+     - names the workbook items that own them;
+     - offers the free numbers after every number of the last item's section (5.7 and 5.8 in the synthetic
+       workbook; 5.8 and 5.9 in the post-138 workbook, whose 6G section ends with 5.7);
+     - offers to select the section's own closing item (5.6 / 5.7) instead, so the build adds no closing heading;
+     - lets the owner type other numbers. They must be free, come after the last selected item, and keep AOB before
+       Close.
+
+     Apply is refused until one of these is chosen; a single child item never forces its siblings. The chosen numbers
+     are stored with the record (`closing`), are part of the preview token, and are checked again by Build from
+     Scratch, which writes exactly them. Unlike the released Portal path, AOB and Close never share one number.
+   - **A heading of the administration on a workbook number** (opening, registration, Documents, Document
+     Reallocations, IPR reminder; e.g. "5.0.1 Opening of the session" when the workbook has an unselected 5.0.1): there
+     is no safe alternative, so Apply is refused until that item is selected. The build then numbers its administration
+     after it. "Documents" and "Document Reallocations" are reserved even when the report has no such TDoc yet: they can
+     appear later.
+   - Numbers are compared as numbers (5.06 is 5.6); a typed number with a leading zero is refused, and so is a natural
+     number the report cannot store (after x.999).
+   - **Several sections**: a warning that the opening administration is written once.
    - **Every TDoc list of the report**, the own list and each linked meeting's:
      - how many TDocs it has and how many fall into the selection;
      - TDocs under items **outside the selection**, or under items **not in the workbook**, by item;
@@ -70,9 +88,13 @@ The upload happens in the report, not in the master template. Its configuration 
    |---|---|
    | `outside` | TDocs of a list are outside the selection: they are not placed |
    | `diff` | the agenda changes and the report is already built |
+   | `rebuild` | the report is built: the agenda takes effect only at Build from Scratch, which replaces the whole document and removes the minutes typed in it; a copy was saved or there is nothing to keep |
    | `override` | the Portal has an agenda, an agenda TDoc or a validated agenda.csv: the upload replaces it as the report's agenda |
-   | `unchecked` | a TDoc list could not be read, so its TDocs were not checked against the selection |
-   | `background` | always: CENTRAL either does not update this report or runs 2.32.0 or later |
+   | `unchecked` | a TDoc list could not be read, or has no "TDoc"/"Agenda item" column, so its TDocs were not checked against the selection |
+   | `background` | always: the report is not registered with the CENTRAL add-on, and will not be. Registration is **not supported** (see CENTRAL below) |
+
+   Before the acknowledgements, Apply refuses a selection whose closing numbers are not settled or whose
+   administration would take a workbook number (above).
 
    Order of the writes:
    1. the optional private Drive copy (if it fails, nothing changes);
@@ -86,15 +108,37 @@ The upload happens in the report, not in the master template. Its configuration 
    - updates use the selection of the last build;
    - a report built from another agenda keeps the released 'all';
    - a report not built yet uses the applied selection;
-   - Report Status Summary and the dialog say that a selection is pending.
+   - Report Status Summary, Configure Meeting and the dialog say that an agenda change is **pending** (owner review D).
+     Pending means the next Build from Scratch would change the agenda in use: other numbers, titles or order against
+     `PARSED_AGENDA`, or other closing numbers than the last build wrote (`UPLOADED_AGENDA_BUILT_CLOSING`).
+     The dialog shows it in a red box: what Build from Scratch removes (minutes and anything typed by hand, under
+     every heading) and what it keeps (the Document Reallocations table, imported attendance, the opening details of
+     the sessions).
 
-   An update never renames, moves or removes a heading, and never creates a heading for an item outside the selection
-   in effect.
+   An update never renames, moves, renumbers or removes a heading, and never creates a heading for an item outside the
+   selection in effect. The minutes stay (tested: a minutes paragraph under 1.7 survives an update with a change
+   pending).
+
+   **Copy-first.** For a built report the dialog has **Save a copy of this report**
+   (`saveReportCopyBeforeAgendaChange()`). It copies the report document into its folder, named "… (copy before
+   agenda change <date> UTC)", and records the copy (`UPLOADED_AGENDA_BACKUP`). The copy keeps the minutes as they are,
+   to copy back after the rebuild; it is not updated. Apply on a built report needs the `rebuild` acknowledgement.
+
+   **Build from Scratch** asks its question as before. When it changes the agenda of a built report, the question starts
+   with `⚠️ AGENDA CHANGE` (`uploadedAgendaBuildWarning_()`, called by `confirmTemplateBuildFromScratch_()`):
+   - the new headings, the headings that go (with their minutes and TDoc tables), the renamed and reordered ones,
+     compared with the agenda in use (`PARSED_AGENDA`);
+   - "Minutes typed under ANY heading are removed, also under the headings that stay";
+   - ✅ a copy saved after the agenda was applied, or ❌ no such copy, with where to make one (after a switch to the
+     Portal agenda: ℹ the date of the last copy).
+
+   A build back to the Portal agenda while the uploaded one is in effect warns the same way.
 6. **Use the Portal agenda again** keeps the stored workbook and sets `AGENDA_SOURCE = 'portal'`. Until the next Build
    from Scratch the report keeps the uploaded agenda it was built with: the same selector, the same mark, and the same
    "outside" warning. That Build from Scratch reads the Portal agenda and every TDoc, then ends the selection and the
-   mark. **Use the stored uploaded agenda
-   again** (ad-hoc reports only) sets the mark first.
+   mark. **The stored uploaded agenda again** goes through the preview and Apply ("Use or change the selection of the
+   stored workbook"), so its numbers, TDocs and acknowledgements are checked again. A plain switch back
+   (`useUploadedAgendaSource(true)`) is refused with that advice.
 
 ### Reading the workbook (security)
 
@@ -134,9 +178,12 @@ The column layout is A = number, B = title, on any sheet (the first sheet with i
 | `UPLOADED_AGENDA_<gen>_<i>` | the record in chunks of 2,500 characters (a chunk never splits a surrogate pair) |
 | `UPLOADED_AGENDA_SELECTION` | the selection **in effect**: written by a Build from Scratch with the uploaded agenda, removed by one from another source. While it exists it is the report's agenda selector, whatever `AGENDA_SOURCE` says. If it cannot be read, every reader of the agenda selector refuses (never 'all'); Apply removes it and Build from Scratch writes a new one |
 | `UPLOADED_AGENDA_OUTSIDE` | the TDocs of the own list the last update or build left out: `{ v: 1, at, total, items (at most 40), tdocs (at most 40) }`. If it cannot be written, the run stops before it changes the report |
+| `UPLOADED_AGENDA_BUILT_CLOSING` | the closing numbers `{ aob, close }` the last Build from Scratch with the uploaded agenda wrote (for "pending"); removed by a build from another source |
+| `UPLOADED_AGENDA_BACKUP` | the last copy of the report saved in Agenda Source…: `{ v: 1, at, name, url }` (a link is shown only when it is a docs.google.com link) |
 
 The record: `{ v: 1, file: { name, bytes, sha256, sheet, uploadedAt, driveFileId }, items: [[number, title]],
-selection: [number], appliedAt }`. All items of the sheet are kept, not just the selected ones: a new selection of the
+selection: [number], closing: { aob, close }, appliedAt }`. `closing` holds the numbers of the headings the build adds
+(null: not added); a record without valid closing numbers cannot be read (fail closed). All items of the sheet are kept, not just the selected ones: a new selection of the
 same workbook needs no new upload, and its provenance stays.
 
 A write is a new **generation**: the chunks first, then the index, then the old chunks are deleted. The record is
@@ -160,6 +207,15 @@ says why. The limit is 60,000 characters.
 
   TDocs under no item (the agenda TDoc) are not counted.
 - **A reallocation into the selection** places the TDoc there and removes it from the warning (E).
+- **The closing headings**: `buildSkeletonWithTdocTables()` numbers "Any other business" and "Close of the session"
+  with `uploadedAgendaClosingNumber_()` during a build with an uploaded agenda: the record's `closing`, checked again
+  by `prepareUploadedAgendaForBuild_()`. Otherwise the released numbering runs unchanged.
+- **3GPP data that is missing or malformed** (O):
+  - a TDoc list that cannot be read stops the update and the build before the document changes;
+  - agenda items such as "TBD" or "1.7." are named as not in the workbook, never a heading;
+  - " 1.7 " is placed under 1.7;
+  - a TDoc without an agenda item is not placed, as in 2.31.0 (the agenda TDoc is such a row);
+  - a list without its "Agenda item" column is "not checked" in the preview, never "0 outside".
 
 ## Integration interface with issue #36 (linked meetings)
 
@@ -173,14 +229,32 @@ The two features meet at three points only:
    of linked meetings were NOT placed", with a "Place under" choice in Linked Meetings…. It is not counted in
    `UPLOADED_AGENDA_OUTSIDE`, which is about the own list only (I).
 3. **The preview** checks every list: the own one with the saved reallocations, each linked one with its `agendaMap`.
-   A linked item mapped into the selection counts as placed, an excluded one as excluded.
+   A linked item mapped into the selection counts as placed, an excluded one as excluded. The preview also predicts
+   the "Documents" heading the build adds when a TDoc is filed under the opening item (87027: the TDoc under 5.0).
+
+**A fix in the #36 code** (hook in `linkedSkippedSummary_()`, helper `linkedSkipStillOpen_()`): a linked TDoc whose
+`agendaMap` points to an item the report does not have was skipped correctly, but it was then treated as "mapped since"
+and vanished from the build note, Update Report Now and Report Status Summary. It stays named until its map names an
+item of the report or excludes it. With an uploaded selection this is the usual case (1.12 → 3.3 when only Audio is
+selected). If PR #37 were released without #39, this fix should be ported to it.
 
 **The TDoc-list identity stays independent.** The identity check (`assertTdocListIdentity_`, and
 `evaluateTdocListIdentity_` per linked source) is unchanged code. It never reads the uploaded agenda: a swapped list
 is refused with an uploaded agenda exactly as without one (F).
 
-**CENTRAL** uses the same pattern as issue #36: a named range `SA4_UPLOADED_AGENDA` on the document. CENTRAL cannot
-read the report's properties, so:
+**CENTRAL: registration is not supported** (owner review A). This release leaves CENTRAL unchanged. The **deployed
+CENTRAL does not know uploaded agendas or linked meetings**: registered, it would update such a report with the 'all'
+selector, place every TDoc and create headings outside the selection. So:
+
+- such a report is kept on **its own automatic updates** (🔄 Automatic Updates…), which are supported;
+- the Agenda Source… and Linked Meetings… dialogs say that registering with CENTRAL is **not supported**, and Apply /
+  Link need the confirmation that the report is not registered and will not be (no "CENTRAL 2.32.0 or later" promise);
+- **release gate limitation:** the document mark below is a defence in depth for a future CENTRAL that runs this
+  code. It is **not** a guarantee against the deployed CENTRAL (which ignores it) or against a deleted mark. CENTRAL is
+  not claimed safe for these reports until a compatible CENTRAL is deployed and verified against its deployed version.
+
+The mark uses the same pattern as issue #36: a named range `SA4_UPLOADED_AGENDA` on the document. A CENTRAL running this
+code cannot read the report's properties, so:
 
 - `continuousUpdateForDocument_()` refuses the background run when the mark is there, or when the mark cannot be read
   (fail closed). Nothing runs and `lastRunAt` is not advanced.
@@ -197,20 +271,27 @@ read the report's properties, so:
   the report's next own run. CENTRAL cannot see the report's properties, so in that window it would update the report
   with 'all'. Status and the dialog show the missing mark.
 
-## Decisions for the owner
+## Owner decisions (review of 2026-12-04) and how they are met
 
-1. **CENTRAL must run 2.32.0 or later before an uploaded-agenda report is registered with it.** An older CENTRAL
-   cannot see the mark and would update such a report with the 'all' selector. That run would place every TDoc and
-   create headings for items outside the selection. The Apply dialog asks for an explicit confirmation of this. This is
-   the same decision as for issue #36 and can be taken once for both.
-2. **Heading styles are unchanged:** one dot is Heading 2 (`1.0` and `1.3` alike), more dots are Heading 3 (5.5.x). The
-   preview shows exactly this. A different style for `N.0` would change the build for every agenda source.
-3. **Numbering conflicts are warned, not refused.** The appended AOB/Close of a selection without a closing item take
-   the next number. This can collide with the workbook (5.5.9). The same AOB/Close numbering is in the 2.31.0 build
-   for any agenda, and the preview names the conflict. Selecting the section's closing item avoids it.
-4. **The opening administration is written once**, under the first selected section's opening item. With several
+A. **CENTRAL: an approved restriction.** Linked and uploaded-agenda reports stay on their own automatic updates and are
+   never registered with CENTRAL until CENTRAL has a compatible fail-closed implementation that has been verified as
+   deployed. The UI says registration is unsupported; the release gate states the limitation (above).
+B. **Heading styles accepted as they are** for this minor release: `N.0` and `N.x` Heading 2, `N.x.y` Heading 3. No
+   global refactor.
+C. **No number of another agenda item, ever.** Implemented as described in the preview and the build above: refused
+   until the selection is adjusted or free numbers are chosen; the proposed free numbers keep a single child (5.5.8)
+   selectable; the administration blocks when it would collide. Real-build checks for 5.5.8 alone and mixed SWG
+   subsets (O).
+D. **Build from Scratch: prominent warnings and minutes.** The pending change is shown everywhere; Apply on a built
+   report needs the rebuild acknowledgement; the build question names the agenda change and the copy; copy-first via
+   Save a copy of this report; updates never renumber or remove minutes (O).
+E. **Live test and release gate**: see the live test plan and the release plan below.
+
+Kept from before:
+
+1. **The opening administration is written once**, under the first selected section's opening item. With several
    sections the preview says so.
-5. **The workbook stays private:** report properties plus, only when ticked, a private copy in the user's Drive. The
+2. **The workbook stays private:** report properties plus, only when ticked, a private copy in the user's Drive. The
    owner's real workbook is not in the repository; every test fixture is synthetic.
 
 ## Independent review
@@ -253,9 +334,30 @@ What is left: while a selection in effect cannot be read, every reader of the ag
 the mailing list and the revision URLs, not only list reads. This is deliberate: it fails closed, and the status names
 the remedy.
 
+A third, focused pass reviewed the owner-review corrections (C, D, A, the linked fix). It found 2 important and 6 minor
+issues; all are fixed and tested (O, R1–R5):
+
+1. **Important:** the "Document Reallocations" heading (opening item + 3) was not reserved. A workbook item there could
+   be overwritten by the build when the report had a reallocation. Now it is reserved and blocks like the other
+   administration.
+2. **Important:** a pending retitle, or other closing numbers with the same selection, did not show as pending. Now
+   "pending" compares the whole agenda and the closing numbers of the last build.
+3. 5.06 passed as free next to 5.6. Now numbers compare as numbers and leading zeros are refused.
+4. A natural number over 3 digits per part was stored and then made the record unreadable. Now it needs a choice.
+5. Agendas numbered 1, 2, 3 had no suggestion of their closing item. Now they do.
+6. The copy check and the Apply confirmation disagreed about when the copy is made. Now both say: after Apply,
+   before Build from Scratch; after a switch to the Portal the date of the last copy is shown.
+7. Some texts still said the mark "stops CENTRAL". Now they say it is a safeguard the deployed CENTRAL does not read
+   (also in the linked-meetings texts).
+8. The pending box said attendance and opening details are always kept. Now: when sessions are configured.
+
+The same reviewer then verified the eight fixes with its own probes, including the build and Portal/uploaded
+switching sequences: all fixed, no regression and no new important issue. Nothing is pending right after a build; a
+build that fails after the document was cleared leaves the report shown as pending (on the safe side).
+
 ## Tests
 
-`tests/i38-uploaded-agenda.test.js`, 174 checks, on the real build, update, status and Configure Meeting. The fixtures
+`tests/i38-uploaded-agenda.test.js`, 229 checks, on the real build, update, status and Configure Meeting. The fixtures
 are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the structure of the shared agenda.
 
 | Section | Covers |
@@ -263,7 +365,7 @@ are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the
 | A | no `AGENDA_SOURCE` and `'portal'` give the PR #37 document and properties byte for byte; the layer comes out cleanly |
 | B | the reader: every refusal and warning in the table above, inline strings, entities, several sheets |
 | C | Audio only, 6G only, child items, several sections, exclusions, unknown numbers |
-| D | the preview equals a real build for six selections (nested headings, child item, two sections, no closing item); conflict warnings |
+| D | the preview equals a real build for six selections (nested headings, child item, two sections, no closing item); the closing numbers of 5.5.8 alone named with their owners |
 | E | TDocs outside the selection named by build, update, Update Report Now and status; no new heading; reallocations |
 | F | no Portal agenda (readiness, Configure Meeting); the build reads no Portal agenda; identity unchanged |
 | G | override of a Portal agenda TDoc; headings unchanged until Build from Scratch; back to the Portal and again |
@@ -273,7 +375,8 @@ are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the
 | K | CENTRAL background run and add-on registration refused; an unreadable mark; the mark follows the configuration |
 | L | chunks with characters outside the BMP, tampering, size limit, an invalid selection |
 | N | the independent review:<br>• the selection in effect: before the first build, after a switch to the Portal, and the Portal build that ends it<br>• refusals instead of 'all', and the remedy<br>• the mark after a half-done build; add-on refusal<br>• hostile and reordered XML<br>• size, approvals, a failed record, number cells<br>• Configure Meeting of a main meeting |
-| M | what changed: the section's functions, the hooks, the creator changes, escaping in the page |
+| O | the owner review:<br>• C: 5.5.8 alone refused without numbers, then built with 5.7/5.8 exactly as previewed; typed numbers; taken, early, unordered or malformed numbers refused; the token covers the numbers; six mixed or single selections built as previewed with no number of an unselected item; an administration clash blocked; tampered or missing stored numbers refused before the document changes<br>• D: the rebuild acknowledgement; the pending change in status, dialog and Configure Meeting; an update keeps headings and minutes; the Build from Scratch question with the agenda change and the copy (✅/❌); Save a copy of this report and its failure; the Portal switch warned; both dialog scripts parse<br>• A: the dialogs say registration is not supported; no "2.32.0 or later" left<br>• switching Portal → uploaded → Portal → uploaded with builds and updates<br>• 3GPP data: HTTP 503, malformed agenda items, a list without its agenda column<br>• linked maps into and out of the selection; the TDoc mapped outside stays named<br>• R1–R5, the third review: the reallocation heading reserved; numbers compared as numbers; an unstorable natural number; agendas numbered 1, 2, 3; a retitle or new closing numbers shown as pending |
+| M | what changed: the section's functions, the hooks (derived from the code, not from the ledger's own list), the creator changes, escaping in the page |
 
 The ledger layer of `tests/helpers/before-structure-fix.js` (`codeWithoutIssue38`, `creatorWithoutIssue38`) gives back
 the PR #37 Code.js and ReportCreator.js exactly. Every older layer takes it out first, so the existing T-2026.10.x
@@ -282,26 +385,23 @@ comparisons still hold.
 The marks fixture of `tests/i36-linked-meetings.test.js` now counts a range without an element as gone. In Google
 Docs a named range always holds an element; the fake body right after a clear is empty, which a real body never is.
 
-Full suite: 146 of 146 test files pass.
+Full suite: **146 passed, 0 failed** (after the third-review fixes).
 
 ## Live test plan (disposable report only)
 
-1. A disposable template copy with the T-2026.10.37 candidate, as in docs/ISSUE36_LINKED_MEETINGS.md.
-2. Create New SA4 Report for **87022** (Audio post 138/1: items 1.7, no agenda TDoc). The creation hint names Agenda
-   Source….
-3. Agenda Source… → the owner's workbook → Audio section → Preview. Check:
-   - the headings;
-   - 10 TDocs, all under 1.7;
-   - no conflict;
-   - titles match.
+The step-by-step runbook, with the expected results, is **docs/ISSUE38_LIVE_TEST.md**. It uses Portal meetings 87022
+(Audio) and 87027 (6G), checked again on 2026-12-04, and a disposable template copy only. A local dry run with the same
+data (the post-138 workbook read locally and the real TDoc rows of both lists, through the real code of this branch)
+gave the expected results listed there.
 
-   Then Apply.
-4. Build from Scratch, then Update Report Now: the TDocs under 1.7, no other heading.
-5. The same for **87027** (6G): items 5.0 and 5.5.8, a 6G-only selection with the nested items.
-6. A negative test: tick only 1.3 and check that the 1.7 TDocs are named as not in the report.
-7. Once 87023 or 87028 lists TDocs: link it (issue #36) and update.
-
-## Release plan
+## Release plan and gate
 
 Released together with issue #36 as T-2026.10.37, following the plan of docs/ISSUE36_LINKED_MEETINGS.md. It needs a
-separate owner GO. Existing reports are not upgraded.
+separate owner GO; existing reports are not upgraded and T-2026.10.36 stays as it is. The gate:
+
+- the disposable live test of docs/ISSUE38_LIVE_TEST.md passed (owner, in the Docs UI);
+- **CENTRAL limitation stated in the release notes**: registering a linked or uploaded-agenda report with CENTRAL is not
+  supported; the mark is a safeguard, not a guarantee;
+- **not claimed**: the cross-year two-meeting flow (2026 → 2027) is **not** proven end to end. It stays pending until
+  87023 or 87028 lists real TDocs and the linked test has run. T-2026.10.37 must not be announced as cross-year E2E
+  proven before that.

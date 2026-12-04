@@ -178,11 +178,14 @@ These are the defaults chosen. Each can be changed before the release.
      defence.
    - "Enable Automatic Updates" of the add-on refuses a linked report (the mark, or a mark that cannot be read):
      nothing is adopted or registered.
-   - **This works only once CENTRAL runs Code.js 2.32.0 or later.** An older CENTRAL does not know the mark. Linking
-     therefore needs an explicit confirmation in the dialog: "This report is not updated by the CENTRAL add-on in the
-     background, or CENTRAL runs Code.js 2.32.0 or later".
-   - **Owner decision for the release:** either update CENTRAL together with T-2026.10.37, or link only reports that
-     are not registered with CENTRAL.
+   - **Registration with CENTRAL is not supported** (owner decision of 2026-12-04, PR #39 review). This release leaves
+     CENTRAL unchanged, and the deployed CENTRAL does not know the mark. A linked report stays on its own automatic
+     updates and is never registered with CENTRAL until a compatible CENTRAL is deployed and verified. Linking needs
+     the confirmation "This report is not registered with the CENTRAL add-on, and I will not register it:
+     registration is not supported for a report with linked meetings". The dialog says the same. (Changed in PR #39,
+     which carries this wording for both features.)
+   - The mark is a defence in depth for a CENTRAL that runs this code, not a guarantee against the deployed one or
+     against a deleted mark. The release notes state this limitation.
    - The report's own scheduler is supported and runs the full multi-source update.
 6. **The collector start date, the opening section and its TDoc list link** remain those of the primary meeting.
 7. **Main meetings are refused.**
