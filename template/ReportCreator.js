@@ -809,6 +809,8 @@ function buildTemplateReportMenu_(ui) {
       .addItem('Refresh Attendance Section', 'refreshAdhocAttendanceSection')
       .addItem('Assign TDoc Sessions…', 'assignAdhocTdocSessions')
       .addItem('Edit Opening Details…', 'editAdhocOpeningDetails')
+      // Issue #36: an AHG report over several Portal meetings (e.g. across the year boundary).
+      .addItem('Linked Meetings…', 'openLinkedMeetings')
       .addItem('Post-meeting Statistics…', 'showAdhocSessionStatistics'));
   } else if (isMainReportForMenu_()) {
     // Issue #11: a main-meeting report can have session times, and nothing else of the ad-hoc sessions.
@@ -1252,6 +1254,25 @@ function updateReportNow() {
 
 /** The error text for a result of continuousUpdateCore_(), or '' when the update completed (pure). */
 function describeUpdateReportNowFailure_(result) {
+  // Issue #36: what is said about linked meetings -- TDocs not placed, a missing mark ('' when nothing).
+  function describeLinkedMeetingsOutcome_() {
+    const skipped = (result && result.linkedSkipped) || [];
+    const total = (result && result.linkedSkippedTotal) || skipped.length;
+    let text = '';
+    if (total) {
+      text += total + ' TDoc' + (total === 1 ? '' : 's') + ' of linked meetings ' + (total === 1 ? 'was' : 'were') + ' NOT placed: ' +
+        'their agenda item is not in the report.\n' + skipped.slice(0, 10).map(function (x) { return '• ' + x.tdoc + ' (' + x.source + ', agenda item ' + x.item + ')'; }).join('\n') +
+        (total > Math.min(10, skipped.length) ? '\n• ...' : '') + '\nMap them to an agenda item of the report or exclude them in the Linked Meetings… dialog (🗓 menu).';
+    }
+    if (result && result.linkedMarkMissing) {
+      text += (text ? '\n\n' : '') + 'The document mark that stops background updates by the CENTRAL add-on could not be set. Run Update Report Now again.';
+    }
+    return text;
+  }
+  // Added to every message of an update that ran; on its own it says the update is not complete.
+  const linkedOutcome = describeLinkedMeetingsOutcome_();
+  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1) : '') : '';
+  const linkedTail = linkedOutcome && result && result.success === true ? '\n\nLinked meetings: ' + linkedOutcome : '';
   // After T-2026.10.12: refused before the report was touched (no saved meeting, or an ad-hoc meeting that is not ready).
   if (result && result.success !== true && result.notUpdated) return 'The report was not updated: ' + (result.error || 'it is not ready to be updated.');
   if (!result || result.success !== true) {
@@ -1262,16 +1283,16 @@ function describeUpdateReportNowFailure_(result) {
   if (failures.length) {
     return 'The report update finished, but ' + (failures.length === 1 ? 'one part' : failures.length + ' parts') + ' failed:\n' +
       failures.map(function (f) { return '• ' + f.step + ': ' + f.error; }).join('\n') +
-      '\nNew TDocs and statuses were updated. Run Update Report Now again later.';
+      '\nNew TDocs and statuses were updated. Run Update Report Now again later.' + linkedTail;
   }
   // After T-2026.10.29: an update that left stages to the next one is not complete, and says which.
   const incomplete = result.incomplete || [];
   if (incomplete.length) {
     return 'The report was updated only in part. These parts were not completed (out of time, or a step failed) and are left to the next update:\n' +
       incomplete.map(function (stage) { return '• ' + stage; }).join('\n') +
-      '\nNothing is lost and nothing was written twice. Run Update Report Now again to complete it.';
+      '\nNothing is lost and nothing was written twice. Run Update Report Now again to complete it.' + linkedTail;
   }
-  return '';
+  return linkedNote;
 }
 
 /** Menu: "Template Release Info" (master) / "About This Report" (report). */

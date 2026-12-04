@@ -192,3 +192,10 @@ was created, started or stopped, and 3GU was not touched.
 - **Its Disposition Summary of 150 TDocs is kept as evidence** and has not been regenerated.
 - While the Portal returns the wrong list, any update of 6G is refused (no row for S4aP260098).
 - The runtime to roll back to is T-2026.10.16 (its bundles in `dist/`).
+
+## Linked meetings (issue #36, Code.js 2.32.0)
+
+An ad-hoc report with linked meetings reads one list per meeting, and each list is checked on its own by these rules:
+the report's own list as above (but never by the report's tables, which also hold the other meetings' TDocs), a linked
+meeting's list by its own agenda TDoc or the anchor accepted when it was linked. Any refusal stops the run before
+anything changes. See docs/ISSUE36_LINKED_MEETINGS.md.
