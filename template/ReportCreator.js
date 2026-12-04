@@ -811,6 +811,8 @@ function buildTemplateReportMenu_(ui) {
       .addItem('Edit Opening Details…', 'editAdhocOpeningDetails')
       // Issue #36: an AHG report over several Portal meetings (e.g. across the year boundary).
       .addItem('Linked Meetings…', 'openLinkedMeetings')
+      // Issue #38: an agenda from an uploaded Excel workbook (e.g. a shared agenda of several SWGs).
+      .addItem('Agenda Source…', 'openUploadedAgenda')
       .addItem('Post-meeting Statistics…', 'showAdhocSessionStatistics'));
   } else if (isMainReportForMenu_()) {
     // Issue #11: a main-meeting report can have session times, and nothing else of the ad-hoc sessions.
@@ -935,7 +937,8 @@ function describeNewReportProposal_(resolved, choices, release, nowIso) {
     ['Report family', family ? REPORT_FAMILY_LABELS_[family] : 'please choose'],
     ['Document folder', cfg.ftpBase || 'not found'],
     ['TDoc list', preview.tdocListStatus || cfg.tdocUrl || (cfg.meetingType === 'main' ? 'derived from the meeting folder' : 'not found yet')],
-    ['Agenda', preview.agendaSourceStatus || cfg.agendaTdoc || (cfg.meetingType === 'main' ? 'from the meeting agenda' : 'not found yet')],
+    // Issue #38: without a Portal agenda, an ad-hoc report can take an uploaded Excel agenda once it is created.
+    ['Agenda', preview.agendaSourceStatus || cfg.agendaTdoc || (cfg.meetingType === 'main' ? 'from the meeting agenda' : 'not found yet -- once the report is created, Agenda Source… (🗓 menu) can use an uploaded Excel agenda')],
     ['E-mail collection from', cfg.emailStartDate || 'default']
   ];
   return {
@@ -1197,8 +1200,16 @@ function confirmTemplateBuildFromScratch_(ui) {
   } catch (e) {
     // The question is asked as for a report without attendance.
   }
+  // Issue #38: a build that changes the report's agenda says so first, with the copy of the report (Code.js).
+  let agendaChange = '';
+  try {
+    agendaChange = uploadedAgendaBuildWarning_();
+  } catch (e) {
+    agendaChange = '';
+  }
   return ui.alert(
     'Build Report from Scratch',
+    (agendaChange ? agendaChange + '\n\n' : '') +
     'This replaces the content of this document with a newly generated report.\n\n' +
     '⚠️ Everything that is in the document now is removed first. Meeting minutes and any other ' +
     'content entered by hand will be lost. ' + kept + '\n\n' +
@@ -1266,6 +1277,16 @@ function describeUpdateReportNowFailure_(result) {
     }
     if (result && result.linkedMarkMissing) {
       text += (text ? '\n\n' : '') + 'The document mark that stops background updates by the CENTRAL add-on could not be set. Run Update Report Now again.';
+    }
+    // Issue #38: TDocs outside an uploaded agenda's selection, and its mark.
+    const outside = result && result.agendaOutside;
+    if (outside && outside.total) {
+      text += (text ? '\n\n' : '') + outside.total + ' TDoc' + (outside.total === 1 ? '' : 's') + ' of the meeting\'s list ' + (outside.total === 1 ? 'is' : 'are') + ' NOT in the report: ' +
+        'the uploaded agenda selection does not have ' + (outside.total === 1 ? 'its item' : 'their items') + ' (' + Object.keys(outside.items || {}).sort().map(function (k) { return k + ': ' + outside.items[k]; }).join(', ') + ').\n' +
+        'Add the items in Agenda Source… (🗓 menu), or move the TDocs with a document reallocation.';
+    }
+    if (result && result.uploadedAgendaMarkMissing) {
+      text += (text ? '\n\n' : '') + 'The document mark of the uploaded agenda (it stops background updates by the CENTRAL add-on) could not be set. Run Update Report Now again.';
     }
     return text;
   }

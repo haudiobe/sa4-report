@@ -72,7 +72,8 @@ function withDialogs(r) {
 const withMarks = (r) => {
   const doc = r.s.DocumentApp.getActiveDocument();
   const ranges = [];
-  const alive = (x) => !x.el || doc.getBody()._children.indexOf(x.el) !== -1;
+  // (A range always holds an element in Google Docs, whose body is never empty; the fake body right after a clear is.)
+  const alive = (x) => !!x.el && doc.getBody()._children.indexOf(x.el) !== -1;
   doc.getNamedRanges = (n) => ranges.filter((x) => x.name === n && alive(x));
   doc.addNamedRange = (n, range) => { const x = { name: n, el: range && range.el, remove: () => ranges.splice(ranges.indexOf(x), 1) }; ranges.push(x); return x; };
   doc.newRange = () => { const b = { el: null, addElement(e) { b.el = e; return b; }, build() { return { el: b.el }; } }; return b; };
@@ -504,7 +505,7 @@ console.log('N. Second review: the mark survives a build, fails closed, follows 
   // The title paragraph deleted by hand: the mark is gone until the report's own next update sets it again.
   r.body._children.splice(0, 1);
   check('the paragraph of the mark deleted: no mark', r.marks(), []);
-  check('... Report Status Summary says so', /document mark that stops CENTRAL background updates is missing/.test(r.exec(() => r.s.linkedSkippedStatusLines_(null)).join('\n')), true);
+  check('... Report Status Summary says so', /LINKED MEETINGS: the document mark is missing \(a safeguard/.test(r.exec(() => r.s.linkedSkippedStatusLines_(null)).join('\n')), true);
   check('... the next own update sets it again', [r.update().success, r.marks()], [true, ['SA4_LINKED_MEETINGS']]);
   // A mark that cannot be read: the background run is refused (fail closed), the core never starts.
   const unreadable = withMarks(report({ [PRIMARY_ID]: PRIMARY() }));
