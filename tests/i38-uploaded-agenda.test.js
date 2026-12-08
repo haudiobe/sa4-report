@@ -902,7 +902,7 @@ console.log('M. What changed');
   const codeChanged = changed(CODE, codeWithoutIssue38(CODE).code);
   const creatorChanged = changed(CREATOR, creatorWithoutIssue38(CREATOR).code);
   check('the hooks are in these released functions only (derived from the code; the PR #37 linked-meetings dialog for the CENTRAL wording)', codeChanged,
-    ['acceptLinkedMeeting', 'analyzeReportStatus', 'assertMeetingReadyToBuild_', 'buildSkeletonWithTdocTables', 'configureMeetingSettings', 'continuousUpdateCore_', 'continuousUpdateForDocument_', 'downloadAndGroupTdocs_', 'enableAutomaticUpdatesForAddon', 'getBuildReadiness_', 'getMeetingContext_', 'linkedMeetingsHtml_', 'linkedSkippedStatusLines_', 'linkedSkippedSummary_']);
+    ['acceptLinkedMeeting', 'analyzeReportStatus', 'assertMeetingReadyToBuild_', 'buildSkeletonWithTdocTables', 'configureMeetingSettings', 'continuousUpdateCore_', 'continuousUpdateForDocument_', 'downloadAndGroupTdocs_', 'enableAutomaticUpdatesForAddon', 'getBuildReadiness_', 'getMeetingContext_', 'linkedMeetingsHtml_', 'linkedSkippedStatusLines_', 'linkedSkippedSummary_', 'perfTimed_']);
   check('... the ledger names the same functions', I38_CHANGED_FUNCTIONS.slice().sort(), codeChanged);
   check('ReportCreator.js: the menu item, the outcome text, the creation hint, the Build from Scratch question (derived)', [creatorChanged, I38_CREATOR_CHANGED_FUNCTIONS.slice().sort(), (CREATOR.match(/'openUploadedAgenda'/g) || []).length],
     [['buildTemplateReportMenu_', 'confirmTemplateBuildFromScratch_', 'describeNewReportProposal_', 'describeUpdateReportNowFailure_'], ['buildTemplateReportMenu_', 'confirmTemplateBuildFromScratch_', 'describeNewReportProposal_', 'describeUpdateReportNowFailure_'], 1]);
@@ -911,6 +911,197 @@ console.log('M. What changed');
     const html = CODE.slice(CODE.indexOf('function uploadedAgendaHtml_('));
     return !/\+(?:it|g|x|o|p\.file|d\.stored\.file|s)\.(?:title|number|name|text|item|list|workbook)\+/.test(html.slice(0, html.indexOf('\n}\n')));
   })(), true);
+}
+
+// ---------------------------------------------------------------- P
+console.log('P. Live test B: typed minutes survive Update Report Now (the minutes guard)');
+{
+  const MARK = 'MINUTES TEST 1';
+  const IDS = ['S4aA260218', 'S4aA260219', 'S4aA260220', 'S4aA260221', 'S4aA260222', 'S4aA260223', 'S4aA260224', 'S4aA260225', 'S4aA260226', 'S4aA260227', 'S4aA260228', 'S4aA260229', 'S4aA260230'];
+  const LIVE = () => ({ tdocs: IDS.map((id) => t(id, '1.7', id === 'S4aA260221' ? { status: 'revised' } : {})), agenda: null });
+  const logOf = (r) => { const lines = []; r.s.Logger.log = (m) => { lines.push(String(m)); }; return lines; };
+  const hasMark = (r) => r.body._children.some((c) => c.getType() !== 'TABLE' && String(c.getText()).indexOf(MARK) !== -1);
+  // The live sequence: 1.7 alone built (13 TDocs), updated, then the whole Audio section applied and PENDING.
+  const live = () => {
+    const r = report({ [PRIMARY_ID]: LIVE() }, Object.assign({ noBuild: true }, NO_PORTAL_AGENDA));
+    r.apply({ items: ['1.7'] });
+    r.build();
+    r.update();
+    r.apply({ roots: ['1'] });
+    return r;
+  };
+  const r0 = live();
+  check('the live conditions: built with 1.7 alone, the whole section pending, 13 TDocs under 1.7', [r0.exec(() => r0.s.uploadedAgendaData()).pending !== '', r0.order().length], [true, 13]);
+  const kids = r0.body._children;
+  const h = kids.findIndex((c) => c.getType() !== 'TABLE' && /^1\.7 /.test(c.getText()));
+  const end = kids.findIndex((c, i) => i > h && c.getType() !== 'TABLE' && c.getHeading() !== 'NORMAL');
+  const cases = [];
+  for (let i = h + 1; i <= end; i++) {
+    cases.push({ at: i });
+    if (i < end && kids[i].getType() !== 'TABLE' && kids[i].getText() === '') cases.push({ into: i });
+  }
+  const results = cases.map((c) => {
+    const r = live();
+    if (c.into !== undefined) r.body._children[c.into].setText(MARK); else r.body.insertParagraph(c.at, MARK);
+    const before = r.body._children.findIndex((x) => x.getType() !== 'TABLE' && x.getText() === MARK);
+    const log = logOf(r);
+    const u = r.update();
+    const after = r.body._children.findIndex((x) => x.getType() !== 'TABLE' && x.getText() === MARK);
+    return { ok: u.success === true && after === before && !u.minutesGuard && log.indexOf('=== COMPLETE ===') !== -1 && log.some((l) => /^Minutes guard: 1 typed paragraph/.test(l)), c: c };
+  });
+  check('a paragraph typed anywhere under 1.7 (each position, new or into an empty line): Update Report Now keeps it where it stood, COMPLETE (' + cases.length + ' positions)',
+    results.filter((x) => !x.ok).map((x) => x.c), []);
+
+  // The guard: a stage that removes typed text is named, the text put back where it stood, and the update is not COMPLETE.
+  const r = live();
+  const at = r.body._children.findIndex((c, i) => i > h && c.getType() === 'TABLE') + 1;
+  r.body.insertParagraph(at, MARK);
+  const prev = r.body._children[at - 1];
+  const real = r.s.rearrangeRevisionTables_;
+  r.s.rearrangeRevisionTables_ = function () { const p = r.body._children.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK); r.body.removeChild(p); return real.apply(this, arguments); };
+  const log = logOf(r);
+  const u = r.update();
+  r.s.rearrangeRevisionTables_ = real;
+  const back = r.body._children.findIndex((x) => x.getType() !== 'TABLE' && x.getText() === MARK);
+  check('a stage that removes typed text: named (the revision stage), put back right after the element it followed', [u.success, u.minutesGuard && u.minutesGuard.removed.map((x) => [x.text, /rearrangeRevisionTables_/.test(x.stage), x.restored]), back === r.body._children.indexOf(prev) + 1],
+    [true, [[MARK, true, true]], true]);
+  check('... the log names it and does not say COMPLETE', [log.some((l) => /TYPED TEXT REMOVED by revision ordering/.test(l)), log.some((l) => /^Minutes guard: TYPED TEXT REMOVED by revision ordering.*: a paragraph of 14 characters under 1\.7; put back where it stood\.$/.test(l)), log.indexOf('=== COMPLETE ==='), log.some((l) => /^=== NOT COMPLETE: typed text was removed/.test(l))], [true, true, -1, true]);
+  const said = r.exec(() => r.s.describeMinutesGuard_(u.minutesGuard));
+  check('... Update Report Now says it first: removed, by which stage, put back', [/^⚠️ TEXT TYPED IN THE REPORT WAS REMOVED during this update and has been PUT BACK/.test(said), /"MINUTES TEST 1" \(under 1\.7 .*\) -- removed by revision ordering.*; put back/.test(said)], [true, true]);
+  const u2 = r.update();
+  check('... the next update: nothing removed, COMPLETE again', [u2.success, !!u2.minutesGuard, hasMark(r)], [true, false, true]);
+
+  // A failing update that had removed typed text puts it back before it ends.
+  const f = live();
+  f.body.insertParagraph(at, MARK);
+  const realT = f.s.rearrangeRevisionTables_;
+  f.s.rearrangeRevisionTables_ = function () { f.body.removeChild(f.body._children.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK)); throw new Error('synthetic failure'); };
+  const fu = f.update();
+  f.s.rearrangeRevisionTables_ = realT;
+  check('a failing update that removed typed text: the update fails, the text is back, and its result says so', [fu.success, hasMark(f), fu.minutesGuard && fu.minutesGuard.removed.map((x) => [x.text, x.restored])], [false, true, [[MARK, true]]]);
+  const describeWithGuard = new Function(CODE.match(/function describeMinutesGuard_\(guard\) \{[\s\S]*?\n\}\n/)[0] + CREATOR.match(/function describeUpdateReportNowFailure_\(result\) \{[\s\S]*?\n\}\n/)[0] + '\nreturn describeUpdateReportNowFailure_;')();
+  const both = describeWithGuard({ success: true, minutesGuard: u.minutesGuard, collectorFailures: [{ step: 'RSS', error: 'HTTP 503' }] });
+  check('... Update Report Now: the removed text first, then what else it has to say (a failed part)', [/^⚠️ TEXT TYPED/.test(both), /\n\nThe report update finished, but one part failed:\n• RSS: HTTP 503/.test(both)], [true, true]);
+
+  // Moved, not lost: a stage that copies the paragraph elsewhere and removes the original (as the structure repair moves a
+  // section) is not reported and nothing is put back.
+  const m = live();
+  m.body.insertParagraph(at, MARK);
+  const realM = m.s.rearrangeRevisionTables_;
+  m.s.rearrangeRevisionTables_ = function () {
+    const kids = m.body._children;
+    const p = kids.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK);
+    const head = kids.find((x) => x.getType() !== 'TABLE' && /^1\.7 /.test(x.getText()) && x.getHeading() !== 'NORMAL');
+    m.body.insertParagraph(kids.length - 1, head.copy());
+    m.body.insertParagraph(kids.length - 1, p.copy());
+    m.body.removeChild(p);
+    return realM.apply(this, arguments);
+  };
+  const mlog = logOf(m);
+  const mu = m.update();
+  m.s.rearrangeRevisionTables_ = realM;
+  check('moved by a stage with its heading (as the structure repair moves a section): no alarm, not put back, COMPLETE', [mu.success, !!mu.minutesGuard, m.body._children.filter((x) => x.getType() !== 'TABLE' && x.getText() === MARK).length, mlog.indexOf('=== COMPLETE ===') !== -1, mlog.some((l) => /is in the document elsewhere/.test(l))],
+    [true, false, 1, true, true]);
+  // The structure repair may write the moved heading anew ("1.7" becomes "1.7 <title>"): the agenda number decides.
+  const m2 = live();
+  m2.body.insertParagraph(at, MARK);
+  const realM2 = m2.s.rearrangeRevisionTables_;
+  m2.s.rearrangeRevisionTables_ = function () {
+    const kids = m2.body._children;
+    const p = kids.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK);
+    const head = kids.find((x) => x.getType() !== 'TABLE' && /^1\.7 /.test(x.getText()) && x.getHeading() !== 'NORMAL');
+    m2.body.insertParagraph(kids.length - 1, head.copy()).setText('1.7 A heading written anew');
+    m2.body.insertParagraph(kids.length - 1, p.copy());
+    m2.body.removeChild(p);
+    return realM2.apply(this, arguments);
+  };
+  const m2log = logOf(m2);
+  const m2u = m2.update();
+  m2.s.rearrangeRevisionTables_ = realM2;
+  check('moved with a heading written anew (same agenda number): no alarm, not put back, COMPLETE', [m2u.success, !!m2u.minutesGuard, m2.body._children.filter((x) => x.getType() !== 'TABLE' && x.getText() === MARK).length, m2log.indexOf('=== COMPLETE ===') !== -1],
+    [true, false, 1, true]);
+  // The same words under another heading are no move: the removed paragraph is put back and the update is not COMPLETE.
+  const o = live();
+  o.body.insertParagraph(at, MARK);
+  const realO = o.s.rearrangeRevisionTables_;
+  o.s.rearrangeRevisionTables_ = function () { const p = o.body._children.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK); o.body.insertParagraph(o.body._children.length - 1, p.copy()); o.body.removeChild(p); return realO.apply(this, arguments); };
+  const olog = logOf(o);
+  const ou = o.update();
+  o.s.rearrangeRevisionTables_ = realO;
+  check('the same words under another heading: no move -- removed, put back under 1.7, not COMPLETE', [ou.success, ou.minutesGuard && ou.minutesGuard.removed.map((x) => x.restored), o.body._children.filter((x) => x.getType() !== 'TABLE' && x.getText() === MARK).length, olog.indexOf('=== COMPLETE ===')],
+    [true, [true], 2, -1]);
+
+  // Not only the uploaded agenda: an ordinary Portal-agenda report, and one with a linked meeting.
+  const p = report({ [PRIMARY_ID]: { tdocs: [t('S4aA260218', '1.7'), t('S4aA260219', '1.3')], agenda: 'S4aA260090' } });
+  p.update();
+  const pAt = p.body._children.findIndex((c) => c.getType() === 'TABLE' && /S4aA260218/.test(c.getCell(0, 1).getText())) + 1;
+  p.body.insertParagraph(pAt, MARK);
+  const pu = p.update();
+  check('a Portal-agenda report: typed text under 1.7 kept, nothing removed', [pu.success, hasMark(p), !!pu.minutesGuard], [true, true, false]);
+  const LINKED = () => ({ tdocs: [t('S4aA270001', '1.3'), t('S4aA270002', '1.7')], agenda: null });
+  const l = report({ [PRIMARY_ID]: { tdocs: [t('S4aA260218', '1.7'), t('S4aA260219', '1.3')], agenda: 'S4aA260090' }, [LINKED_ID]: LINKED() }, { noBuild: true });
+  l.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, sources: [{ key: 'L1', meetingId: LINKED_ID, name: 'Synthetic AHG call (continued)', startDate: '2027-01-12', endDate: '2027-01-12',
+    tdocListUrl: LIST_URL(LINKED_ID), agendaTdoc: '', anchor: { tdoc: 'S4aA270001', acceptedAt: '2027-01-12T10:00:00Z' }, ftpBase: '', revisionsUrl: '', agendaMap: {} }], sessionSources: {} }));
+  l.build();
+  l.update();
+  const lAt = l.body._children.findIndex((c) => c.getType() === 'TABLE' && /S4aA270002/.test(c.getCell(0, 1).getText())) + 1;
+  l.body.insertParagraph(lAt, MARK);
+  const lu = l.update();
+  check('a report with a linked meeting: typed text after the linked TDoc kept, nothing removed', [lu.success, hasMark(l), !!lu.minutesGuard, l.order().indexOf('S4aA270002') !== -1], [true, true, false, true]);
+  check('the log never holds the typed text (a heading number and a length only)', [log, mlog].some((lines) => lines.some((l) => l.indexOf(MARK) !== -1)), false);
+  // On in an ad-hoc report; in a main report only with MINUTES_GUARD 'on' (its update has a fixed DocumentApp budget).
+  const onOff = (props) => { const x = report({ [PRIMARY_ID]: { tdocs: [t('S4aA260218', '1.7')], agenda: 'S4aA260090' } }); Object.keys(props).forEach((k) => x.docProps.setProperty(k, props[k])); return x.exec(() => x.s.minutesGuardEnabled_(null)); };
+  check('the guard runs: ad-hoc yes, main no, main with MINUTES_GUARD on yes, ad-hoc with MINUTES_GUARD off no',
+    [onOff({ MEETING_TYPE: 'adhoc' }), onOff({ MEETING_TYPE: 'main' }), onOff({ MEETING_TYPE: 'main', MINUTES_GUARD: 'on' }), onOff({ MEETING_TYPE: 'adhoc', MINUTES_GUARD: 'off' })], [true, false, true, false]);
+  const mode = (props) => { const x = report({ [PRIMARY_ID]: { tdocs: [t('S4aA260218', '1.7')], agenda: 'S4aA260090' } }); Object.keys(props).forEach((k) => x.docProps.setProperty(k, props[k])); return x.exec(() => x.s.minutesGuardMode_(null)); };
+  check('the guard mode: ad-hoc on, main off, MINUTES_GUARD trace / on / off / unknown',
+    [mode({ MEETING_TYPE: 'adhoc' }), mode({ MEETING_TYPE: 'main' }), mode({ MEETING_TYPE: 'main', MINUTES_GUARD: 'trace' }), mode({ MEETING_TYPE: 'main', MINUTES_GUARD: ' ON ' }), mode({ MEETING_TYPE: 'adhoc', MINUTES_GUARD: 'off' }), mode({ MEETING_TYPE: 'adhoc', MINUTES_GUARD: 'x' })],
+    ['on', 'off', 'trace', 'on', 'off', 'on']);
+  // The saved document is read again only with MINUTES_GUARD 'trace' (an update otherwise reads its report once).
+  const tr = live();
+  tr.body.insertParagraph(at, MARK);
+  const trDefault = logOf(tr);
+  tr.update();
+  tr.docProps.setProperty('MINUTES_GUARD', 'trace');
+  const trLog = logOf(tr);
+  const tru = tr.update();
+  check('the saved-document check: not in a default update, only with MINUTES_GUARD trace (and then text still there: nothing said)',
+    [trDefault.some((l) => /saved-document check/.test(l)), trLog.some((l) => /saved-document check/.test(l)), tru.success, !!tru.minutesGuard, hasMark(tr), trLog.indexOf('=== COMPLETE ===') !== -1],
+    [false, true, true, false, true, true]);
+  // After the restore (the document is then saved and closed) no stage check runs, and a second restore (the catch path)
+  // keeps what the first one found.
+  const z = live();
+  z.body.insertParagraph(at, MARK);
+  const realZ = z.s.rearrangeRevisionTables_;
+  z.s.rearrangeRevisionTables_ = function () { z.body.removeChild(z.body._children.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK)); return realZ.apply(this, arguments); };
+  const realS = z.s.minutesGuardAfterSave_;
+  let afterRestore = null;
+  const zlog = logOf(z);
+  z.s.minutesGuardAfterSave_ = function () {
+    // Runs after the restore: the paragraph put back is taken out again (as a closed document's element would read as
+    // gone); a stage check must not mark it, and a second restore must return the first result.
+    const first = JSON.stringify(z.s.minutesGuardResult_());
+    const put = z.body._children.find((x) => x.getType() !== 'TABLE' && x.getText() === MARK);
+    z.body.removeChild(put);
+    z.s.minutesGuardCheck_('status dropdowns');
+    const again = z.s.minutesGuardRestore_(z.body);
+    afterRestore = [zlog.some((l) => /after status dropdowns/.test(l)), JSON.stringify({ recorded: 1, removed: again }) === first, JSON.parse(first).removed.length];
+    return realS.apply(this, arguments);
+  };
+  const zu = z.update();
+  z.s.rearrangeRevisionTables_ = realZ;
+  z.s.minutesGuardAfterSave_ = realS;
+  check('after the restore: no stage check marks anything lost; a second restore returns the first result', [afterRestore, zu.minutesGuard && zu.minutesGuard.removed.length], [[false, true, 1], 1]);
+  // Text under an unnumbered heading in the agenda: not guarded, and the log says how much.
+  const u3 = live();
+  const hAt = u3.body._children.findIndex((c, i) => i > h && c.getType() === 'TABLE') + 1;
+  const sub = u3.body.insertParagraph(hAt, 'Conclusions');
+  sub.setHeading('HEADING3');
+  u3.body.insertParagraph(hAt + 1, MARK);
+  const u3log = logOf(u3);
+  u3.update();
+  check('a sub-heading typed in an agenda item: the text under it is not guarded, and the log says so', u3log.some((l) => /^Minutes guard: 0 typed paragraph.*Not guarded: 1 paragraph\(s\) under unnumbered headings/.test(l)), true);
+  check('the guard: blanks are no typed text',[r.exec(() => r.s.minutesGuardIsText_('  ​')), r.exec(() => r.s.minutesGuardIsText_('x'))], [false, true]);
 }
 
 console.log(failures ? '\n' + failures + ' check(s) FAILED' : '\nall checks passed');

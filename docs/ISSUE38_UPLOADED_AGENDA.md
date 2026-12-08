@@ -357,7 +357,7 @@ build that fails after the document was cleared leaves the report shown as pendi
 
 ## Tests
 
-`tests/i38-uploaded-agenda.test.js`, 229 checks, on the real build, update, status and Configure Meeting. The fixtures
+`tests/i38-uploaded-agenda.test.js`, 249 checks, on the real build, update, status and Configure Meeting. The fixtures
 are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the structure of the shared agenda.
 
 | Section | Covers |
@@ -376,6 +376,7 @@ are synthetic: `tests/helpers/fake-xlsx.js` writes real .xlsx ZIP bytes with the
 | L | chunks with characters outside the BMP, tampering, size limit, an invalid selection |
 | N | the independent review:<br>• the selection in effect: before the first build, after a switch to the Portal, and the Portal build that ends it<br>• refusals instead of 'all', and the remedy<br>• the mark after a half-done build; add-on refusal<br>• hostile and reordered XML<br>• size, approvals, a failed record, number cells<br>• Configure Meeting of a main meeting |
 | O | the owner review:<br>• C: 5.5.8 alone refused without numbers, then built with 5.7/5.8 exactly as previewed; typed numbers; taken, early, unordered or malformed numbers refused; the token covers the numbers; six mixed or single selections built as previewed with no number of an unselected item; an administration clash blocked; tampered or missing stored numbers refused before the document changes<br>• D: the rebuild acknowledgement; the pending change in status, dialog and Configure Meeting; an update keeps headings and minutes; the Build from Scratch question with the agenda change and the copy (✅/❌); Save a copy of this report and its failure; the Portal switch warned; both dialog scripts parse<br>• A: the dialogs say registration is not supported; no "2.32.0 or later" left<br>• switching Portal → uploaded → Portal → uploaded with builds and updates<br>• 3GPP data: HTTP 503, malformed agenda items, a list without its agenda column<br>• linked maps into and out of the selection; the TDoc mapped outside stays named<br>• R1–R5, the third review: the reallocation heading reserved; numbers compared as numbers; an unstorable natural number; agendas numbered 1, 2, 3; a retitle or new closing numbers shown as pending |
+| P | live test B (minutes): the live sequence (1.7 alone built, the whole section pending, 13 TDocs) with a paragraph typed at each of 40 positions under 1.7: Update Report Now keeps it where it stood, COMPLETE; a stage that removes typed text: named, put back where it stood, not COMPLETE, said first by Update Report Now (with the rest of its message); a failing update puts it back; text moved with its section is no loss (also when the repair writes the heading anew: the agenda number decides), the same words under another agenda item are; no stage check after the restore, a second restore keeps the first result; text under a typed sub-heading is not guarded and the log says so; a Portal-agenda report and one with a linked meeting keep typed text; the log never holds the text; when the guard is on, and that the saved document is read again only with MINUTES_GUARD trace |
 | M | what changed: the section's functions, the hooks (derived from the code, not from the ledger's own list), the creator changes, escaping in the page |
 
 The ledger layer of `tests/helpers/before-structure-fix.js` (`codeWithoutIssue38`, `creatorWithoutIssue38`) gives back
@@ -385,7 +386,61 @@ comparisons still hold.
 The marks fixture of `tests/i36-linked-meetings.test.js` now counts a range without an element as gone. In Google
 Docs a named range always holds an element; the fake body right after a clear is empty, which a real body never is.
 
-Full suite: **146 passed, 0 failed** (after the third-review fixes).
+Full suite: **146 passed, 0 failed** (with the minutes guard).
+
+## Live test B: typed minutes lost after Update Report Now (2026-12-04)
+
+**What happened.** In the disposable 87022 report (1.7 alone built, the whole Audio section applied and pending), a
+paragraph "MINUTES TEST 1" typed under 1.7 outside the TDoc tables was gone after an Update Report Now that reported
+COMPLETE (13 existing TDocs, nothing added, no structural change). An earlier probe in the same report had also gone.
+The owner's report (PR #39, comment 7412058878) is a release blocker.
+
+**What was checked.**
+
+- Every stage of the update and every operation of Code.js that removes or rewrites body elements (removeFromParent,
+  removeChild, the ad-hoc renderers, body.clear, the Docs API deletes after the save). Each one either removes empty
+  paragraphs only, rewrites its own generated block (opening, attendance, meeting information, Disposition Summary,
+  Undisposed Documents), writes inside table cells, or did not run in this update (moved: 0, nothing to repair). Against
+  T-2026.10.36, 2.32.0 adds no body write except the named-range marks, which never delete.
+- The harness with the live data (the post-138 workbook, the 13 TDoc rows of 87022, the same selections, the same
+  pending state) and a paragraph typed at each of 40 positions under 1.7: always kept.
+- An independent review of the update path came to the same result and ranked as most likely that the script never
+  saw the paragraph (typed in Suggesting mode, or not yet saved by the editor when the menu ran: Ctrl+F searches the
+  browser's copy), then a change from outside the script (another tab or editor, or a copy confused with the report).
+- The document cannot be read from the tooling here (Drive export 403, the Docs API is off in clasp's project), so the
+  report before and after the update could not be compared directly.
+
+**Root cause: not established.** No step of the update is known to remove such a paragraph. The live preservation
+test (docs/ISSUE38_LIVE_TEST.md, B2) decides between "the script removed it" and "the script never saw it".
+
+**The correction: the minutes guard** (ISSUE 38 section, "MINUTES GUARD"):
+
+- At the start of an update it records the paragraphs typed in agenda item sections (numbered headings) that hold
+  TDoc tables, each with a copy. The Disposition Summary and the generated blocks under unnumbered headings (session
+  administration, meeting information, attendance) are left out; the guard calls no finder of those features. Text under
+  an unnumbered heading inside an agenda item (a sub-heading typed by the minute taker) is not guarded either: the log
+  counts it ("Not guarded: N paragraph(s) under unnumbered headings"; generated blocks count there too), and apart
+  from that the text under agenda items without a TDoc table ("… under agenda items without a TDoc table"). The log says how many, under which heading numbers: a paragraph the script never
+  saw is not counted. This is the evidence the live test needs.
+- After every timed stage it checks that each recorded paragraph is still in the document and names the stage that
+  removed one.
+- Before the save it puts a removed paragraph back where it stood (after the element it followed), unless its text is
+  elsewhere under the same agenda number (a section the structure repair moved keeps its number, even when its heading
+  is written anew: moved, not lost); the same words under another agenda item do not count. A failing update does the same; the restore runs once per update. After it
+  the document is saved and closed, so the stages after the save are not checked element by element. The guard never
+  fails an update: an error in its end check is logged, and what it found so far stays in the result.
+- Only with `MINUTES_GUARD` set to 'trace' (a diagnosis): after the save and the Docs API steps it opens the saved
+  document again and says which recorded text is missing (read only: nothing is written then; the text may have been
+  changed by hand meanwhile). Otherwise an update still reads its report once.
+- An update that removed typed text never logs COMPLETE, and Update Report Now says first what was removed, by which
+  stage, and that it was put back, then whatever else it has to say.
+- The log never holds typed text: a length and a heading number only.
+
+**Scope and cost (owner decision).** The guard is on in ad-hoc reports and off in main reports: a main report's update
+has a fixed budget of DocumentApp calls (tests pin it: an unchanged update at most 50 calls more than T-2026.10.31), and
+the guard reads every body child once (about three calls each) and checks the recorded paragraphs after each stage
+(capped at 200, all at the end; at most 1000 recorded). The document property `MINUTES_GUARD` ('on' / 'off' / 'trace') turns it
+on or off for one report; 'trace' adds the read of the saved document.
 
 ## Live test plan (disposable report only)
 

@@ -1419,6 +1419,8 @@ function perfTimed_(label, fn) {
     const ms = Date.now() - start;
     perfAddTime_(label, ms);
     perfStageLeave_(label, start, ms, depth);
+    // Live test B: a typed paragraph a stage removed is named with the stage (ISSUE 38 section).
+    if (typeof minutesGuardCheck_ === 'function') minutesGuardCheck_(label);
     Logger.log('[PERF] ' + label + ': ' + ms + ' ms');
   }
 }
@@ -1558,6 +1560,8 @@ function continuousUpdateCore_(context) {
   perfCount_('getActiveDocument().getBody() call site: continuousUpdate:initial');
 
   Logger.log('=== CONTINUOUS UPDATE START ===');
+  // Live test B: the typed paragraphs under agenda items are recorded, and checked after every stage (ISSUE 38 section).
+  minutesGuardStart_(body, context);
 
   // ADDON-004 (live-test follow-up): this result is new -- previously
   // this function returned nothing (implicit undefined) on EITHER path,
@@ -1809,6 +1813,9 @@ function continuousUpdateCore_(context) {
       Logger.log('[PERF] formatting skipped: no structural change this run (no new/moved/inserted tables)');
     }
 
+    // Live test B: a typed paragraph an update removed is put back before the document is saved (ISSUE 38 section).
+    minutesGuardRestore_(body);
+
     // T-2026.10.7: the last thing that touches the document -- dropdowns for the TDocs added by this run, and the
     // dropdowns the status sync moved on. Not in a background run: it has no active document to save.
     if (!context) {
@@ -1818,18 +1825,28 @@ function continuousUpdateCore_(context) {
       if (finalized && finalized.plenary && finalized.plenary.summary) result.dispositionSummary = finalized.plenary.summary;
       if (unmapped.length) result.statusNotes = unmapped;
     }
+    // Live test B: the document as saved still holds the typed text; what was removed is in the result (ISSUE 38 section).
+    minutesGuardAfterSave_(context);
+    if (minutesGuardResult_()) result.minutesGuard = minutesGuardResult_();
     // After T-2026.10.29: the stages this update left to the next one: it is not complete (GOES TO PLENARY section).
     if (reportUpdateDeferred_().length) {
       result.incomplete = reportUpdateDeferred_();
       Logger.log('Update NOT complete; left to the next update: ' + result.incomplete.join(', '));
     }
 
-    Logger.log('=== COMPLETE ===');
+    // Live test B: never COMPLETE when typed text was removed (ISSUE 38 section).
+    Logger.log(minutesGuardCompleteLine_());
 
   } catch (e) {
     Logger.log('ERROR: ' + e.message);
+    // Live test B: what the update removed before it failed is put back (ISSUE 38 section).
+    try { minutesGuardRestore_(body); } catch (g) { Logger.log('Minutes guard: ' + g.message); }
+    MINUTES_GUARD_.active = false;
+    if (minutesGuardResult_()) Logger.log('Minutes guard: the failed update had removed typed text; see above.');
     Logger.log(e.stack);
     result = Object.assign({ success: false, error: e.message }, result.notUpdated ? { notUpdated: true } : {});
+    // Live test B: what the failed update removed is in its result too (ISSUE 38 section).
+    if (minutesGuardResult_()) result.minutesGuard = minutesGuardResult_();
   } finally {
     // PERF-002: this `finally` guarantees the summary runs after a normal
     // completion OR a catchable in-script exception (the `catch` above) --
@@ -34921,6 +34938,319 @@ function uploadedAgendaHtml_() {
     'function source(on){google.script.run.withSuccessHandler(function(x){msg(x.ok?x.message:x.error,x.ok?"ok":"err");load();}).withFailureHandler(fail).useUploadedAgendaSource(on);}' +
     'load();' +
     '</script></body></html>';
+}
+
+// ---------------------------------------------------------------- MINUTES GUARD (live test B, 2026-12-04)
+//
+// Live test B lost a paragraph typed under an agenda item ("MINUTES TEST 1", 87022, 1.7) in an Update Report Now that
+// reported COMPLETE. No step of the update is known to remove such a paragraph; the guard makes the next occurrence
+// visible, attributable and harmless:
+//   - At the start of an update it records the paragraphs typed in the agenda item sections (numbered headings) that hold
+//     TDoc tables, where minutes are typed; the Disposition Summary, whose tables also start with "TDoc", and the generated
+//     blocks under unnumbered headings are left out. Each with a copy.
+//     The log line says how many it saw: a paragraph the script never saw (not saved by the editor yet, a suggestion) is
+//     not in it.
+//   - After every timed stage it checks that each is still in the document and names the stage that removed one.
+//   - Before the document is saved it puts a removed paragraph back where it stood -- unless its text is in the
+//     document elsewhere (a section moved by the structure repair: moved, not lost).
+//   - With MINUTES_GUARD 'trace': after the save and the Docs API steps it reads the saved document again (read only) and
+//     says which recorded text is not in it any more (it may also have been changed by hand meanwhile: nothing is written).
+//   - An update that removed typed text never says COMPLETE, and Update Report Now says it first.
+// It is on in ad-hoc reports (few TDocs; where the loss was seen) and off in main reports, whose update has a fixed budget of
+// DocumentApp calls; the document property MINUTES_GUARD ('on' / 'off' / 'trace') overrides that (an owner decision per
+// report). The read of the saved document after the Docs API steps reopens the document: only with 'trace' (a diagnosis),
+// since an update otherwise reads its report once.
+// The log never holds the typed text (a heading number and a length); only the owner's own message shows it.
+// Its cost is bounded: at most MINUTES_GUARD_MAX_ paragraphs are recorded, and the checks after each stage are made only
+// up to MINUTES_GUARD_STAGE_CHECK_MAX_ of them (the end check covers all).
+
+const MINUTES_GUARD_ = { active: false, trace: false, items: [], lastStage: '', lost: [], afterSave: [], recorded: 0, documentId: null, ms: 0 };
+const MINUTES_GUARD_MAX_ = 1000;
+const MINUTES_GUARD_STAGE_CHECK_MAX_ = 200;
+
+/** Pure: whether a paragraph's text counts as typed text (anything but blanks). */
+function minutesGuardIsText_(text) {
+  return String(text || '').replace(/[\s\u00a0\u200b]/g, '') !== '';
+}
+
+/** The guard of this report's updates: 'off', 'on' or 'trace' -- MINUTES_GUARD, else 'on' in an ad-hoc report. Never throws. */
+function minutesGuardMode_(context) {
+  try {
+    const store = getReportStateStore_(context);
+    const set = String(store.getProperty('MINUTES_GUARD') || '').trim().toLowerCase();
+    if (set === 'on' || set === 'off' || set === 'trace') return set;
+    return normalizeMeetingType_(store.getProperty('MEETING_TYPE')) === 'adhoc' ? 'on' : 'off';
+  } catch (e) {
+    return 'off';
+  }
+}
+
+/** Whether the guard runs in this report's updates. */
+function minutesGuardEnabled_(context) {
+  return minutesGuardMode_(context) !== 'off';
+}
+
+/** Pure: what the log says of a heading -- its number, else 'a heading' (never its title or anything typed). */
+function minutesGuardWhere_(headingText) {
+  const m = /^\s*(\d+(?:\.\d+)*)(?=\s|$)/.exec(String(headingText || ''));
+  return m ? m[1] : 'a heading';
+}
+
+/** The start of an update: records the typed paragraphs (see above). Never throws. */
+function minutesGuardStart_(body, context) {
+  const started = Date.now();
+  Object.assign(MINUTES_GUARD_, { active: false, trace: false, frozen: false, restoredOnce: false, unguarded: 0, items: [], lost: [], afterSave: [], recorded: 0, lastStage: 'the start of the update', documentId: null, ms: 0 });
+  const mode = minutesGuardMode_(context);
+  if (mode === 'off') return;
+  MINUTES_GUARD_.trace = mode === 'trace';
+  try {
+    try { MINUTES_GUARD_.documentId = getReportDocument_(context).getId(); } catch (e) { MINUTES_GUARD_.documentId = null; }
+    let summary = null;
+    try { summary = findDispositionSummarySection_(body); } catch (e) { summary = null; }
+    const inSummary = function (i) { return !!summary && i >= summary.start && (typeof summary.contentEnd !== 'number' || i < summary.contentEnd); };
+    const T = DocumentApp.ElementType;
+    const NORMAL = DocumentApp.ParagraphHeading.NORMAL;
+    const count = body.getNumChildren();
+    let heading = null;
+    let seenNumbered = false;
+    let noTable = 0;
+    let section = [];
+    let hasTdocTable = false;
+    const close = function () {
+      if (hasTdocTable) section.forEach(function (x) { if (MINUTES_GUARD_.items.length < MINUTES_GUARD_MAX_) MINUTES_GUARD_.items.push(x); });
+      else noTable += section.length;
+      section = [];
+      hasTdocTable = false;
+    };
+    for (let i = 0; i < count; i++) {
+      const child = body.getChild(i);
+      const type = child.getType();
+      if (type === T.TABLE) {
+        if (!inSummary(i) && isTDocTable_(child.asTable())) hasTdocTable = true;
+        continue;
+      }
+      if (type !== T.PARAGRAPH && type !== T.LIST_ITEM) continue;
+      const p = type === T.PARAGRAPH ? child.asParagraph() : child.asListItem();
+      if (p.getHeading() !== NORMAL) {
+        close();
+        // An agenda item: a numbered heading. The generated blocks (session administration, meeting information,
+        // attendance, the summary's class lines) have headings without a number.
+        heading = inSummary(i) || minutesGuardWhere_(p.getText()) === 'a heading' ? null : p;
+        if (heading) seenNumbered = true;
+        continue;
+      }
+      if (inSummary(i)) continue;
+      const text = p.getText();
+      if (!minutesGuardIsText_(text)) continue;
+      // Text under an unnumbered heading after the agenda started (a generated block, or a sub-heading of one's own):
+      // not guarded; the log says how much.
+      if (!heading) { if (seenNumbered) MINUTES_GUARD_.unguarded++; continue; }
+      let copy = null;
+      try { copy = p.copy(); } catch (e) { copy = null; }
+      section.push({ el: p, original: p, type: type, text: text, copy: copy, prev: i > 0 ? body.getChild(i - 1) : null, heading: heading, headingText: heading.getText(), lostAt: '' });
+    }
+    close();
+    MINUTES_GUARD_.recorded = MINUTES_GUARD_.items.length;
+    MINUTES_GUARD_.active = true;
+    Logger.log('Minutes guard: ' + MINUTES_GUARD_.recorded + ' typed paragraph(s) under agenda items recorded' +
+      (MINUTES_GUARD_.recorded ? ' (under ' + MINUTES_GUARD_.items.map(function (x) { return minutesGuardWhere_(x.headingText); }).filter(function (w, i, a) { return a.indexOf(w) === i; }).slice(0, 20).join(', ') + ')' : '') +
+      (MINUTES_GUARD_.recorded >= MINUTES_GUARD_MAX_ ? ' (the first ' + MINUTES_GUARD_MAX_ + ' only)' : '') + '.' +
+      (noTable ? ' Not guarded: ' + noTable + ' paragraph(s) under agenda items without a TDoc table.' : '') +
+      (MINUTES_GUARD_.unguarded ? ' Not guarded: ' + MINUTES_GUARD_.unguarded + ' paragraph(s) under unnumbered headings (generated blocks, or sub-headings typed in an agenda item).' : ''));
+  } catch (e) {
+    MINUTES_GUARD_.items = [];
+    Logger.log('Minutes guard: not active in this update (' + e.message + ').');
+  }
+  MINUTES_GUARD_.ms += Date.now() - started;
+}
+
+/** Whether a recorded element (a child of the body) is no longer in the document, or cannot be read. */
+function minutesGuardDetached_(el) {
+  try {
+    const parent = el.getParent();
+    return !parent || String(parent.getType()) !== 'BODY_SECTION';
+  } catch (e) {
+    return true;
+  }
+}
+
+/** After a timed stage: a recorded paragraph that is gone is noted with the stage (`all`: every one, else the first ones). */
+function minutesGuardCheck_(label, all) {
+  // After the restore the document is saved and closed: the stages after it (status dropdowns, Goes to Plenary) are
+  // not checked element by element (with 'trace' the saved document is read again instead).
+  if (!MINUTES_GUARD_.active || MINUTES_GUARD_.frozen) return;
+  const started = Date.now();
+  const items = all ? MINUTES_GUARD_.items : MINUTES_GUARD_.items.slice(0, MINUTES_GUARD_STAGE_CHECK_MAX_);
+  items.forEach(function (x) {
+    if (x.lostAt || !minutesGuardDetached_(x.el)) return;
+    x.lostAt = label + (MINUTES_GUARD_.lastStage && MINUTES_GUARD_.lastStage !== label ? ' (or between ' + MINUTES_GUARD_.lastStage + ' and it)' : '');
+    Logger.log('Minutes guard: a typed paragraph (' + x.text.length + ' characters, under ' + minutesGuardWhere_(x.headingText) + ') is no longer where it stood after ' + x.lostAt + '.');
+  });
+  MINUTES_GUARD_.lastStage = label;
+  MINUTES_GUARD_.ms += Date.now() - started;
+}
+
+/**
+ * The key of a typed paragraph: the agenda number of the heading it stands under, and its text. The number, not the
+ * heading's text: the structure repair may write a moved section's heading anew ("1.7" becomes "1.7 <title>") or move
+ * its paragraphs under the item's existing heading.
+ */
+function minutesGuardKey_(headingText, text) {
+  return minutesGuardWhere_(headingText) +'\u0000' + String(text);
+}
+
+/**
+ * The body's NORMAL paragraphs and list items, counted by the heading they stand under and their text (one read of
+ * each child). A section moved by the structure repair keeps its heading, so its paragraphs keep their keys; the same
+ * words under another heading are another key.
+ */
+function minutesGuardTextCounts_(body) {
+  const T = DocumentApp.ElementType;
+  const NORMAL = DocumentApp.ParagraphHeading.NORMAL;
+  const counts = {};
+  let headingText = '';
+  for (let i = 0, n = body.getNumChildren(); i < n; i++) {
+    const c = body.getChild(i);
+    const type = c.getType();
+    if (type !== T.PARAGRAPH && type !== T.LIST_ITEM) continue;
+    const p = type === T.PARAGRAPH ? c.asParagraph() : c.asListItem();
+    const text = p.getText();
+    if (p.getHeading() !== NORMAL) { headingText = text; continue; }
+    const key = minutesGuardKey_(headingText, text);
+    counts[key] = (counts[key] || 0) + 1;
+  }
+  return counts;
+}
+
+/**
+ * Before the document is saved: every recorded paragraph that is gone and whose text is not in the document elsewhere
+ * goes back where it stood -- after the element that stood before it (or the paragraph put back before it), else at the
+ * end of its section. Returns what was removed ({ text, heading, stage, restored }).
+ */
+function minutesGuardRestore_(body) {
+  if (!MINUTES_GUARD_.active) return [];
+  if (MINUTES_GUARD_.restoredOnce) return MINUTES_GUARD_.lost;      // a failure after the restore: said already
+  minutesGuardCheck_('the end of the update', true);
+  MINUTES_GUARD_.restoredOnce = true;
+  MINUTES_GUARD_.frozen = true;
+  const started = Date.now();
+  try {
+    return minutesGuardRestoreGone_(body);
+  } catch (e) {
+    // The guard never fails an update: what it found so far stays in the result.
+    Logger.log('Minutes guard: the end check could not finish (' + e.message + ').');
+    return MINUTES_GUARD_.lost;
+  } finally {
+    MINUTES_GUARD_.ms += Date.now() - started;
+  }
+}
+
+function minutesGuardRestoreGone_(body) {
+  const gone = MINUTES_GUARD_.items.filter(function (x) { return !!x.lostAt; });
+  if (!gone.length) return [];
+  // Until it is known what was put back, every gone paragraph counts as removed and not put back.
+  MINUTES_GUARD_.lost = gone.map(function (x) { return { text: x.text, heading: x.headingText, stage: x.lostAt, restored: false }; });
+  const T = DocumentApp.ElementType;
+  const NORMAL = DocumentApp.ParagraphHeading.NORMAL;
+  // Moved, not lost: the same text under the same heading, beyond the recorded paragraphs still in place (a section the
+  // structure repair moved keeps its heading). The same words under another heading do not count.
+  const counts = minutesGuardTextCounts_(body);
+  MINUTES_GUARD_.items.forEach(function (x) { if (!x.lostAt) { const k = minutesGuardKey_(x.headingText, x.text); counts[k] = (counts[k] || 0) - 1; } });
+  const lost = gone.filter(function (x) {
+    const k = minutesGuardKey_(x.headingText, x.text);
+    if ((counts[k] || 0) > 0) { counts[k]--; x.moved = true; Logger.log('Minutes guard: the typed paragraph under ' + minutesGuardWhere_(x.headingText) + ' is in the document elsewhere (moved with its section), not put back.'); return false; }
+    return true;
+  });
+  MINUTES_GUARD_.lost = lost.map(function (x) { return { text: x.text, heading: x.headingText, stage: x.lostAt, restored: false }; });
+  const byOriginal = function (el) { return MINUTES_GUARD_.items.filter(function (y) { return y.original === el; })[0] || null; };
+  lost.forEach(function (x) {
+    let restored = false;
+    try {
+      let at = -1;
+      const before = x.prev ? byOriginal(x.prev) : null;
+      const anchor = before && before.restored ? before.el : x.prev;
+      if (anchor && !minutesGuardDetached_(anchor)) at = body.getChildIndex(anchor) + 1;
+      else if (x.heading && !minutesGuardDetached_(x.heading)) {
+        at = body.getChildIndex(x.heading) + 1;
+        while (at < body.getNumChildren()) {
+          const c = body.getChild(at);
+          const type = c.getType();
+          if ((type === T.PARAGRAPH || type === T.LIST_ITEM) && (type === T.PARAGRAPH ? c.asParagraph() : c.asListItem()).getHeading() !== NORMAL) break;
+          at++;
+        }
+      }
+      if (at >= 0) {
+        if (x.copy && x.type === T.LIST_ITEM) x.el = body.insertListItem(at, x.copy.copy());
+        else if (x.copy) x.el = body.insertParagraph(at, x.copy.copy());
+        else x.el = body.insertParagraph(at, x.text);
+        restored = true;
+      }
+    } catch (e) {
+      Logger.log('Minutes guard: the typed paragraph under ' + minutesGuardWhere_(x.headingText) + ' could not be put back (' + e.message + ').');
+    }
+    x.restored = restored;
+    Logger.log('Minutes guard: TYPED TEXT REMOVED by ' + x.lostAt + ': a paragraph of ' + x.text.length + ' characters under ' + minutesGuardWhere_(x.headingText) +
+      (restored ? '; put back where it stood.' : '; NOT put back (its place is gone).'));
+  });
+  MINUTES_GUARD_.lost = lost.map(function (x) { return { text: x.text, heading: x.headingText, stage: x.lostAt, restored: !!x.restored }; });
+  return MINUTES_GUARD_.lost;
+}
+
+/**
+ * After the save and the Docs API steps (status dropdowns, Goes to Plenary): the saved document, opened again, still
+ * holds each recorded text (as many times as recorded). Read only: what is missing is said, not written back -- it may
+ * also have been changed by hand while the update ran.
+ */
+function minutesGuardAfterSave_(context) {
+  if (!MINUTES_GUARD_.active) return [];
+  MINUTES_GUARD_.active = false;
+  if (!MINUTES_GUARD_.trace) {
+    if (MINUTES_GUARD_.recorded) Logger.log('[PERF] minutes guard (record, checks, restore): ' + MINUTES_GUARD_.ms + ' ms');
+    return [];
+  }
+  const started = Date.now();
+  const out = [];
+  try {
+    let body;
+    if (!context && MINUTES_GUARD_.documentId) body = reopenReportDocument_(MINUTES_GUARD_.documentId).getBody();
+    else body = getReportBody_(context);
+    const counts = minutesGuardTextCounts_(body);
+    MINUTES_GUARD_.items.forEach(function (x) {
+      const k = minutesGuardKey_(x.headingText, x.text);
+      if ((counts[k] || 0) > 0) { counts[k]--; return; }
+      if (x.lostAt && !x.moved && !x.restored) return;      // said already (removed before the save, not put back)
+      out.push({ text: x.text, heading: x.headingText, stage: 'the save or the Docs API steps after it (status dropdowns, Goes to Plenary), or changed by hand while the update ran', restored: false });
+      Logger.log('Minutes guard: typed text NOT in the saved document: a paragraph of ' + x.text.length + ' characters under ' + minutesGuardWhere_(x.headingText) + '.');
+    });
+  } catch (e) {
+    Logger.log('Minutes guard: the saved document could not be checked (' + e.message + ').');
+  }
+  MINUTES_GUARD_.afterSave = out;
+  MINUTES_GUARD_.ms += Date.now() - started;
+  Logger.log('[PERF] minutes guard (record, checks, restore, saved-document check): ' + MINUTES_GUARD_.ms + ' ms');
+  return out;
+}
+
+/** What the update's result says about typed text: null when nothing was removed. */
+function minutesGuardResult_() {
+  const all = (MINUTES_GUARD_.lost || []).concat(MINUTES_GUARD_.afterSave || []);
+  if (!all.length) return null;
+  return { recorded: MINUTES_GUARD_.recorded, removed: all };
+}
+
+/** The last line of the update's log. */
+function minutesGuardCompleteLine_() {
+  return minutesGuardResult_() ? '=== NOT COMPLETE: typed text was removed during this update (Minutes guard, above) ===' : '=== COMPLETE ===';
+}
+
+/** Pure: the message of Update Report Now for `guard` (minutesGuardResult_()), '' for none. */
+function describeMinutesGuard_(guard) {
+  if (!guard || !guard.removed || !guard.removed.length) return '';
+  const allBack = guard.removed.every(function (x) { return x.restored; });
+  return '⚠️ TEXT TYPED IN THE REPORT WAS REMOVED during this update' + (allBack ? ' and has been PUT BACK' : '') + ':\n' +
+    guard.removed.slice(0, 10).map(function (x) { return '• "' + x.text.slice(0, 80) + '" (under ' + x.heading.slice(0, 60) + ') -- ' + (/^the save/.test(x.stage) ? 'missing after ' + x.stage : 'removed by ' + x.stage) + (x.restored ? '; put back' : '; NOT put back -- check it, and restore it from File › Version history if it is gone'); }).join('\n') +
+    (guard.removed.length > 10 ? '\n• ...' : '') +
+    '\nThis is a defect: send this message and the Execution log (Extensions › Apps Script › Executions) to the report maintainer.';
 }
 
 // =========================================================

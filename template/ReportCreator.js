@@ -1265,6 +1265,12 @@ function updateReportNow() {
 
 /** The error text for a result of continuousUpdateCore_(), or '' when the update completed (pure). */
 function describeUpdateReportNowFailure_(result) {
+  // Live test B: typed text an update removed is said first, before everything else it says (ISSUE 38 section).
+  const guardText = result && result.minutesGuard && typeof describeMinutesGuard_ === 'function' ? describeMinutesGuard_(result.minutesGuard) : '';
+  if (guardText) {
+    const rest = describeUpdateReportNowFailure_(Object.assign({}, result, { minutesGuard: null }));
+    return guardText + (rest ? '\n\n' + rest : '');
+  }
   // Issue #36: what is said about linked meetings -- TDocs not placed, a missing mark ('' when nothing).
   function describeLinkedMeetingsOutcome_() {
     const skipped = (result && result.linkedSkipped) || [];

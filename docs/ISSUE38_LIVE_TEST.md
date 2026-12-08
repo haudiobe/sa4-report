@@ -83,6 +83,36 @@ Notes:
    Yes. Expected: the Audio headings 1.0–1.9 with the administration under 1.1/1.2; all 13 TDocs under 1.7; the minutes
    line is gone from the report and kept in the copy.
 
+## B2. 87022, minutes preservation with the minutes guard (release blocker, 2026-12-04)
+
+Live test B lost "MINUTES TEST 1" after Update Report Now. Run this on a **new** disposable report, made from the
+template copy after the candidate with the minutes guard was pushed to it. Leave the first 87022 report as it is.
+
+1. Reload the template copy. About / Template Release Info: T-2026.10.37 / 2.32.0 at the new commit.
+2. Create New SA4 Report for 87022. Rename it at once `DISPOSABLE T-2026.10.37 87022 B2`. Finish Report Setup.
+3. Agenda Source… → the workbook → **1.7** only → 1.10 / 1.11 → confirmations → Use this agenda. Build Report from
+   Scratch; rename it back to `DISPOSABLE T-2026.10.37 87022 B2`. Update Report Now once.
+4. Agenda Source… → the whole **Audio** section → Preview → tick the rebuild box → Use this agenda (PENDING).
+5. Check the editing mode (top right): **Editing**, not Suggesting. Under 1.7, click the empty line below the first TDoc
+   table and type `MINUTES TEST 1`. Wait until the title bar says the document is saved (about 10 s).
+6. **Update Report Now.** Then:
+   - is `MINUTES TEST 1` still there?
+   - Extensions › Apps Script › Executions → the last updateReportNow → copy the lines that start with
+     `Minutes guard:` and the last `===` line.
+7. Only if step 6 kept it: switch to **Suggesting**, type `MINUTES TEST 2` on the next empty line under 1.7, switch
+   back to Editing, wait, Update Report Now, and report the same lines. (This checks the Suggesting-mode explanation.)
+
+How to read it:
+
+- `Minutes guard: 1 typed paragraph(s) … (under 1.7)` and `=== COMPLETE ===`, text there: preserved (pass).
+- `Minutes guard: 0 typed paragraph(s)` while the text was on screen: the script never saw it (editor not saved, or a
+  suggestion); the update did not remove it.
+- `TYPED TEXT REMOVED by <stage>` and `=== NOT COMPLETE …`: the stage that removed it; the guard put it back. Send the
+  lines: this names the defect.
+- `Minutes guard: 1 typed paragraph(s)` and `=== COMPLETE ===`, but the text is gone: it went after the save (the Docs
+  API steps: status dropdowns, Goes to Plenary) or outside the script. Send the lines; the next diagnosis is a run with
+  the document property `MINUTES_GUARD` = `trace`, which reads the saved document again.
+
 ## C. 87027, item 5.5.7 only (a nested child; the "Documents" heading)
 
 1. Agenda Source… → the workbook → tick **5.5.7** only → Preview. Expected:
