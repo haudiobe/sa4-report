@@ -258,8 +258,13 @@ console.log('source-structure: validateRevisionsUrlCandidate_() is called from N
     const trimmed = line.trim();
     return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*');
   });
-  check('no non-comment call site of validateRevisionsUrlCandidate_() exists outside its own definition',
-    nonCommentCallSites.length, 0);
+  // Issue #36: the one explicit action that asks for a drafts folder by itself is Linked Meetings… > Preview
+  // (linkedMeetingPreview_(), a user action, never the Resolve dialog). Every other line is as before.
+  const previewStart = source.replace(/\r/g, '').indexOf('\nfunction linkedMeetingPreview_(');
+  const previewSource = previewStart === -1 ? '' : source.replace(/\r/g, '').slice(previewStart, source.replace(/\r/g, '').indexOf('\n}\n', previewStart));
+  const inPreview = nonCommentCallSites.filter((line) => previewSource.indexOf(line.replace(/\r/g, '')) !== -1);
+  check('no non-comment call site of validateRevisionsUrlCandidate_() exists outside its own definition (but the Linked Meetings preview, issue #36)',
+    [nonCommentCallSites.length - inPreview.length, inPreview.length], [0, 1]);
 }
 
 // ========================================================== summary =======

@@ -246,7 +246,8 @@ console.log('7. once, after the setup, and not from the meeting lookup');
   const callers = (src) => withoutComments(src).split('\nfunction ').filter((f) => /validateRevisionsUrlCandidate_\(|fetchRevisionsUrlCandidate_\(/.test(f.slice(f.indexOf('(')))).map((f) => f.slice(0, f.indexOf('(')));
   // (The step after a Save of Configure Meeting is the second place: tests/configure-meeting-setup-parity.test.js.)
   check('the folder is asked for from the first run and from the step after a Save of Configure Meeting only: the meeting lookup still derives it without a request (source)',
-    [callers(CODE), callers(CREATOR)], [['validateRevisionsUrlCandidate_', 'diagnoseMeetingResolverTiming_'], ['afterTemplateConfigurationSaved_', 'liveTemplateDeps_']]);
+    // Issue #36: and the explicit Preview of Linked Meetings… (a linked meeting's drafts folder).
+    [callers(CODE), callers(CREATOR)], [['validateRevisionsUrlCandidate_', 'diagnoseMeetingResolverTiming_', 'linkedMeetingPreview_'], ['afterTemplateConfigurationSaved_', 'liveTemplateDeps_']]);
   const lookedUp = createReport(GM.getMeetings86172, ROWS_MBS, '86172', {});
   check('creating the report asked nothing either: its network was down, and the report was created', [lookedUp.created.ok, payloadOf(lookedUp.s, lookedUp.description).config.revisionsUrl], [true, '']);
   check('the candidate is recorded under its own key, which no report code reads as a folder (source)',
