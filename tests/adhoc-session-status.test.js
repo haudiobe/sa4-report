@@ -747,7 +747,7 @@ console.log('9. main-meeting reports and reports without sessions; menu; source'
 
   // Menu.
   const adhoc = openMenu(Object.assign({ SA4_BOOTSTRAP_STATE: 'done' }, WITH_SESSIONS));
-  check('ad-hoc report: Post-meeting Statistics… is the last item of Sessions and Attendance', [adhoc.sub.entries.length, adhoc.sub.entries[6]], [7, { label: 'Post-meeting Statistics…', fn: 'showAdhocSessionStatistics' }]); // + Linked Meetings… (issue #36)
+  check('ad-hoc report: Post-meeting Statistics… is the last item of Sessions and Attendance', [adhoc.sub.entries.length, adhoc.sub.entries[7]], [8, { label: 'Post-meeting Statistics…', fn: 'showAdhocSessionStatistics' }]); // + Linked Meetings… (issue #36), Agenda Source… (issue #38)
   check('its function exists and is public; Report Status Summary is where it was', [typeof adhoc.loaded.sandbox.showAdhocSessionStatistics, /"Report Status Summary","fn":"analyzeReportStatus"/.test(adhoc.text)], ['function', true]);
   check('main-meeting report, new report, master template, CENTRAL / Legacy: no such item', [openMenu(Object.assign({}, WITH_SESSIONS, { MEETING_TYPE: 'main' })).text, openMenu({}).text, openMenu(WITH_SESSIONS, { docId: TEMPLATE_ID }).text, openMenu(WITH_SESSIONS, { release: false }).text].map((t) => /Statistics/.test(t)), [false, false, false, false]);
   check('ReportCreator.js: one more menu item, nothing else', (CREATOR.match(/Statistics|showAdhocSessionStatistics|SessionStatus/g) || []).length, 2);
