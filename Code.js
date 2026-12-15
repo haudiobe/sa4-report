@@ -1,6 +1,6 @@
 /*******************************
  * SA4 Report Generator + Email/Revisions Collector
- * Version: 2.32.0 (2026-12-03)
+ * Version: 2.32.1 (2026-12-15)
  * - NO global name collisions
  * - RSS/A1 + Revisions restored
  * - Agenda Item rows preserved/merged
@@ -8,6 +8,12 @@
  *   scheduler, document context/state abstraction, live-verified
  *
  * CHANGELOG
+ * 2.32.1 (2026-12-15)
+ *   - The RTC ad-hoc TDoc series S4aR is recognized (SA4_TDOC_FAMILIES,
+ *     key rtc-adhoc-s4), besides A4aR. Before, no TDoc of an RTC ad-hoc
+ *     Portal list was recognized, and the TDoc list identity refused the
+ *     list ("it has no TDoc"): the first RTC AHG report could not be built.
+ *     The identity rules are unchanged.
  * 2.32.0 (2026-12-03)
  *   (Issue #38, with issue #36.)
  *   - Uploaded agenda for ad-hoc reports, opt-in (AGENDA_SOURCE
@@ -7357,9 +7363,19 @@ function parseAnchors_(html) {
 // families verified in SA4-ARCH-005/006 against real, currently-live 3GPP
 // FTP material. Each entry's `prefix` is the EXACT canonical casing found in
 // real documents (e.g. Readme_Audio.txt, real TDoc-list filenames) -- this
-// is deliberately NOT derived from the report-type name (RTC's real prefix
-// is `A4aR`, not `S4aR`; MBS's is `S4aI`, not `S4aM` -- guessing by symmetry
-// was explicitly wrong for both, per the evidence).
+// is deliberately NOT derived from the report-type name (MBS's is `S4aI`,
+// not `S4aM` -- guessing by symmetry was wrong, per the evidence).
+//
+// RTC has TWO verified series (corrected 2026-12-15): `S4aR` is the RTC
+// ad-hoc series of the Portal TDoc lists and of SA4_RTC/Docs/ (S4aR22..26:
+// S4aR260001..174 in 2026; meeting 87020, "SA4-e (AH) RTC SWG post 138/1",
+// lists S4aR260158..174). `A4aR` was used too: the list of "SA4-e (AH) RTC
+// SWG post 136" numbered its TDocs A4aR260033..099 (FTP: A4aR260033..097),
+// and S4aR260098/099 are later, other documents. Both stay recognized as
+// they are written; nothing maps one prefix to the other. The earlier claim
+// "RTC is A4aR, not S4aR" sampled only those files; with it, no TDoc of an
+// RTC ad-hoc list was recognized and the TDoc list identity refused the list
+// ("it has no TDoc").
 //
 // Unverified/unconfirmed series (MTSI, EVS, SQ, ...) are intentionally
 // ABSENT: an unrecognized prefix must stay unrecognized rather than being
@@ -7377,7 +7393,8 @@ const SA4_TDOC_FAMILIES = [
   { key: 'plenary-adhoc', family: 'adhoc', seriesCode: 'P',  prefix: 'S4aP', reportFamily: null, body: 'S4aP(\\d{6})(?!\\d)' },
   { key: 'video-adhoc',   family: 'adhoc', seriesCode: 'V',  prefix: 'S4aV', reportFamily: 'Video', body: 'S4aV(\\d{6})(?!\\d)' },
   { key: 'mbs-adhoc',     family: 'adhoc', seriesCode: 'I',  prefix: 'S4aI', reportFamily: 'MBS', body: 'S4aI(\\d{6})(?!\\d)' },
-  { key: 'rtc-adhoc',     family: 'adhoc', seriesCode: 'R',  prefix: 'A4aR', reportFamily: 'RTC', body: 'A4aR(\\d{6})(?!\\d)' }
+  { key: 'rtc-adhoc',     family: 'adhoc', seriesCode: 'R',  prefix: 'A4aR', reportFamily: 'RTC', body: 'A4aR(\\d{6})(?!\\d)' },
+  { key: 'rtc-adhoc-s4',  family: 'adhoc', seriesCode: 'R',  prefix: 'S4aR', reportFamily: 'RTC', body: 'S4aR(\\d{6})(?!\\d)' }
 ];
 
 /**
@@ -29536,7 +29553,7 @@ function docTableToHtml_(table, documentUrl) {
  * check every other consumer in this file uses (parseExactSA4DocumentId_()/
  * SA4_TDOC_FAMILIES) -- never a second, hand-rolled regex, and never
  * limited to one series: every family that registry recognizes (S4-,
- * S4aA, S4aP, S4aV, S4aI, A4aR) is accepted here exactly as it already is
+ * S4aA, S4aP, S4aV, S4aI, A4aR, S4aR) is accepted here exactly as it is
  * everywhere else in this codebase.
  */
 function isPlausibleTdocIdentifier_(value) {

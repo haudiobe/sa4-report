@@ -51,7 +51,8 @@ const TDOC_ONLY = [
   ['S4aA', 'audio-adhoc', 'Audio'],
   ['S4aV', 'video-adhoc', 'Video'],
   ['S4aI', 'mbs-adhoc', 'MBS'],
-  ['A4aR', 'rtc-adhoc', 'RTC']
+  ['A4aR', 'rtc-adhoc', 'RTC'],
+  ['S4aR', 'rtc-adhoc-s4', 'RTC']
 ];
 TDOC_ONLY.forEach(([prefix, key, family]) => {
   const r = infer({ meetingType: 'adhoc', meetingName: 'SA4 ad hoc', tdocFamilyKeys: { [key]: 3 } });
@@ -116,7 +117,7 @@ console.log('inferReportFamily_ -- supported families come from existing constan
   check('no hard-coded S4aA/S4aV/S4aI/A4aR mapping in the helper (the registry is reused)', /S4aA|S4aV|S4aI|A4aR/.test(body), false);
   const registry = JSON.parse(vm.runInContext('JSON.stringify(SA4_TDOC_FAMILIES)', pure)).filter((f) => f.reportFamily).map((f) => [f.prefix, f.reportFamily]);
   check('canonical registry maps the four SWG series and leaves S4aP/S4- unmapped',
-    registry, [['S4aA', 'Audio'], ['S4aV', 'Video'], ['S4aI', 'MBS'], ['A4aR', 'RTC']]);
+    registry, [['S4aA', 'Audio'], ['S4aV', 'Video'], ['S4aI', 'MBS'], ['A4aR', 'RTC'], ['S4aR', 'RTC']]);
 }
 
 // ------------------------------------------------------------ meeting type

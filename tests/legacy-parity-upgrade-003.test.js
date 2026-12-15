@@ -111,7 +111,7 @@ console.log('supported families come from the existing registry, not a second un
   const registry = JSON.parse(vm.runInContext('JSON.stringify(SA4_TDOC_FAMILIES)', pure));
   check('canonical registry maps the four SWG series and leaves S4aP/S4- unmapped',
     registry.filter((f) => f.reportFamily).map((f) => [f.prefix, f.reportFamily]),
-    [['S4aA', 'Audio'], ['S4aV', 'Video'], ['S4aI', 'MBS'], ['A4aR', 'RTC']]);
+    [['S4aA', 'Audio'], ['S4aV', 'Video'], ['S4aI', 'MBS'], ['A4aR', 'RTC'], ['S4aR', 'RTC']]);
   const src = fs.readFileSync(CODE_JS_PATH, 'utf8');
   const body = src.slice(src.indexOf('function inferReportFamily_('), src.indexOf('function buildReportFamilyInfo_('));
   check('no meeting-specific (85916/86178/ULBC) constant in the inference code', /85916|86178|ULBC/i.test(body), false);

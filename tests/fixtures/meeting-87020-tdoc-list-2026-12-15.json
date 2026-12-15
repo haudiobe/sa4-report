@@ -1,0 +1,183 @@
+{
+ "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=87020",
+ "meeting": "SA4-e (AH) RTC SWG post 138/1 (2026-12-16 - Online)",
+ "fetchedAt": "2026-12-15T20:19Z",
+ "workbookSha256": "da005f8c35770b3ef9b988098100ad2f9756744d67df4ea0e339bdbf519f3d03",
+ "note": "Sheet TDoc_List: 19 raw rows (header, 17 TDocs, 1 empty row). Only the columns the tests use; titles left out. uploaded = the Uploaded cell is not empty.",
+ "header": [
+  "TDoc",
+  "Title",
+  "Source",
+  "Contact",
+  "Contact ID",
+  "Type",
+  "For",
+  "Abstract",
+  "Secretary Remarks",
+  "Agenda item sort order",
+  "Agenda item",
+  "Agenda item description",
+  "TDoc sort order within agenda item",
+  "TDoc Status",
+  "Reservation date",
+  "Uploaded",
+  "Is revision of",
+  "Revised to",
+  "Release",
+  "Spec",
+  "Version",
+  "Related WIs",
+  "CR",
+  "CR revision",
+  "CR category",
+  "TSG CR Pack",
+  "UICC",
+  "ME",
+  "RAN",
+  "CN",
+  "Clauses Affected",
+  "Reply to",
+  "To",
+  "Cc",
+  "Original LS",
+  "Reply in"
+ ],
+ "tdocs": [
+  {
+   "id": "S4aR260158",
+   "type": "CR",
+   "agenda": "4.4",
+   "status": "available",
+   "reservedAt": "03/12/2026 12:00:54",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260159",
+   "type": "discussion",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "09/12/2026 09:04:54",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260160",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 02:54:30",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260161",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 02:57:14",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260162",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 02:58:32",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260163",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 03:00:04",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260164",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 03:01:11",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260165",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 03:02:27",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260166",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "reserved",
+   "reservedAt": "11/12/2026 11:10:59",
+   "uploaded": false
+  },
+  {
+   "id": "S4aR260167",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 12:53:28",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260168",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 13:37:42",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260169",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 15:48:45",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260170",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 16:20:53",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260171",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 16:24:00",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260172",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 21:07:09",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260173",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 22:20:54",
+   "uploaded": true
+  },
+  {
+   "id": "S4aR260174",
+   "type": "pCR",
+   "agenda": "4.5",
+   "status": "available",
+   "reservedAt": "11/12/2026 22:57:10",
+   "uploaded": true
+  }
+ ]
+}
