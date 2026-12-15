@@ -886,6 +886,10 @@ const I38_CREATOR_CHANGES = [
 // The RTC ad-hoc series S4aR (2026-12-15; tests/rtc-adhoc-prefix.test.js): the newest layer, taken out before issue #38.
 // One registry entry and the corrected registry comment [now, before].
 const RTC_S4AR_CHANGES = [
+  [" * Version: 2.32.1 (2026-12-15)",
+   " * Version: 2.32.0 (2026-12-03)"],
+  [" * CHANGELOG\n * 2.32.1 (2026-12-15)\n *   - The RTC ad-hoc TDoc series S4aR is recognized (SA4_TDOC_FAMILIES,\n *     key rtc-adhoc-s4), besides A4aR. Before, no TDoc of an RTC ad-hoc\n *     Portal list was recognized, and the TDoc list identity refused the\n *     list (\"it has no TDoc\"): the first RTC AHG report could not be built.\n *     The identity rules are unchanged.\n",
+   " * CHANGELOG\n"],
   ["// is deliberately NOT derived from the report-type name (MBS's is `S4aI`,\n// not `S4aM` -- guessing by symmetry was wrong, per the evidence).\n//\n// RTC has TWO verified series (corrected 2026-12-15): `S4aR` is the RTC\n// ad-hoc series of the Portal TDoc lists and of SA4_RTC/Docs/ (S4aR22..26:\n// S4aR260001..174 in 2026; meeting 87020, \"SA4-e (AH) RTC SWG post 138/1\",\n// lists S4aR260158..174). `A4aR` also exists there (A4aR260033..097, no\n// number shared with S4aR) and stays recognized. The earlier claim \"RTC is\n// A4aR, not S4aR\" sampled only those files; with it, no TDoc of an RTC\n// ad-hoc list was recognized and the TDoc list identity refused the list\n// (\"it has no TDoc\").\n",
    "// is deliberately NOT derived from the report-type name (RTC's real prefix\n// is `A4aR`, not `S4aR`; MBS's is `S4aI`, not `S4aM` -- guessing by symmetry\n// was explicitly wrong for both, per the evidence).\n"],
   ["  { key: 'rtc-adhoc',     family: 'adhoc', seriesCode: 'R',  prefix: 'A4aR', reportFamily: 'RTC', body: 'A4aR(\\\\d{6})(?!\\\\d)' },\n  { key: 'rtc-adhoc-s4',  family: 'adhoc', seriesCode: 'R',  prefix: 'S4aR', reportFamily: 'RTC', body: 'S4aR(\\\\d{6})(?!\\\\d)' }\n];",

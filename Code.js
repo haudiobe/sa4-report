@@ -1,6 +1,6 @@
 /*******************************
  * SA4 Report Generator + Email/Revisions Collector
- * Version: 2.32.0 (2026-12-03)
+ * Version: 2.32.1 (2026-12-15)
  * - NO global name collisions
  * - RSS/A1 + Revisions restored
  * - Agenda Item rows preserved/merged
@@ -8,6 +8,12 @@
  *   scheduler, document context/state abstraction, live-verified
  *
  * CHANGELOG
+ * 2.32.1 (2026-12-15)
+ *   - The RTC ad-hoc TDoc series S4aR is recognized (SA4_TDOC_FAMILIES,
+ *     key rtc-adhoc-s4), besides A4aR. Before, no TDoc of an RTC ad-hoc
+ *     Portal list was recognized, and the TDoc list identity refused the
+ *     list ("it has no TDoc"): the first RTC AHG report could not be built.
+ *     The identity rules are unchanged.
  * 2.32.0 (2026-12-03)
  *   (Issue #38, with issue #36.)
  *   - Uploaded agenda for ad-hoc reports, opt-in (AGENDA_SOURCE
