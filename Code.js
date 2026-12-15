@@ -7357,9 +7357,17 @@ function parseAnchors_(html) {
 // families verified in SA4-ARCH-005/006 against real, currently-live 3GPP
 // FTP material. Each entry's `prefix` is the EXACT canonical casing found in
 // real documents (e.g. Readme_Audio.txt, real TDoc-list filenames) -- this
-// is deliberately NOT derived from the report-type name (RTC's real prefix
-// is `A4aR`, not `S4aR`; MBS's is `S4aI`, not `S4aM` -- guessing by symmetry
-// was explicitly wrong for both, per the evidence).
+// is deliberately NOT derived from the report-type name (MBS's is `S4aI`,
+// not `S4aM` -- guessing by symmetry was wrong, per the evidence).
+//
+// RTC has TWO verified series (corrected 2026-12-15): `S4aR` is the RTC
+// ad-hoc series of the Portal TDoc lists and of SA4_RTC/Docs/ (S4aR22..26:
+// S4aR260001..174 in 2026; meeting 87020, "SA4-e (AH) RTC SWG post 138/1",
+// lists S4aR260158..174). `A4aR` also exists there (A4aR260033..097, no
+// number shared with S4aR) and stays recognized. The earlier claim "RTC is
+// A4aR, not S4aR" sampled only those files; with it, no TDoc of an RTC
+// ad-hoc list was recognized and the TDoc list identity refused the list
+// ("it has no TDoc").
 //
 // Unverified/unconfirmed series (MTSI, EVS, SQ, ...) are intentionally
 // ABSENT: an unrecognized prefix must stay unrecognized rather than being
@@ -7377,7 +7385,8 @@ const SA4_TDOC_FAMILIES = [
   { key: 'plenary-adhoc', family: 'adhoc', seriesCode: 'P',  prefix: 'S4aP', reportFamily: null, body: 'S4aP(\\d{6})(?!\\d)' },
   { key: 'video-adhoc',   family: 'adhoc', seriesCode: 'V',  prefix: 'S4aV', reportFamily: 'Video', body: 'S4aV(\\d{6})(?!\\d)' },
   { key: 'mbs-adhoc',     family: 'adhoc', seriesCode: 'I',  prefix: 'S4aI', reportFamily: 'MBS', body: 'S4aI(\\d{6})(?!\\d)' },
-  { key: 'rtc-adhoc',     family: 'adhoc', seriesCode: 'R',  prefix: 'A4aR', reportFamily: 'RTC', body: 'A4aR(\\d{6})(?!\\d)' }
+  { key: 'rtc-adhoc',     family: 'adhoc', seriesCode: 'R',  prefix: 'A4aR', reportFamily: 'RTC', body: 'A4aR(\\d{6})(?!\\d)' },
+  { key: 'rtc-adhoc-s4',  family: 'adhoc', seriesCode: 'R',  prefix: 'S4aR', reportFamily: 'RTC', body: 'S4aR(\\d{6})(?!\\d)' }
 ];
 
 /**

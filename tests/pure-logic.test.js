@@ -285,8 +285,9 @@ function check(name, actual, expected) {
     sandbox.normalizeTdoc_('s4aa260090'), 'S4aA260090');
   check('an unverified lookalike prefix is still rejected (S4aM is NOT MBS\'s real prefix)',
     sandbox.normalizeTdoc_('S4aM260001'), '');
-  check('an unverified lookalike prefix is still rejected (S4aR is NOT RTC\'s real prefix)',
-    sandbox.normalizeTdoc_('S4aR260001'), '');
+  // Corrected 2026-12-15: S4aR IS RTC's ad-hoc series (Portal lists, SA4_RTC/Docs/ 2022-2026); A4aR stays recognized too.
+  check('RTC ad-hoc: S4aR260158 is recognized (the series of the Portal lists; tests/rtc-adhoc-prefix.test.js)',
+    sandbox.normalizeTdoc_('S4aR260158'), 'S4aR260158');
 }
 
 {

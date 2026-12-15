@@ -591,6 +591,8 @@ reshapes the profile recommendation.
 
 ## B.3 — TDoc identifier family survey (verified table)
 
+> **Correction (2026-12-15).** The RTC row below is wrong. `SA4_RTC/Docs/` holds `S4aR` documents from 2022 to 2026 (S4aR260001–174 in 2026), and the Portal TDoc lists use `S4aR`: meeting 87020, "SA4-e (AH) RTC SWG post 138/1", lists S4aR260158–174. `A4aR` also exists there (A4aR260033–097, no number shared with S4aR). The survey sampled only those files. Because `SA4_TDOC_FAMILIES` registered A4aR alone, the first RTC ad-hoc report could not be built ("The TDoc list was not used: … (it has no TDoc)"). Both series are now registered (`rtc-adhoc` A4aR, `rtc-adhoc-s4` S4aR); see `tests/rtc-adhoc-prefix.test.js`.
+
 | SWG / area | Prefix | Example (verified) | Source |
 |---|---|---|---|
 | Audio | `S4aA` | `S4aA260090` | `Readme_Audio.txt` (explicit: *"prefix designation for adhoc meetings changed to 'S4aA22'..."*) + `SA4_Audio/Docs/` listing |

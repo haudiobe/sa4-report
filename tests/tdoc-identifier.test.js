@@ -69,6 +69,10 @@ check('RTC ad-hoc: A4aR260097 (note: A4 root, not S4)',
   sandbox.parseSA4DocumentId_('A4aR260097'),
   valid('A4aR260097', 'adhoc', 'rtc-adhoc', 'R', '26', '0097'));
 
+check('RTC ad-hoc: S4aR260158 (the series of the Portal lists, e.g. meeting 87020)',
+  sandbox.parseSA4DocumentId_('S4aR260158'),
+  valid('S4aR260158', 'adhoc', 'rtc-adhoc-s4', 'R', '26', '0158'));
+
 // -------------------------------------------------------------- 2. whitespace
 
 console.log('whitespace handling');
@@ -154,7 +158,7 @@ console.log('family isolation (registry is authoritative -- tested through the p
 [
   'S4aB260001', 'S4aC260001', 'S4aD260001', 'S4aE260001', 'S4aF260001',
   'S4aM260001', // the "obvious but wrong" guess for MBS (real prefix is S4aI)
-  'S4aR260001', // the "obvious but wrong" guess for RTC (real prefix is A4aR)
+  // (S4aR is no longer here: it IS the RTC ad-hoc series, corrected 2026-12-15 -- tests/rtc-adhoc-prefix.test.js.)
   'A4aA260001', 'A4aV260001', 'A4aP260001'
 ].forEach(id => {
   check(`${id} is rejected (unverified/incorrect lookalike prefix)`, sandbox.parseSA4DocumentId_(id).isValid, false);
