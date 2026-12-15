@@ -7369,10 +7369,12 @@ function parseAnchors_(html) {
 // RTC has TWO verified series (corrected 2026-12-15): `S4aR` is the RTC
 // ad-hoc series of the Portal TDoc lists and of SA4_RTC/Docs/ (S4aR22..26:
 // S4aR260001..174 in 2026; meeting 87020, "SA4-e (AH) RTC SWG post 138/1",
-// lists S4aR260158..174). `A4aR` also exists there (A4aR260033..097, no
-// number shared with S4aR) and stays recognized. The earlier claim "RTC is
-// A4aR, not S4aR" sampled only those files; with it, no TDoc of an RTC
-// ad-hoc list was recognized and the TDoc list identity refused the list
+// lists S4aR260158..174). `A4aR` was used too: the list of "SA4-e (AH) RTC
+// SWG post 136" numbered its TDocs A4aR260033..099 (FTP: A4aR260033..097),
+// and S4aR260098/099 are later, other documents. Both stay recognized as
+// they are written; nothing maps one prefix to the other. The earlier claim
+// "RTC is A4aR, not S4aR" sampled only those files; with it, no TDoc of an
+// RTC ad-hoc list was recognized and the TDoc list identity refused the list
 // ("it has no TDoc").
 //
 // Unverified/unconfirmed series (MTSI, EVS, SQ, ...) are intentionally
@@ -29551,7 +29553,7 @@ function docTableToHtml_(table, documentUrl) {
  * check every other consumer in this file uses (parseExactSA4DocumentId_()/
  * SA4_TDOC_FAMILIES) -- never a second, hand-rolled regex, and never
  * limited to one series: every family that registry recognizes (S4-,
- * S4aA, S4aP, S4aV, S4aI, A4aR) is accepted here exactly as it already is
+ * S4aA, S4aP, S4aV, S4aI, A4aR, S4aR) is accepted here exactly as it is
  * everywhere else in this codebase.
  */
 function isPlausibleTdocIdentifier_(value) {
