@@ -64,7 +64,7 @@ console.log('resolveMeetingCoreById_() -- GetMeetings [+ conditional GetiCal] ON
   check('86178 core: tb/tbId resolve', [result.meeting.tb, result.meeting.tbId], [FIXTURES.getMeetings86178[0].TB, FIXTURES.getMeetings86178[0].TBId]);
   check('86178 core: ftpBase resolves', /\/SA4_Plenary\/Docs\/$/.test(result.sources.ftpBase), true);
   check('86178 core: revisionsUrlCandidate derived', result.sources.revisionsUrlCandidate,
-    'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
+    'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
   check('86178 core: sources.revisionsUrl is null (never validated)', result.sources.revisionsUrl, null);
   check('86178 core: documents is ALWAYS null (agenda/TDoc discovery is separate)', result.documents, null);
   check('86178 core: unresolved lists documents.agendaTdoc/documents.family as not-yet-discovered',

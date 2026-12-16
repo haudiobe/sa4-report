@@ -19,7 +19,7 @@ const TEMPLATE_ID = 'TEMPLATEdoc0000000000000000000000000000000';
 const RELEASE = { releaseId: 'T-2026.10.8', flavor: 'template', gitCommit: 'd7c23bc0000000000000000000000000000000aa', gitTag: 'template-release/T-2026.10.8', templateDocumentId: TEMPLATE_ID };
 const plain = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const FIELD_IDS = ['meetingId', 'meetingType', 'meetingName', 'meetingDate', 'ftpBase', 'agendaTdoc', 'mailingList', 'meetingFolder', 'meetingNumber',
-  'reportType', 'familyInfo', 'readinessRules', 'tdocUrl', 'revisionsUrl', 'agendaSourceDocId', 'showPreview', 'apiToken', 'clearApiToken', 'discussionEmailSender'];
+  'reportType', 'familyInfo', 'readinessRules', 'tdocUrl', 'revisionsUrl', 'storedRevisionsUrl', 'agendaSourceDocId', 'showPreview', 'apiToken', 'clearApiToken', 'discussionEmailSender'];
 
 /**
  * options: { props, scriptProps, meetings, rows (the TDocs of the Portal's TDoc list page), network, release (false: not a

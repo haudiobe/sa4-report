@@ -64,9 +64,9 @@ const ROWS_MBS = [{ id: 'S4aI260089', type: 'discussion', revisionOf: null, agen
 const ROWS_AUDIO = [{ id: 'S4aA260090', type: 'agenda', revisionOf: null, agendaItem: '2' }];
 const START = ['MEETING_ID', 'MEETING_DATE', 'MEETING_START_TIME', 'MEETING_TIME_ZONE', 'MEETING_START_BASIS'];
 const MBS_DOCS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/Docs/';
-const MBS_DRAFTS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/inbox/drafts/';
+const MBS_DRAFTS = 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/inbox/drafts/';
 const AUDIO_DOCS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/Docs/';
-const AUDIO_DRAFTS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/';
+const AUDIO_DRAFTS = 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/';
 const CANDIDATE_KEY = 'SA4_REVISIONS_URL_CANDIDATE';
 const LISTING = { status: 200, text: '<html><head><title>Index of /drafts</title></head><body><a href="x_r1.docx">x_r1.docx</a></body></html>' };
 const isDrafts = (url) => /\/inbox\/drafts\/$/i.test(url);

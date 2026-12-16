@@ -164,12 +164,12 @@ console.log('computeResolvedMeetingPreview_() -- resolved > existing > unresolve
   check('86178: resolveMeetingById_() itself never validates revisionsUrl any more (PROD-014)',
     resolved86178Revisions.sources.revisionsUrl, null);
   check('86178: resolveMeetingById_() derives revisionsUrlCandidate',
-    resolved86178Revisions.sources.revisionsUrlCandidate, 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
+    resolved86178Revisions.sources.revisionsUrlCandidate, 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
 
   const previewCandidateNoExisting = sandbox.computeResolvedMeetingPreview_({}, resolved86178Revisions);
   check('86178, no existing REVISIONS_URL: preview.revisionsUrl shows the candidate, labeled "candidate" (NOT "resolved")',
     previewCandidateNoExisting.revisionsUrl,
-    { value: 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/', source: 'candidate' });
+    { value: 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/', source: 'candidate' });
 
   const previewCandidateWithExisting = sandbox.computeResolvedMeetingPreview_(
     { REVISIONS_URL: 'https://old-manual-value/Inbox/Drafts/Plenary' },
@@ -185,14 +185,14 @@ console.log('computeResolvedMeetingPreview_() -- resolved > existing > unresolve
   // computeResolvedMeetingPreview_() doesn't care how sources.revisionsUrl
   // became non-null, only that it did.
   const resolvedWithValidatedRevisions = JSON.parse(JSON.stringify(resolved86178Revisions));
-  resolvedWithValidatedRevisions.sources.revisionsUrl = 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/';
+  resolvedWithValidatedRevisions.sources.revisionsUrl = 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/';
   const previewValidated = sandbox.computeResolvedMeetingPreview_(
     { REVISIONS_URL: 'https://old-manual-value/Inbox/Drafts/Plenary' },
     resolvedWithValidatedRevisions
   );
   check('a genuinely validated sources.revisionsUrl is labeled "resolved" and wins over an existing value',
     previewValidated.revisionsUrl,
-    { value: 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/', source: 'resolved' });
+    { value: 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/', source: 'resolved' });
 
   const previewNoResolveNoExisting = sandbox.computeResolvedMeetingPreview_({}, null);
   check('no resolution, no existing REVISIONS_URL -> genuinely unresolved (optional field, never guessed)',
@@ -302,11 +302,11 @@ console.log('saveConfigurationSettings() -- merge-on-save semantics, skip-if-bla
       meetingFolder: 'F', meetingNumber: '1', meetingId: '86178',
       meetingType: 'adhoc', meetingName: 'SA4-e (AH) on FS_6G_MED', meetingDate: 'September 22, 2026',
       ftpBase: 'https://example/Docs/', agendaTdoc: 'S4aP260098', mailingList: '3GPP_TSG_SA4_FS_6G_MED',
-      revisionsUrl: 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/', // user-reviewed/edited value submitted at Save time
+      revisionsUrl: 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/', // user-reviewed/edited value submitted at Save time
       reportType: '6G', agendaSourceDocId: '', tdocUrl: '', showPreview: true, apiToken: ''
     });
     check('ARCH-012: user-edited/reviewed REVISIONS_URL wins over the old value on Save',
-      docProps._store.REVISIONS_URL, 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
+      docProps._store.REVISIONS_URL, 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
   }
 
   // (f) ARCH-012: a blank submitted revisionsUrl (resolver found nothing/

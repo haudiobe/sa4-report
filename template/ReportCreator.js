@@ -486,7 +486,9 @@ function createReportFromTemplateWith_(deps, request) {
 function confirmAdhocRevisionsFolderWith_(deps, cfg) {
   const props = deps.documentProperties;
   if (!cfg || cfg.meetingType !== 'adhoc') return { status: 'not-applicable', url: '', reason: '' };
-  if (trimmed_(props.getProperty('REVISIONS_URL'))) return { status: 'kept', url: trimmed_(props.getProperty('REVISIONS_URL')), reason: '' };
+  // AHG revisions folder (2026-12-16): a stored document folder (Docs/) is no drafts folder and is not kept.
+  const stored = trimmed_(props.getProperty('REVISIONS_URL'));
+  if (stored && !revisionsUrlIsDocumentFolder_(stored, cfg.ftpBase)) return { status: 'kept', url: stored, reason: '' };
 
   const derived = deriveRevisionsUrlCandidate_(cfg.ftpBase);
   const candidate = trimmed_(derived.revisionsUrlCandidate);
