@@ -31,7 +31,7 @@ const { configurableReport } = require('./helpers/config-dialog.js');
 const { makeBlob, unzip } = require('./helpers/fake-zip.js');
 const { xlsx, POST_MEETING_ROWS } = require('./helpers/fake-xlsx.js');
 const { makeFakeDrive } = require('./helpers/fake-drive-files.js');
-const { codeWithoutIssue38, creatorWithoutIssue38, I38_SECTION_START, I38_SECTION_FUNCTIONS, I38_CHANGED_FUNCTIONS, I38_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
+const { codeWithoutIssue38, creatorWithoutIssue38, codeWithoutAhgRevisionsFolder, creatorWithoutAhgRevisionsFolder, hasAhgRevisionsFolder, creatorHasAhgRevisionsFolder, I38_SECTION_START, I38_SECTION_FUNCTIONS, I38_CHANGED_FUNCTIONS, I38_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -899,8 +899,11 @@ console.log('M. What changed');
     return m;
   };
   const changed = (now, before) => { const a = bodies(now); const b = bodies(before); return Object.keys(b).filter((n) => a[n] !== undefined && a[n] !== b[n]).sort(); };
-  const codeChanged = changed(CODE, codeWithoutIssue38(CODE).code);
-  const creatorChanged = changed(CREATOR, creatorWithoutIssue38(CREATOR).code);
+  // The AHG revisions folder (2026-12-16) came later and has its own ledger: it is taken out first here.
+  const CODE_I38 = hasAhgRevisionsFolder(CODE) ? codeWithoutAhgRevisionsFolder(CODE).code : CODE;
+  const CREATOR_I38 = creatorHasAhgRevisionsFolder(CREATOR) ? creatorWithoutAhgRevisionsFolder(CREATOR).code : CREATOR;
+  const codeChanged = changed(CODE_I38, codeWithoutIssue38(CODE).code);
+  const creatorChanged = changed(CREATOR_I38, creatorWithoutIssue38(CREATOR).code);
   check('the hooks are in these released functions only (derived from the code; the PR #37 linked-meetings dialog for the CENTRAL wording)', codeChanged,
     ['acceptLinkedMeeting', 'analyzeReportStatus', 'assertMeetingReadyToBuild_', 'buildSkeletonWithTdocTables', 'configureMeetingSettings', 'continuousUpdateCore_', 'continuousUpdateForDocument_', 'downloadAndGroupTdocs_', 'enableAutomaticUpdatesForAddon', 'getBuildReadiness_', 'getMeetingContext_', 'linkedMeetingsHtml_', 'linkedSkippedStatusLines_', 'linkedSkippedSummary_', 'perfTimed_']);
   check('... the ledger names the same functions', I38_CHANGED_FUNCTIONS.slice().sort(), codeChanged);

@@ -55,7 +55,7 @@ const functionSource = (src, name) => { const start = src.indexOf('\nfunction ' 
 const GM = JSON.parse(fs.readFileSync(path.join(__dirname, 'fixtures', 'meeting-86172-85916-getmeetings.json'), 'utf8'));
 const ROWS_MBS = [{ id: 'S4aI260089', type: 'discussion', revisionOf: null, agendaItem: '2.7' }];
 const MBS_DOCS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/Docs/';
-const MBS_DRAFTS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/inbox/drafts/';
+const MBS_DRAFTS = 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/inbox/drafts/';
 const CANDIDATE_KEY = 'SA4_REVISIONS_URL_CANDIDATE';
 const LISTING = '<html><head><title>Index of /TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/inbox/drafts</title></head><body><a href="S4aI260089_r1.docx">S4aI260089_r1.docx</a></body></html>';
 
@@ -179,7 +179,7 @@ console.log('4. a main-meeting report is not touched');
 console.log('5. a Video ad-hoc series');
 {
   const VIDEO_DOCS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_VIDEO/Docs/';
-  const VIDEO_DRAFTS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_VIDEO/inbox/drafts/';
+  const VIDEO_DRAFTS = 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_VIDEO/inbox/drafts/';
   const videoMeeting = [Object.assign({}, GM.getMeetings86172[0], { Id: 86999, Title: '3GPPSA4-e (AH) Video SWG post 137-e', ShortTitle: '3GPPSA4-e (AH) Video SWG post 137-e', StartDate: '2026-10-06 15:00:00', MtgDocURL: VIDEO_DOCS })];
   const created = createReport(videoMeeting, [{ id: 'S4aV260010', type: 'discussion', revisionOf: null, agendaItem: '2.1' }], '86999', {});
   check('a Video ad-hoc report is created (its family from the meeting name, its TDocs and its folder)', [created.created.ok, payloadOf(created.s, created.description).config.reportType, payloadOf(created.s, created.description).config.ftpBase], [true, 'Video', VIDEO_DOCS]);
@@ -192,7 +192,7 @@ console.log('5. a Video ad-hoc series');
       /deriveRevisionsUrlCandidate_\(cfg\.ftpBase\)/.test(functionSource(CREATOR, 'confirmAdhocRevisionsFolderWith_'))], [false, false, false, true]);
   // The other captured series, through the same rule.
   const audio = setUp({ status: 200, text: LISTING }, { created: createReport(GM.getMeetings85916, [{ id: 'S4aA260090', type: 'agenda', revisionOf: null, agendaItem: '2' }], '85916', {}) });
-  check('the Audio series 85916 gets its own', audio.revisionsUrl, 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
+  check('the Audio series 85916 gets its own', audio.revisionsUrl, 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
 }
 
 // ====================================================================
@@ -220,7 +220,7 @@ console.log('6. only an https address on a 3GPP host is asked');
     [confirm({ meetingType: 'adhoc', ftpBase: MBS_DOCS }), confirm({ meetingType: 'adhoc', ftpBase: MBS_DOCS.replace('ftp.3gpp.org', 'www.3gpp.org') }), confirm({ meetingType: 'adhoc', ftpBase: MBS_DOCS.replace('ftp.3gpp.org', 'portal.3gpp.org') })].map((x) => x[0]).concat([asked.length]),
     ['stored', 'stored', 'stored', 3]);
   check('a document folder with a doubled slash (as the Portal gave it for 86178) derives a clean address', (() => { asked.length = 0; confirm({ meetingType: 'adhoc', ftpBase: 'https://ftp.3gpp.org//tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/Docs/' }); return asked; })(),
-    ['https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/']);
+    ['https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/']);
   const tell = run.s.describeRevisionsFolderOutcome_;
   check('what the user is told in the other cases', [tell({ status: 'no-candidate', url: '', reason: 'ftpBase is missing.' }), tell({ status: 'kept', url: MBS_DRAFTS }), tell({ status: 'not-applicable' }), tell({ status: 'not-checked', url: MBS_DRAFTS }), tell(null), tell(undefined)],
     ['⚠️ Drafts folder still to set up: none could be derived (ftpBase is missing.). Enter it in SA4 Report > ⚙️ Configure Meeting… (Revisions / Drafts URL).', '', '', '', '', '']);

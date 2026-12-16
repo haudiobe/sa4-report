@@ -106,31 +106,31 @@ console.log('deriveRevisionsUrlCandidate_() -- pure derivation from an already-n
 
   check('/SA4_Plenary/Docs/ -> /SA4_Plenary/inbox/drafts/ (the known real 86178 relationship)',
     fn('https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/Docs/').revisionsUrlCandidate,
-    'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
+    'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
 
   check('86174/85916 real ftpBase (TSG_SA casing preserved) -> .../SA4_Audio/inbox/drafts/',
     fn(FIXTURES.getMeetings86174[0].MtgDocURL).revisionsUrlCandidate,
-    'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
+    'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
 
   check('60778 real ftpBase (tsg_sa casing preserved) -> .../TSGS4_137-e/inbox/drafts/',
     fn(FIXTURES.getMeetings60778[0].MtgDocURL).revisionsUrlCandidate,
-    'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/TSGS4_137-e/inbox/drafts/');
+    'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/TSGS4_137-e/inbox/drafts/');
 
   check('already-normalized, single-trailing-slash input is handled unchanged',
     fn('https://ftp.3gpp.org/a/b/Docs/').revisionsUrlCandidate,
-    'https://ftp.3gpp.org/a/b/inbox/drafts/');
+    'https://www.3gpp.org/ftp/a/b/inbox/drafts/');
 
   check('missing trailing slash on Docs is normalized before deriving',
     fn('https://ftp.3gpp.org/a/b/Docs').revisionsUrlCandidate,
-    'https://ftp.3gpp.org/a/b/inbox/drafts/');
+    'https://www.3gpp.org/ftp/a/b/inbox/drafts/');
 
   check('a doubled internal slash is normalized before deriving (mirrors normalizeMtgDocUrlToFtpBase_\'s own 86178 case)',
     fn('https://ftp.3gpp.org/a//b/Docs/').revisionsUrlCandidate,
-    'https://ftp.3gpp.org/a/b/inbox/drafts/');
+    'https://www.3gpp.org/ftp/a/b/inbox/drafts/');
 
   check('lowercase "docs/" is still recognized (case-insensitive match)',
     fn('https://ftp.3gpp.org/a/b/docs/').revisionsUrlCandidate,
-    'https://ftp.3gpp.org/a/b/inbox/drafts/');
+    'https://www.3gpp.org/ftp/a/b/inbox/drafts/');
 
   const missingRoot = fn(null);
   check('missing ftpBase -> candidate null', missingRoot.revisionsUrlCandidate, null);
@@ -187,19 +187,19 @@ console.log('validateRevisionsUrlCandidate_() -- the separate, explicit network 
   const { sandbox } = loadCode();
 
   sandbox.fetchRevisionsUrlCandidate_ = () => ({ statusCode: 200, text: SYNTHETIC_INDEX_HTML_86178 });
-  const okResult = sandbox.validateRevisionsUrlCandidate_('https://ftp.3gpp.org/a/b/inbox/drafts/');
+  const okResult = sandbox.validateRevisionsUrlCandidate_('https://www.3gpp.org/ftp/a/b/inbox/drafts/');
   check('validated candidate -> ok:true', okResult.ok, true);
-  check('validated candidate -> revisionsUrl is the candidate itself', okResult.revisionsUrl, 'https://ftp.3gpp.org/a/b/inbox/drafts/');
+  check('validated candidate -> revisionsUrl is the candidate itself', okResult.revisionsUrl, 'https://www.3gpp.org/ftp/a/b/inbox/drafts/');
   check('validated candidate -> reason is null', okResult.reason, null);
 
   sandbox.fetchRevisionsUrlCandidate_ = () => ({ statusCode: 403, text: WAF_CHALLENGE_BODY });
-  const failResult = sandbox.validateRevisionsUrlCandidate_('https://ftp.3gpp.org/a/b/inbox/drafts/');
+  const failResult = sandbox.validateRevisionsUrlCandidate_('https://www.3gpp.org/ftp/a/b/inbox/drafts/');
   check('403/WAF-blocked candidate -> ok:false', failResult.ok, false);
   check('403/WAF-blocked candidate -> revisionsUrl is null', failResult.revisionsUrl, null);
   check('403/WAF-blocked candidate -> reason present', typeof failResult.reason, 'string');
 
   sandbox.fetchRevisionsUrlCandidate_ = () => { throw new Error('simulated network failure'); };
-  const throwResult = sandbox.validateRevisionsUrlCandidate_('https://ftp.3gpp.org/a/b/inbox/drafts/');
+  const throwResult = sandbox.validateRevisionsUrlCandidate_('https://www.3gpp.org/ftp/a/b/inbox/drafts/');
   check('a thrown probe does not throw out of validateRevisionsUrlCandidate_', typeof throwResult, 'object');
   check('a thrown probe -> ok:false', throwResult.ok, false);
   check('a thrown probe -> reason mentions the failure', /simulated network failure/.test(throwResult.reason), true);
@@ -240,7 +240,7 @@ function loadResolverSandbox(overrides) {
   check('86178: sources.revisionsUrl is ALWAYS null from resolveMeetingById_() now (PROD-014)',
     result.sources.revisionsUrl, null);
   check('86178: sources.revisionsUrlCandidate is the derived candidate',
-    result.sources.revisionsUrlCandidate, 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
+    result.sources.revisionsUrlCandidate, 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Plenary/inbox/drafts/');
   check('86178: unresolved STILL contains sources.revisionsUrl (a candidate is not a resolved value)',
     result.unresolved.indexOf('sources.revisionsUrl') !== -1, true);
   check('86178: meeting/ftpBase/agendaTdoc still resolve normally alongside it',
@@ -301,7 +301,7 @@ console.log('resolveMeetingById_() -- revisions folder candidate derivation for 
   const result = sandbox.resolveMeetingById_(86174);
   check('86174: sources.revisionsUrl is null (never validated)', result.sources.revisionsUrl, null);
   check('86174: sources.revisionsUrlCandidate is the derived .../SA4_Audio/inbox/drafts/ candidate',
-    result.sources.revisionsUrlCandidate, 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
+    result.sources.revisionsUrlCandidate, 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
   check('86174: agendaTdoc still genuinely unresolved (real negative case, unaffected by this change)',
     result.documents.agendaTdoc, null);
 }
@@ -313,7 +313,7 @@ console.log('resolveMeetingById_() -- revisions folder candidate derivation for 
   const result = sandbox.resolveMeetingById_(85916);
   check('85916: sources.revisionsUrl is null (never validated)', result.sources.revisionsUrl, null);
   check('85916: sources.revisionsUrlCandidate derived (same shared ad-hoc-series folder as 86174)',
-    result.sources.revisionsUrlCandidate, 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
+    result.sources.revisionsUrlCandidate, 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_Audio/inbox/drafts/');
 }
 
 {
@@ -328,7 +328,7 @@ console.log('resolveMeetingById_() -- revisions folder candidate derivation for 
   const result = sandbox.resolveMeetingById_(60778);
   check('60778: sources.revisionsUrl is null (never validated)', result.sources.revisionsUrl, null);
   check('60778: sources.revisionsUrlCandidate derived',
-    result.sources.revisionsUrlCandidate, 'https://ftp.3gpp.org/tsg_sa/WG4_CODEC/TSGS4_137-e/inbox/drafts/');
+    result.sources.revisionsUrlCandidate, 'https://www.3gpp.org/ftp/tsg_sa/WG4_CODEC/TSGS4_137-e/inbox/drafts/');
   check('60778: documents.agendaTdoc still resolves as before, unaffected by this change',
     result.documents.agendaTdoc, 'S4-261392');
 }

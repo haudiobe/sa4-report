@@ -49,7 +49,8 @@ console.log('buildRevisionAnchorIndex_() -- buckets by canonical TDoc identity, 
     { text: 'S4-260100_r2.docx', href: 'S4-260100_r2.docx' },
     { text: 'S4aP260071_QCOM.docx', href: 'S4aP260071_QCOM.docx' },
     { text: 'not-a-tdoc-readme.txt', href: 'readme.txt' },
-    { text: 'S4-260200.docx', href: 'S4-260200.docx' }
+    // A revision carries a suffix: a bare "S4-260200.docx" is the TDoc's own original and is not bucketed (AHG revisions folder, 2026-12-16).
+    { text: 'S4-260200r1.docx', href: 'S4-260200r1.docx' }
   ];
   const index = sandbox.buildRevisionAnchorIndex_(anchors, 'https://example.org/drafts/');
 

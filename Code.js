@@ -1,6 +1,6 @@
 /*******************************
  * SA4 Report Generator + Email/Revisions Collector
- * Version: 2.32.1 (2026-12-15)
+ * Version: 2.32.2 (2026-12-16)
  * - NO global name collisions
  * - RSS/A1 + Revisions restored
  * - Agenda Item rows preserved/merged
@@ -8,6 +8,18 @@
  *   scheduler, document context/state abstraction, live-verified
  *
  * CHANGELOG
+ * 2.32.2 (2026-12-16)
+ *   - AHG revisions folder (AHG REVISIONS FOLDER section): the drafts
+ *     folder of an ad-hoc report is derived on the served host
+ *     https://www.3gpp.org/ftp/ (the Portal's ftp.3gpp.org answers 301, so
+ *     it was never confirmed and no AHG report found its folder by itself).
+ *   - A Docs/ folder is never read, stored or kept as the revisions folder;
+ *     an original TDoc (bare TDoc file name, any extension, any family) is
+ *     never a revision of itself; REVIS_<tdoc> drops what is demonstrably
+ *     no revision of its TDoc (document folder, own original, a folder no
+ *     longer read); typed text, minutes and dispositions stay.
+ *   - Configure Meeting: a cleared Revisions / Drafts URL is removed, and
+ *     the drafts folder is found again. Main meetings unchanged.
  * 2.32.1 (2026-12-15)
  *   - The RTC ad-hoc TDoc series S4aR is recognized (SA4_TDOC_FAMILIES,
  *     key rtc-adhoc-s4), besides A4aR. Before, no TDoc of an RTC ad-hoc
@@ -6410,7 +6422,9 @@ function normalizeRevisionKey_(item) {
 function renderRevisionsCellContent_(cell, orderedRevisions, folders, options) {
   // Issue #16: a revision also seen on the meeting-room server carries
   // `localLink` and gets a marker after its name; without one, as before.
-  const entries = orderedRevisions
+  // AHG revisions folder (2026-12-16): never the TDoc's own original (options.tdoc).
+  const ownTdoc = options && options.tdoc;
+  const entries = withoutOwnOriginal_(orderedRevisions, ownTdoc)
     .map(item => revisionCellEntry_(item))
     .filter(e => e.line);
   // After T-2026.10.28: no "Revisions folders: ..." line any more (the report links the folders elsewhere);
@@ -6425,11 +6439,12 @@ function renderRevisionsCellContent_(cell, orderedRevisions, folders, options) {
     const mode = (options && options.none) || 'write';
     const current = cell.getText();
     const lines = current.split('\n');
-    const generated = function (line) { return isLocalRevisionCellLine_(line) || line.indexOf(REVISION_FOLDERS_PREFIX_) === 0 || line.trim() === REVISIONS_NONE_TEXT_; };
+    // AHG revisions folder (2026-12-16): the TDoc's own original, written by an earlier run, is a line this code wrote, too.
+    const generated = function (line) { return isLocalRevisionCellLine_(line) || isOwnOriginalLine_(line, ownTdoc) || line.indexOf(REVISION_FOLDERS_PREFIX_) === 0 || line.trim() === REVISIONS_NONE_TEXT_; };
     const typed = lines.filter(function (line) { return line.trim() && !generated(line); }).join('\n').trim();
     // Text typed by hand is left alone; only lines this code wrote go (a local revision no longer listed, a folders line).
     if (typed) {
-      const kept = lines.filter(function (line) { return !isLocalRevisionCellLine_(line) && line.indexOf(REVISION_FOLDERS_PREFIX_) !== 0; }).join('\n').trim();
+      const kept = lines.filter(function (line) { return !isLocalRevisionCellLine_(line) && !isOwnOriginalLine_(line, ownTdoc) && line.indexOf(REVISION_FOLDERS_PREFIX_) !== 0; }).join('\n').trim();
       if (kept !== current.trim()) cell.setText(kept);
       return;
     }
@@ -6852,7 +6867,7 @@ function renderStoredLocalRevisions_(props, byTdoc, touched, localBase, context)
     const cell = findOrFallbackCell_(t, ['Revisions', 'Revisions:', 'Revision'], 6, 1);
     const map = loadJsonObject_(props.getProperty('REVISION_MAP'));
     renderRevisionsCellContent_(cell, mergeLocalRevisions_(ordered, loadJsonObject_(props.getProperty(LOCAL_REVISIONS_KEY_PREFIX_ + tdoc))), folders,
-      { force: true, none: revisionNoneMode_(tdoc, map, revisedIntoSet_(map), true) });
+      { force: true, none: revisionNoneMode_(tdoc, map, revisedIntoSet_(map), true), tdoc: tdoc });
   });
 }
 
@@ -7165,8 +7180,14 @@ function updateRevisions_(cfg, context) {
   const agent = importAgentListingSafely_(context);
   // After T-2026.10.28: with an agent folder, the local source counts as read only when its listing was valid now.
   const localRead = !agent || agent.result === 'imported' || agent.result === 'unchanged';
-  const baseUrl = String(getMeetingContext_(context).sources.revisionsUrl || '').trim();
+  const meetingSources = getMeetingContext_(context).sources;
+  const baseUrl = String(meetingSources.revisionsUrl || '').trim();
   if (!baseUrl) return;
+  // AHG revisions folder (2026-12-16): the document folder is never read as the revisions folder.
+  const documentFolder = String(meetingSources.ftpBase || '').trim();
+  const refusal = revisionsFolderRefusal_(baseUrl, documentFolder);
+  if (refusal) { warn_(cfg, refusal); return; }
+  const cacheFolders = revisionsCacheFoldersOf_(baseUrl, context);
 
   const url = baseUrl.replace(/\/$/, '') + '/';
   // PERF-001 stage: "revision folder fetch/listing" -- the network fetch
@@ -7216,6 +7237,8 @@ function updateRevisions_(cfg, context) {
 
     const storeKey = 'REVIS_' + tdoc;
     const store = loadJsonObject_(props.getProperty(storeKey));
+    // AHG revisions folder (2026-12-16): what an earlier run cached that is no revision of this TDoc goes.
+    scopeStoredRevisions_(store, tdoc, documentFolder, cacheFolders);
 
     // PERF-001 stage: "revision matching" -- per TDoc table, looking up
     // this TDoc's already-parsed drafts (PERF-006 Part B: an O(1) bucket
@@ -7261,7 +7284,7 @@ function updateRevisions_(cfg, context) {
     // Issue #16: with the revisions listed on the meeting-room server (LOCALREV_<tdoc>), which are never fetched
     // from here. Only the 3GPP ones below get a table of their own, as before.
     renderRevisionsCellContent_(cell, mergeLocalRevisions_(ordered, loadJsonObject_(props.getProperty(LOCAL_REVISIONS_KEY_PREFIX_ + tdoc))), folders,
-      { none: revisionNoneMode_(tdoc, revisionMap, revisedInto, localRead) });
+      { none: revisionNoneMode_(tdoc, revisionMap, revisedInto, localRead), tdoc: tdoc });
     renderingMs += Date.now() - renderStart;
 
     // Also insert the revision tables directly after this TDOC table in the document.
@@ -7560,6 +7583,8 @@ function buildRevisionAnchorIndex_(anchors, baseUrl) {
   (anchors || []).forEach(a => {
     const draft = parseDraftAnchor_(a, baseUrl);
     if (!draft) return;
+    // AHG revisions folder (2026-12-16): a TDoc's own original (a bare TDoc file name) is never a revision of it.
+    if (isBareOriginalTdocFile_(draft.fileName, draft.tdocId)) return;
     if (!index.has(draft.tdocId)) index.set(draft.tdocId, []);
     index.get(draft.tdocId).push(draft);
   });
@@ -9677,7 +9702,8 @@ function configureMeetingSettings() {
 
       <label>Revisions / Drafts URL: <span id="revisionsUrlBadge">${sourceLabel(initialPreview.revisionsUrl.source)}</span></label>
       <input type="text" id="revisionsUrl" value="${esc(initialPreview.revisionsUrl.value)}" placeholder="https://www.3gpp.org/ftp/.../inbox/drafts/" oninput="updateDependentUi()">
-      <div class="hint">Suggested drafts/revisions folder. Review if needed.</div>
+      <input type="hidden" id="storedRevisionsUrl" value="${esc(String(props.getProperty('REVISIONS_URL') || '').trim())}">
+      <div class="hint">Suggested drafts/revisions folder. Review if needed. Clear it and save to have the drafts folder of the meeting found again (never the Docs folder).</div>
 
       <label>Local Revisions URL (meeting-room server):</label>
       <input type="text" id="localRevisionsUrl" value="${esc(props.getProperty('LOCAL_REVISIONS_URL') || '')}" placeholder="${esc(LOCAL_REVISIONS_URL_DEFAULT_)}">
@@ -10163,6 +10189,7 @@ function configureMeetingSettings() {
           mailingListMode: mailingListOverridden && document.getElementById('mailingList').value.trim() ? 'override' : 'derived',
           discussionEmailSender: document.getElementById('discussionEmailSender') ? document.getElementById('discussionEmailSender').value : '',
           revisionsUrl: document.getElementById('revisionsUrl').value,
+          revisionsUrlMode: document.getElementById('storedRevisionsUrl') && String(document.getElementById('storedRevisionsUrl').value || '').trim() && !document.getElementById('revisionsUrl').value.trim() ? 'clear' : 'keep',
           localRevisionsUrl: document.getElementById('localRevisionsUrl') ? document.getElementById('localRevisionsUrl').value : undefined,
           localListingFolder: document.getElementById('localListingFolder') ? document.getElementById('localListingFolder').value : undefined,
           reportType: document.getElementById('reportType').value,
@@ -10420,8 +10447,24 @@ function persistConfigurationSettings_(config) {
     docProps.setProperty('MAILING_LIST', mailingListValue);
   }
   // ARCH-012: same skip-if-blank protection for REVISIONS_URL.
+  // AHG revisions folder (2026-12-16): the document folder (Docs/) is never stored as the revisions folder, and one
+  // stored before is removed, so the drafts folder of the series can be found again (afterTemplateConfigurationSaved_()).
+  const savedDocumentFolder = docProps.getProperty('FTP_BASE');
   if (config.revisionsUrl && config.revisionsUrl.trim()) {
-    docProps.setProperty('REVISIONS_URL', config.revisionsUrl.trim());
+    if (revisionsUrlIsDocumentFolder_(config.revisionsUrl, savedDocumentFolder)) {
+      Logger.log('Configure Meeting: the Revisions / Drafts URL was not stored (it is the document folder, which holds the original TDocs): ' + config.revisionsUrl.trim());
+    } else {
+      docProps.setProperty('REVISIONS_URL', config.revisionsUrl.trim());
+    }
+  }
+  // A stored folder cleared in the dialog (revisionsUrlMode 'clear') is removed; a blank field alone keeps it (ARCH-012).
+  if (config.revisionsUrlMode === 'clear' && !String(config.revisionsUrl || '').trim() && docProps.getProperty('REVISIONS_URL')) {
+    Logger.log('Configure Meeting: the Revisions / Drafts URL was cleared: ' + docProps.getProperty('REVISIONS_URL'));
+    docProps.deleteProperty('REVISIONS_URL');
+  }
+  if (revisionsUrlIsDocumentFolder_(docProps.getProperty('REVISIONS_URL'), savedDocumentFolder)) {
+    Logger.log('Configure Meeting: the stored Revisions / Drafts URL was the document folder and is removed: ' + docProps.getProperty('REVISIONS_URL'));
+    docProps.deleteProperty('REVISIONS_URL');
   }
   // After T-2026.10.25 (LOCAL REVISIONS FOLDER): only a dialog that has the field changes it. Blank removes it (the
   // default applies again), "none" switches it off, a folder URL is stored; anything else is not stored.
@@ -10756,6 +10799,9 @@ function testAllConnections() {
     const url = getMeetingContext_().sources.revisionsUrl;
     if (!url) {
       results.push('   ⚠️  Not configured');
+    } else if (revisionsUrlIsDocumentFolder_(url, getMeetingContext_().sources.ftpBase)) {
+      // AHG revisions folder (2026-12-16): the updates do not read it.
+      results.push('   ❌ ' + url + ' is the document folder (Docs/), not the drafts folder: revisions are not updated. Save Configure Meeting with <series>/Inbox/Drafts/.');
     } else {
       const response = UrlFetchApp.fetch(url, { muteHttpExceptions: true });
       if (response.getResponseCode() === 200) {
@@ -21907,8 +21953,181 @@ function deriveRevisionsUrlCandidate_(ftpBase) {
   if (!m) {
     return { revisionsUrlCandidate: null, error: 'ftpBase does not end in a recognizable "Docs/" segment; cannot derive a meeting root.' };
   }
-  return { revisionsUrlCandidate: `${m[1]}inbox/drafts/`, error: null };
+  // AHG revisions folder (2026-12-16): the folder the 3GPP server serves, see servedThreeGppFtpUrl_().
+  return { revisionsUrlCandidate: servedThreeGppFtpUrl_(`${m[1]}inbox/drafts/`), error: null };
 }
+
+// =========================================================
+// AHG REVISIONS FOLDER (2026-12-16)
+// =========================================================
+//
+// Verified live, read-only:
+//   - The Portal's MtgDocURL of every SA4 ad-hoc series names the host
+//     ftp.3gpp.org (SA4_MBS 86172, SA4_RTC 87020, SA4_Audio 85916/87022,
+//     SA4_VIDEO 87024, SA4_Plenary 86178/87027/87028). That host answers
+//     every folder with HTTP 301 to the same path under
+//     https://www.3gpp.org/ftp/. validateRevisionsUrlCandidate_() does not
+//     follow a redirect (on purpose), so a candidate on ftp.3gpp.org was never
+//     confirmed, and no ad-hoc report got its drafts folder automatically.
+//     The candidate is now derived on the served host, which answers 200
+//     with the listing.
+//   - The drafts of a series are in <series>/Inbox/Drafts/ (SA4_Plenary:
+//     inbox/drafts/). www.3gpp.org/ftp/ serves these paths in any letter case
+//     and gives the same listing, so the derived "inbox/drafts/" is kept.
+//   - <series>/Docs/ holds the ORIGINAL TDocs (<TDoc>.zip). Read as a drafts
+//     folder, every TDoc of the meeting shows its own original as a
+//     "revision" (86172: 47 of 47 TDocs; 87027: 35 of 35; 87022: 19 of 19).
+//     So a revisions folder that is a Docs/ folder is never read, never
+//     stored, and what an earlier run cached from it is dropped.
+const THREE_GPP_FTP_HOST_RE_ = /^https:\/\/ftp\.3gpp\.org\/+/i; // https only: an http address stays what it is (and is refused where only https is asked)
+const THREE_GPP_SERVED_FTP_BASE_ = 'https://www.3gpp.org/ftp/';
+
+/** Pure: the address the 3GPP server serves a folder or file of ftp.3gpp.org at (https://www.3gpp.org/ftp/...); any other address unchanged. */
+function servedThreeGppFtpUrl_(url) {
+  return String(url === null || url === undefined ? '' : url).trim().replace(THREE_GPP_FTP_HOST_RE_, THREE_GPP_SERVED_FTP_BASE_);
+}
+
+/** Pure: a comparable key of a 3GPP FTP address -- served host, no scheme, lower case, single slashes. '' for none. */
+function threeGppFtpFolderKey_(url) {
+  const s = servedThreeGppFtpUrl_(url);
+  if (!s) return '';
+  let path = s.replace(/[?#].*$/, '');
+  // A folder typed with a space and a link listed with %20 (or %5F for "_") are the same folder.
+  try { path = decodeURI(path).replace(/%5F/gi, '_'); } catch (e) { /* a malformed escape: compared as written */ }
+  return path.replace(/^https?:\/\//i, '').replace(/\/{2,}/g, '/').toLowerCase();
+}
+
+/**
+ * Pure: whether a revisions folder is a meeting's document folder (Docs/) --
+ * the folder of the original TDocs, never of their drafts. True for any
+ * folder whose last segment is Docs, and for the meeting's own FTP_BASE in
+ * any spelling of host, slashes or case.
+ */
+function revisionsUrlIsDocumentFolder_(revisionsUrl, ftpBase) {
+  let key = threeGppFtpFolderKey_(revisionsUrl);
+  if (!key) return false;
+  if (!/\/$/.test(key)) key += '/';
+  if (/\/docs\/$/.test(key)) return true;
+  let docs = threeGppFtpFolderKey_(ftpBase);
+  if (!docs) return false;
+  if (!/\/$/.test(docs)) docs += '/';
+  return key === docs;
+}
+
+/** Pure: why a revisions folder is not read ('' when it is): the document folder holds the originals, not the drafts. */
+function revisionsFolderRefusal_(revisionsUrl, ftpBase) {
+  if (!revisionsUrlIsDocumentFolder_(revisionsUrl, ftpBase)) return '';
+  return 'Revisions not updated: the configured revisions folder ' + String(revisionsUrl).trim() + ' is the document folder (Docs/), ' +
+    'which holds the original TDocs, not their drafts. Open Configure Meeting and save it with the drafts folder (<series>/Inbox/Drafts/).';
+}
+
+/** Pure: whether a link points into the meeting's document folder (an original TDoc, never a draft). */
+function linkIsInDocumentFolder_(link, ftpBase) {
+  let docs = threeGppFtpFolderKey_(ftpBase);
+  if (!docs || !/\/docs\/?$/.test(docs)) return false;
+  if (!/\/$/.test(docs)) docs += '/';
+  const key = threeGppFtpFolderKey_(link);
+  return !!key && key.indexOf(docs) === 0 && key.length > docs.length;
+}
+
+/**
+ * Pure: whether a file name is the bare name of an original TDoc -- a TDoc
+ * number of a registered SA4 family (S4-, S4aA, S4aI, S4aP, S4aR, A4aR, S4aV)
+ * and one file extension, nothing else: "S4aR260159.zip", "A4aR260040.docx",
+ * "S4-261234.pdf". With `tdoc`, only that TDoc's own original. A revision
+ * always carries more -- a suffix (r01, _r1, -rev2, _NOK, ...) -- or the
+ * number of another TDoc (a successor, found under its own number).
+ * Observed: SA4_RTC/Inbox/Drafts/S4aR260159.zip is byte for byte
+ * SA4_RTC/Docs/S4aR260159.zip; such copies are in the drafts folders of
+ * MBS, Audio, Video and RTC too.
+ */
+function isBareOriginalTdocFile_(name, tdoc) {
+  const m = String(name === null || name === undefined ? '' : name).trim().match(/^(.+)\.([A-Za-z0-9]{1,5})$/);
+  if (!m) return false;
+  // A revision marker after a dot (".r01", ".rev2", ".v2") or a number alone is no file extension.
+  if (/^(?:r|rev|v)?\d+$/i.test(m[2])) return false;
+  const parsed = parseExactSA4DocumentId_(m[1]);
+  if (!parsed.isValid) return false;
+  return !tdoc || parsed.raw === String(tdoc).trim();
+}
+
+/** Pure: whether a line of the Revisions cell of `tdoc` is that TDoc's own original (never a revision of itself). False without `tdoc`. */
+function isOwnOriginalLine_(line, tdoc) {
+  return !!tdoc && isBareOriginalTdocFile_(line, tdoc);
+}
+
+/** Pure: the revisions of `tdoc` ({ text, ... } items) without its own original. Unchanged without `tdoc`. */
+function withoutOwnOriginal_(items, tdoc) {
+  if (!tdoc) return items;
+  return (items || []).filter(function (item) { return !isBareOriginalTdocFile_(item && item.text, tdoc); });
+}
+
+/** Pure: whether a link is a file of the 3GPP FTP server (either host). */
+function isThreeGppFtpLink_(link) {
+  const key = threeGppFtpFolderKey_(link);
+  return key.indexOf('www.3gpp.org/ftp/') === 0 || key.indexOf('ftp.3gpp.org/') === 0;
+}
+
+/** Pure: whether a link is a file inside one of `folders` (any spelling of host, slashes or case). */
+function linkIsInFolders_(link, folders) {
+  const key = threeGppFtpFolderKey_(link);
+  if (!key) return false;
+  return (folders || []).some(function (folder) {
+    let f = threeGppFtpFolderKey_(folder);
+    if (!f) return false;
+    if (!/\/$/.test(f)) f += '/';
+    return key.indexOf(f) === 0 && key.length > f.length;
+  });
+}
+
+/**
+ * The 3GPP folders whose files the REVIS_ cache of this report may hold: the
+ * revisions folder read now and the drafts folders of its linked meetings
+ * (issue #36; a linked Docs/ folder is never read, so it is not one of them).
+ * null when the linked meetings cannot be read -- then no entry is dropped
+ * for being outside them.
+ */
+function revisionsCacheFoldersOf_(primaryUrl, context) {
+  const folders = [primaryUrl];
+  try {
+    if (hasLinkedMeetings_(context)) {
+      readLinkedMeetings_(context).sources.forEach(function (record) { if (record && record.revisionsUrl && !revisionsUrlIsDocumentFolder_(record.revisionsUrl, '')) folders.push(record.revisionsUrl); });
+    }
+  } catch (e) {
+    Logger.log('Revisions cache: the folders of the linked meetings are not known (' + e.message + ') -- no entry is dropped for its folder');
+    return null;
+  }
+  return folders;
+}
+
+/**
+ * Pure: removes from the REVIS_<tdoc> store the entries that are demonstrably
+ * not revisions of `tdoc` -- written by an earlier run, never typed by hand
+ * (text typed into a cell is not in this store):
+ *   (a) a file in the meeting's document folder (Docs/: an original);
+ *   (b) the TDoc's own original, wherever it lies (a bare file name);
+ *   (c) a file of the 3GPP server outside every folder the report reads now
+ *       (`folders`, after its revisions folder changed) -- only when
+ *       `folders` is known.
+ * Everything else stays: the cache keeps a revision that left the listing.
+ * Returns how many were removed; a second run removes none.
+ */
+function scopeStoredRevisions_(store, tdoc, documentFolder, folders) {
+  let dropped = 0;
+  Object.keys(store || {}).forEach(function (key) {
+    const item = store[key];
+    if (!item) return;
+    const wrong = linkIsInDocumentFolder_(item.link, documentFolder) ||
+      isBareOriginalTdocFile_(item.text, tdoc) ||
+      (Array.isArray(folders) && isThreeGppFtpLink_(item.link) && !linkIsInFolders_(item.link, folders));
+    if (wrong) { delete store[key]; dropped++; }
+  });
+  return dropped;
+}
+
+// =========================================================
+// END OF AHG REVISIONS FOLDER
+// =========================================================
 
 /**
  * ARCH-011: decides whether a fetchRevisionsUrlCandidate_() result is
@@ -23128,7 +23347,9 @@ function computeResolvedMeetingPreview_(existingProps, resolverResult) {
       return { value: String(resolvedValue), source: 'resolved' };
     }
     const existingValue = props.REVISIONS_URL;
-    if (existingValue !== null && existingValue !== undefined && String(existingValue).trim() !== '') {
+    // AHG revisions folder (2026-12-16): a stored document folder (Docs/) is not kept -- the drafts folder is proposed instead.
+    const existingIsDocs = revisionsUrlIsDocumentFolder_(existingValue, (resolvedSources && resolvedSources.ftpBase) || props.FTP_BASE);
+    if (!existingIsDocs && existingValue !== null && existingValue !== undefined && String(existingValue).trim() !== '') {
       return { value: String(existingValue), source: 'existing' };
     }
     const candidateValue = resolvedSources ? resolvedSources.revisionsUrlCandidate : null;
@@ -26422,15 +26643,17 @@ function snapshotCellOf_(t, labels) {
  * "No revisions available." / '' by `none`, a cell with text typed by hand
  * keeping it.
  */
-function plannedRevisionsCell_(current, orderedRevisions, none) {
-  const entries = orderedRevisions.map(function (item) { return revisionCellEntry_(item); }).filter(function (e) { return e.line; });
+function plannedRevisionsCell_(current, orderedRevisions, none, tdoc) {
+  // AHG revisions folder (2026-12-16): never the TDoc's own original.
+  const entries = withoutOwnOriginal_(orderedRevisions, tdoc).map(function (item) { return revisionCellEntry_(item); }).filter(function (e) { return e.line; });
   const text = String(current === null || current === undefined ? '' : current);
   if (!entries.length) {
     const lines = text.split('\n');
-    const generated = function (line) { return isLocalRevisionCellLine_(line) || line.indexOf(REVISION_FOLDERS_PREFIX_) === 0 || line.trim() === REVISIONS_NONE_TEXT_; };
+    // AHG revisions folder (2026-12-16): the TDoc's own original, written by an earlier run, is not typed text either.
+    const generated = function (line) { return isLocalRevisionCellLine_(line) || isOwnOriginalLine_(line, tdoc) || line.indexOf(REVISION_FOLDERS_PREFIX_) === 0 || line.trim() === REVISIONS_NONE_TEXT_; };
     const typed = lines.filter(function (line) { return line.trim() && !generated(line); }).join('\n').trim();
     if (typed) {
-      const kept = lines.filter(function (line) { return !isLocalRevisionCellLine_(line) && line.indexOf(REVISION_FOLDERS_PREFIX_) !== 0; }).join('\n').trim();
+      const kept = lines.filter(function (line) { return !isLocalRevisionCellLine_(line) && !isOwnOriginalLine_(line, tdoc) && line.indexOf(REVISION_FOLDERS_PREFIX_) !== 0; }).join('\n').trim();
       return kept !== text.trim() ? { text: kept, entries: [] } : null;
     }
     const hadNone = lines.some(function (line) { return line.trim() === REVISIONS_NONE_TEXT_; });
@@ -26484,8 +26707,14 @@ function updateRevisionsFast_(cfg, context, snap) {
     Logger.log('Local listing agent: not imported (' + e.message + ')');
   }
   const localRead = !agent || agent.result === 'imported' || agent.result === 'unchanged';
-  const baseUrl = String(getMeetingContext_(context).sources.revisionsUrl || '').trim();
+  const meetingSources = getMeetingContext_(context).sources;
+  const baseUrl = String(meetingSources.revisionsUrl || '').trim();
   if (!baseUrl) return out;
+  // AHG revisions folder (2026-12-16): the document folder is never read as the revisions folder.
+  const documentFolder = String(meetingSources.ftpBase || '').trim();
+  const refusal = revisionsFolderRefusal_(baseUrl, documentFolder);
+  if (refusal) { warn_(cfg, refusal); return out; }
+  const cacheFolders = revisionsCacheFoldersOf_(baseUrl, context);
   const url = baseUrl.replace(/\/$/, '') + '/';
   const resp = safeFetch_(cfg, url, {}, 'Revisions fetch');
   if (!resp.ok) return out;
@@ -26522,6 +26751,7 @@ function updateRevisionsFast_(cfg, context, snap) {
     const storeKey = 'REVIS_' + tdoc;
     const before = all[storeKey] === undefined || all[storeKey] === null ? '' : String(all[storeKey]);
     const store = loadJsonObject_(before);
+    scopeStoredRevisions_(store, tdoc, documentFolder, cacheFolders);
     (anchorIndex.get(tdoc) || []).forEach(function (draft) {
       const id = normalizeRevisionKey_({ link: draft.url, text: draft.fileName });
       if (id && !store[id]) store[id] = { text: draft.fileName, link: draft.url };
@@ -26541,13 +26771,13 @@ function updateRevisionsFast_(cfg, context, snap) {
     let needed = true;
     if (readCell) {
       out.compared++;
-      const plan = plannedRevisionsCell_(docsCellFullText_(readCell), merged, none);
+      const plan = plannedRevisionsCell_(docsCellFullText_(readCell), merged, none, tdoc);
       needed = !!plan && !(plan.same && revisionsCellLinksMatch_(docsCellParagraphs_(readCell), plan.entries));
     }
     const table = index.get(tdoc);
     if (needed && table) {
       const cell = findOrFallbackCell_(table, ['Revisions', 'Revisions:', 'Revision'], 6, 1);
-      renderRevisionsCellContent_(cell, merged, folders, { force: true, none: none });
+      renderRevisionsCellContent_(cell, merged, folders, { force: true, none: none, tdoc: tdoc });
       out.written++;
     }
     // A revision table only for a revision the report has no table for.
@@ -35791,6 +36021,8 @@ function mergeLinkedRevisionAnchors_(anchorIndex, primaryUrl, cfg, context) {
   config.sources.forEach(function (record) {
     const url = norm(record.revisionsUrl);
     if (url === '/' || read[url]) return;
+    // AHG revisions folder (2026-12-16): a document folder (Docs/) is never read as a drafts folder.
+    if (revisionsUrlIsDocumentFolder_(url, '')) { Logger.log('Linked meetings: the drafts folder of ' + record.key + ' (' + record.meetingId + ') is a document folder (Docs/) and is not read: ' + url); return; }
     read[url] = true;
     const resp = safeFetch_(cfg, url, {}, 'Revisions fetch (linked meeting)');
     if (!resp.ok) { Logger.log('Linked meetings: drafts folder of ' + record.key + ' (' + record.meetingId + ') not readable (HTTP ' + resp.code + ') -- its drafts are not shown this time'); return; }

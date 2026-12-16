@@ -16,7 +16,7 @@
 const fs = require('fs');
 const crypto = require('crypto');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
-const { codeWithoutRevisionsCellCleanup, CELL_CLEANUP_NEW_FUNCTIONS, CELL_CLEANUP_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
+const { codeWithoutRevisionsCellCleanup, codeWithoutAhgRevisionsFolder, hasAhgRevisionsFolder, CELL_CLEANUP_NEW_FUNCTIONS, CELL_CLEANUP_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -148,7 +148,9 @@ console.log('7. Check Connections');
 
 console.log('8. what changed in Code.js (source)');
 {
-  const now = fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '');
+  const current = fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '');
+  // The AHG revisions folder (2026-12-16) came later, in the same cells, and has its own ledger: it is taken out first.
+  const now = hasAhgRevisionsFolder(current) ? codeWithoutAhgRevisionsFolder(current).code : current;
   const view = codeWithoutRevisionsCellCleanup(now);
   check('the take-out finds every change exactly once', view.problems, []);
   const names = (code) => (code.match(/^function ([A-Za-z0-9_$]+)\(/gm) || []).map((l) => l.slice(9, -1));
