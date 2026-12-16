@@ -99,13 +99,16 @@ checks each AHG report in two places:
 2. **Revisions cells.** Affected if a cell lists the TDoc's own `<TDoc>.zip` (or `.docx`, `.pdf`,
    …) as a revision.
 
-Known AHG reports in production on 2026-12-16:
+AHG reports in production, status 2026-12-16 (the local inventory with document IDs is kept with the release evidence):
 
 | Report | Release | Minutes | Migration |
 |---|---|---|---|
-| MBS SWG post 138/1 (87018) | T-2026.10.37 (created from the master; confirmed by the backup pull before deploy) | None (owner) | Rebuild |
-| RTC SWG post 138/1 (87020) | T-2026.10.38 | To be confirmed | Rebuild if no minutes, otherwise Save + Update |
-| Audio SWG post 138/1 (87022) | To be read before any change | To be confirmed | Check first: no drafts listed yet on 2026-12-16 |
+| MBS SWG post 138/1 (87018) | **T-2026.10.39** | None (owner) | **Done 2026-12-16**: rebuilt and validated in production |
+| RTC SWG post 138/1 (87020) | T-2026.10.38 | To be confirmed | Separate confirmation: Save + Update (rebuild only without minutes) |
+| Audio SWG post 138/1 (87022) | To be read | To be confirmed | Save + Update |
+| 6G Media FS_6G_MED-1 (87027) | To be read | To be confirmed | Save + Update |
+
+Earlier builds and copies of the same meetings, closed meetings, tests and the legacy 6G report get no adoption.
 
 Main-meeting reports are not affected.
 
@@ -143,10 +146,10 @@ Main-meeting reports are not affected.
 
 ### C. Master template
 
-Deploy T-2026.10.39 to the master after the MBS report is verified. Use the master rollout as
-for T-2026.10.37: back up the master's script version, then run `tools/template-release.js`
-followed by the deploy. New reports then find their drafts folder from the meeting ID alone.
-Reports on older releases keep their behaviour until they are migrated one by one.
+**Done.** The master template runs T-2026.10.39 since 2026-12-16 15:44 UTC: guarded push with compare-and-swap,
+byte-for-byte read-back, and an independent check (14/14). Rollback: Apps Script version 4 "before T-2026.10.39". New reports
+created from the master find their drafts folder from the meeting ID alone. Existing reports keep their release until they
+are migrated one by one (A or B above).
 
 ## 5. Independent review (2026-12-16) and known limits
 
@@ -186,6 +189,8 @@ Known limits. They are accepted because the migration procedure covers them:
     Audio items).
   - `SA4_RTC` answered 522.
   - `SA4_Plenary` has none (403).
+- **TDoc prefix recognition (#44).** These gaps remain from the S4aR hotfix: successor validation for S4aR/A4aR,
+  mixed A4aR/S4aR lists, legacy regexes, and the Audio numbering.
 
 ## 7. Evidence
 
