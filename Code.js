@@ -36435,16 +36435,23 @@ function linkedMeetingsHtml_() {
 //      row, a TDoc number a row, no number twice) or nothing.
 //   2. The Excel export, as before.
 //   3. Which rows are used:
-//      - the workbook lists exactly the TDocs of the page, each once: the
-//        workbook's rows, every column, as before ('exact');
+//      - the workbook lists exactly the TDocs of the page, each once, and
+//        agrees with it in every field the page has: the workbook's rows,
+//        every column, as before ('exact');
+//      - the same TDocs, but a field differs (status, title, agenda item,
+//        revisions, uploaded or not): the page's rows -- the page decides
+//        every field it has -- with the workbook's metadata ('conflict');
 //      - every TDoc of the workbook is on the page, but not every TDoc of
 //        the page is in it, or one twice (a workbook behind the page): the
 //        page's rows; the workbook's metadata for its TDocs ('partial');
 //      - the workbook has a TDoc the page does not list: it is not this
 //        meeting's list, or not only; nothing of it is used ('foreign');
 //      - the workbook cannot be had: the page's rows ('unavailable');
-//      - the page cannot be had: the workbook, as before; the identity
-//        guard decides, and the log says it was not checked ('unverified');
+//      - the page cannot be had: the workbook, under the identity guard, said
+//        to be NOT verified ('unverified') -- but refused when this meeting's
+//        export is known to have served another meeting's list (since it
+//        last agreed with the page), or lists exactly what another meeting
+//        of this read has (owner decision D2);
 //      - neither: the download error, as before.
 //      Never a TDoc the page does not list, when the page could be read.
 //   4. Every set of rows goes through the SAME grouping as before
@@ -36478,6 +36485,18 @@ const TDOC_LIST_SNAPSHOT_KEY_PREFIX_ = 'TDOC_LIST_SNAPSHOT_';
 const TDOC_LIST_SOURCE_STATUS_KEY_ = 'TDOC_LIST_SOURCE_STATUS';
 const TDOC_LIST_SNAPSHOT_CHUNK_CHARS_ = 8000;
 const TDOC_LIST_SNAPSHOT_MAX_CHUNKS_ = 12;
+// Owner decision D6 (2026-12-20): all snapshots of a report together (its meeting and its linked meetings) stay below
+// this many characters, and the report's properties below TDOC_LIST_PROPERTIES_MAX_CHARS_ (the store holds 500 KB).
+// A snapshot over either limit is not written; the TDoc list is never stored, so nothing of it can be cut.
+const TDOC_LIST_SNAPSHOT_TOTAL_MAX_CHARS_ = 200000;
+const TDOC_LIST_PROPERTIES_MAX_CHARS_ = 450000;
+// Owner decision D2 (2026-12-20): what each meeting's Excel export was found to be, kept to refuse it when the page
+// cannot be read and the export is known to have served another meeting's list.
+const TDOC_LIST_EXPORT_HISTORY_KEY_ = 'TDOC_LIST_EXPORT_HISTORY';
+// The fields in which the page decides when it and a workbook with the same TDocs differ (owner request 2026-12-20):
+// every field the page has. Pairs [workbook column, page field]; compared as normalised text (tdocListFieldText_()).
+const TDOC_LIST_PAGE_FIELDS_ = [['Title', 'title'], ['Source', 'source'], ['Type', 'type'], ['For', 'forAction'], ['Agenda item', 'agendaItem'],
+  ['TDoc Status', 'status'], ['Is revision of', 'revisionOf'], ['Revised to', 'revisedTo']];
 // The columns of the page's rows: those of Close Report's page rows, and the metadata only a workbook has.
 const TDOC_LIST_PAGE_META_COLUMNS_ = ['Contact', 'Release', 'Related WIs'];
 /**
@@ -36713,7 +36732,32 @@ function readTdocListPage_(meetingId) {
   }
   if (!html) return { ok: false, parsed: null, error: 'an empty page' };
   const parsed = parsePortalTdocListPage_(html);
-  return parsed.ok ? { ok: true, parsed: parsed, error: '' } : { ok: false, parsed: null, error: parsed.error };
+  if (!parsed.ok) return { ok: false, parsed: null, error: parsed.error };
+  // The page is the requested meeting's: its form posts to TdocList.aspx?meetingId=<that ID>, its meeting selector
+  // (rcbMeeting: the content shown, not only the address asked for) has that ID, and it names no other.
+  const named = tdocListPageMeetingIds_(html);
+  if (!named.form) return { ok: false, parsed: null, error: 'the page does not name its meeting' };
+  const want = String(id.id);
+  if (!named.selector) return { ok: false, parsed: null, error: 'the page\'s meeting selector does not name its meeting' };
+  if (named.selector !== want) return { ok: false, parsed: null, error: 'the page shows meeting ' + named.selector + ', not ' + want };
+  const other = named.all.filter(function (x) { return x !== want; });
+  if (named.form !== want || other.length) return { ok: false, parsed: null, error: 'the page is that of meeting ' + (named.form !== want ? named.form : other[0]) + ', not ' + want };
+  return { ok: true, parsed: parsed, error: '' };
+}
+
+/**
+ * Pure: the meeting the page names -- its form posts to TdocList.aspx?meetingId=<id>; selector: the value of its
+ * meeting selector (the Telerik combobox rcbMeeting) -- and every meeting ID its addresses name.
+ */
+function tdocListPageMeetingIds_(html) {
+  const text = String(html || '');
+  const form = text.match(/<form[^>]*\saction="[^"]*TdocList\.aspx\?meetingId=(\d+)"/i);
+  const selector = text.match(/"_uniqueId":"rcbMeeting"[^}]*?"_value":"(\d+)"/);
+  const all = [];
+  const re = /[?&](?:amp;)?meetingId=(\d+)/gi;
+  let m;
+  while ((m = re.exec(text))) if (all.indexOf(m[1]) === -1) all.push(m[1]);
+  return { form: form ? form[1] : '', selector: selector ? selector[1] : '', all: all };
 }
 
 /**
@@ -36744,7 +36788,117 @@ function compareTdocListToPage_(data, parsed) {
   out.missing = Object.keys(page).filter(function (t) { return !seen[t]; }).sort();
   if (!out.rows) { out.reason = 'it has no TDoc'; return out; }
   out.verdict = out.foreign.length ? 'foreign' : (out.missing.length || out.duplicates.length ? 'partial' : 'exact');
+  out.conflicts = [];
+  if (out.verdict === 'exact') {
+    out.conflicts = tdocListFieldConflicts_(data, parsed);
+    if (out.conflicts.length) out.verdict = 'conflict';
+  }
   return out;
+}
+
+/** Pure: a field as compared: the text, spaces collapsed; '-' is empty; a list of TDocs sorted, ', ' between. */
+function tdocListFieldText_(value, isList) {
+  let text = String(value === null || value === undefined ? '' : value).replace(/\s+/g, ' ').trim();
+  if (text === '-') text = '';
+  if (isList) text = text.split(/\s*[,;]\s*/).filter(function (x) { return x; }).sort().join(', ');
+  return text;
+}
+
+/**
+ * Pure: where a workbook with exactly the TDocs of the page differs from it, field by field: [{ tdoc, field, page,
+ * excel }] -- the page's fields (TDOC_LIST_PAGE_FIELDS_), and uploaded or not. A column the workbook does not have
+ * is not compared.
+ */
+function tdocListFieldConflicts_(data, parsed) {
+  const headers = data[0] || [];
+  const col = headers.indexOf('TDoc');
+  const byTdoc = {};
+  for (let i = 1; i < data.length; i++) {
+    const n = parseExactSA4DocumentId_(String(data[i][col] === null || data[i][col] === undefined ? '' : data[i][col]).trim());
+    if (n.isValid && !byTdoc[n.raw]) byTdoc[n.raw] = data[i];
+  }
+  const out = [];
+  const uploadedCol = headers.indexOf('Uploaded');
+  ((parsed && parsed.rows) || []).forEach(function (r) {
+    const row = byTdoc[r.tdoc];
+    if (!row) return;
+    TDOC_LIST_PAGE_FIELDS_.forEach(function (pair) {
+      const c = headers.indexOf(pair[0]);
+      if (c === -1) return;
+      const isList = pair[1] === 'revisionOf' || pair[1] === 'revisedTo';
+      const a = tdocListFieldText_(r[pair[1]], isList);
+      const b = tdocListFieldText_(row[c], isList);
+      if (a !== b) out.push({ tdoc: r.tdoc, field: pair[0], page: a, excel: b });
+    });
+    if (uploadedCol !== -1) {
+      const wb = tdocListFieldText_(row[uploadedCol], false) !== '';
+      if (wb !== !!r.uploaded) out.push({ tdoc: r.tdoc, field: 'Uploaded', page: r.uploaded ? 'uploaded' : 'not uploaded', excel: wb ? 'uploaded' : 'not uploaded' });
+    }
+  });
+  return out;
+}
+
+/** Pure: the TDoc cells of rows `data` (header first), upper case, sorted, each once, as one text: what a list lists. */
+function tdocListSignature_(data) {
+  const headers = (data && data[0]) || [];
+  const col = headers.indexOf('TDoc');
+  if (col === -1) return '';
+  const seen = {};
+  for (let i = 1; i < data.length; i++) {
+    const cell = String(data[i][col] === null || data[i][col] === undefined ? '' : data[i][col]).trim();
+    if (cell) seen[cell.toUpperCase()] = true;
+  }
+  return Object.keys(seen).sort().join('|');
+}
+
+/** The export history of the report: { v, meetings: { <id>: { verdict, at, foreignSince, agreedAt } } }. Never throws. */
+function readTdocListExportHistory_(store) {
+  try {
+    const h = JSON.parse(store.getProperty(TDOC_LIST_EXPORT_HISTORY_KEY_) || 'null');
+    if (h && h.v === 1 && h.meetings && typeof h.meetings === 'object') return h;
+  } catch (e) { /* unreadable: as none */ }
+  return { v: 1, meetings: {} };
+}
+
+/**
+ * Pure: the history with the reads of a run that passed. A foreign export is remembered until one agrees again. An
+ * entry whose verdict has not changed is kept as it is (its times are those of the first such read): a repeated
+ * update does not rewrite it.
+ */
+function mergeTdocListExportHistory_(history, reads, at) {
+  const meetings = Object.assign({}, (history && history.meetings) || {});
+  (reads || []).forEach(function (r) {
+    if (!r.meetingId || ['exact', 'conflict', 'partial', 'foreign'].indexOf(r.verdict) === -1) return;
+    const before = meetings[r.meetingId] || {};
+    if (before.verdict === r.verdict) return;
+    meetings[r.meetingId] = {
+      verdict: r.verdict, at: at,
+      // Cleared only by an export that lists exactly the page's TDocs; one behind the page (partial) is no agreement.
+      foreignSince: r.verdict === 'foreign' ? (before.foreignSince || at) : r.verdict === 'partial' ? (before.foreignSince || '') : '',
+      agreedAt: r.verdict === 'exact' || r.verdict === 'conflict' ? at : (before.agreedAt || '')
+    };
+  });
+  return { v: 1, meetings: meetings };
+}
+
+/**
+ * D2: why the workbook of `meetingId`, read without its page, is known not to be its list; '' when that is not
+ * known. Its export has served another meeting's list since it last agreed with the page; or it lists exactly the
+ * TDocs another meeting of this read has on its page, or in its own workbook.
+ */
+function tdocListExportKnownForeign_(meetingId, signature, context) {
+  // CENTRAL keeps no history and no status for the report (commitTdocListSources_): what the export served before
+  // cannot be known, and no warning would stay. Membership is not downgraded there: refused.
+  if (tdocListStateIsShared_(context)) return 'cannot be checked: the state of this report is kept by the CENTRAL add-on, which keeps no record of the export and no warning';
+  const h = readTdocListExportHistory_(getReportStateStore_(context)).meetings[String(meetingId)];
+  if (h && h.foreignSince) return 'has served another meeting\'s list since ' + String(h.foreignSince).slice(0, 16).replace('T', ' ') + ' UTC (first found foreign then; it has not agreed with the page since)';
+  if (!signature) return '';
+  // Another meeting's page, or its export when that agreed with its page (a foreign export is no meeting's list).
+  const other = TDOC_LIST_SOURCE_RUN_.call.filter(function (r) {
+    return r.meetingId !== String(meetingId) && (r.pageSig === signature || (r.exportSig === signature && (r.verdict === 'exact' || r.verdict === 'conflict')));
+  })[0];
+  if (other) return 'lists exactly the TDocs of meeting ' + other.meetingId + (other.pageSig === signature ? ' (its TDoc list page)' : ' (its Excel export)');
+  return '';
 }
 
 /** Pure: a time as kept: 'T<wall>' a time, 'D<date>' a date only, '-' none (not uploaded, not reserved); '' not kept. */
@@ -36858,7 +37012,9 @@ function tdocListPageRowsWithMetadata_(parsed, fresh, kept) {
     else if (decodeTdocListTime_(f.r)) reservation = none;
     else { reservation = unknownTdocListTime_(); unknown.reservation.push(r.tdoc); }
     if (!contact) unknown.contact.push(r.tdoc);
-    data.push(base.data[k + 1].concat([contact, pick('rel'), pick('wi')]));
+    // The page shows '-' where the workbook has nothing (For, and the like): as the workbook, empty -- not "discussion for -".
+    const cells = base.data[k + 1].map(function (v, c) { return c > 0 && String(v === null || v === undefined ? '' : v).trim() === '-' ? '' : v; });
+    data.push(cells.concat([contact, pick('rel'), pick('wi')]));
     richTextValues.push(base.richTextValues[k + 1].concat(TDOC_LIST_PAGE_META_COLUMNS_.map(function () { return noLink; })));
     uploadTimes.push(upload);
     reservationTimes.push(reservation);
@@ -36940,24 +37096,95 @@ function commitTdocListSources_(context) {
   if (!run.active) return;
   TDOC_LIST_SOURCE_RUN_ = { active: false, reads: run.reads, pending: [], call: run.call };
   if (!run.reads.length) return;
+  let store = null;
   try {
     if (tdocListStateIsShared_(context)) { Logger.log('TDoc list sources: the state of this report is CENTRAL\'s; no snapshot and no status are kept.'); return; }
-    const store = getReportStateStore_(context);
-    run.pending.forEach(function (p) {
+    store = getReportStateStore_(context);
+  } catch (e) {
+    Logger.log('TDoc list sources: the state of the report could not be opened (' + e.message + '); nothing is kept; the report is not affected.');
+    return;
+  }
+  const at = new Date().toISOString();
+  // 1. The export history first, on its own (D2 depends on it): a snapshot that cannot be written does not lose it.
+  try {
+    const oldHistory = readTdocListExportHistory_(store);
+    const history = mergeTdocListExportHistory_(oldHistory, run.reads, at);
+    // Written only when it changed: a repeated update leaves the properties as they are.
+    if (Object.keys(history.meetings).length && JSON.stringify(history) !== JSON.stringify(oldHistory)) store.setProperty(TDOC_LIST_EXPORT_HISTORY_KEY_, JSON.stringify(history));
+  } catch (e) {
+    Logger.log('TDoc list sources: the export history could not be kept (' + e.message + '); the report is not affected.');
+  }
+  // 2. The snapshots, each on its own.
+  const notKept = [];
+  run.pending.forEach(function (p) {
+    try {
       const old = readTdocListSnapshot_(store, p.meetingId);
       const merged = mergeTdocListSnapshot_(old, p.meta, p.meetingId, p.at);
       // Nothing new (but the time of the read): the snapshot is not written again.
       if (old.at && tdocListSnapshotValues_(old) === tdocListSnapshotValues_(merged)) { Logger.log('TDoc list snapshot of meeting ' + p.meetingId + ': unchanged.'); return; }
+      // D6: the limits of all snapshots together, and of the report's properties.
+      const room = tdocListSnapshotRoom_(store, p.meetingId, JSON.stringify(merged));
+      if (!room.ok) { notKept.push(p.meetingId); Logger.log('TDoc list snapshot of meeting ' + p.meetingId + ': NOT kept -- ' + room.reason + '; the earlier one stays; the TDoc list is not affected.'); return; }
       if (writeTdocListSnapshot_(store, merged)) Logger.log('TDoc list snapshot of meeting ' + p.meetingId + ': ' + Object.keys(p.meta).length + ' TDoc(s) kept.');
-    });
-    const degraded = run.reads.filter(function (r) { return r.membership === 'page' && r.verdict !== 'exact'; });
-    if (degraded.length) {
-      store.setProperty(TDOC_LIST_SOURCE_STATUS_KEY_, tdocListSourceStatusText_(degraded.map(compactTdocListRead_), new Date().toISOString()));
+      else notKept.push(p.meetingId);
+    } catch (e) {
+      notKept.push(p.meetingId);
+      Logger.log('TDoc list snapshot of meeting ' + p.meetingId + ': NOT kept -- ' + e.message + '; the earlier one stays whole; the TDoc list is not affected.');
+    }
+  });
+  // 3. The status (D3).
+  try {
+    const degraded = run.reads.filter(function (r) { return tdocListReadClass_(compactTdocListRead_(r)) !== ''; });
+    if (degraded.length || notKept.length) {
+      const text = tdocListSourceStatusText_(degraded.map(compactTdocListRead_), at, notKept);
+      // The same status but its time: not written again (the time is that of the first update that said it).
+      let same = false;
+      try {
+        const old = JSON.parse(store.getProperty(TDOC_LIST_SOURCE_STATUS_KEY_) || 'null');
+        const now = JSON.parse(text);
+        same = !!old && JSON.stringify(Object.assign({}, old, { at: '' })) === JSON.stringify(Object.assign({}, now, { at: '' }));
+      } catch (e) { same = false; }
+      if (!same) store.setProperty(TDOC_LIST_SOURCE_STATUS_KEY_, text);
     } else if (store.getProperty(TDOC_LIST_SOURCE_STATUS_KEY_)) {
       store.deleteProperty(TDOC_LIST_SOURCE_STATUS_KEY_);
     }
   } catch (e) {
-    Logger.log('TDoc list sources: the snapshot or the status could not be kept (' + e.message + '); the report is not affected.');
+    Logger.log('TDoc list sources: the status could not be kept (' + e.message + '); the report is not affected.');
+  }
+}
+
+/**
+ * D6: whether the snapshot `text` (its JSON) for `meetingId` may be written: { ok, reason }. All snapshots of the
+ * report together (the lengths in their heads, without the one it replaces) stay below their limit; all properties,
+ * in UTF-8 bytes, stay below theirs at the peak of the write (the earlier generation and the new one both exist).
+ * Never throws (not ok).
+ */
+function tdocListSnapshotRoom_(store, meetingId, text) {
+  try {
+    const own = TDOC_LIST_SNAPSHOT_KEY_PREFIX_ + meetingId;
+    const value = typeof text === 'string' ? text : '';
+    const chars = typeof text === 'string' ? text.length : Number(text) || 0;
+    // Apps Script counts the properties in UTF-8 bytes.
+    const bytesOf = function (s) { s = String(s); let n = 0; for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); n += c < 0x80 ? 1 : c < 0x800 ? 2 : (c >= 0xD800 && c < 0xDC00) ? (i++, 4) : 3; } return n; };
+    const newBytes = typeof text === 'string' ? bytesOf(value) + 64 * TDOC_LIST_SNAPSHOT_MAX_CHUNKS_ : chars;
+    let snapshots = 0;
+    let all = 0;
+    const props = typeof store.getProperties === 'function' ? store.getProperties() : null;
+    if (props) {
+      Object.keys(props).forEach(function (k) {
+        // Every property counts, the meeting's own earlier snapshot too: during the write both generations exist.
+        all += bytesOf(k) + bytesOf(props[k]);
+        if (k === own || k.indexOf(own + '_') === 0) return;
+        if (/^TDOC_LIST_SNAPSHOT_\d+$/.test(k)) {
+          try { snapshots += (JSON.parse(props[k]) || {}).length || 0; } catch (e) { /* a damaged head: its pieces are counted in all */ }
+        }
+      });
+    }
+    if (snapshots + chars > TDOC_LIST_SNAPSHOT_TOTAL_MAX_CHARS_) return { ok: false, reason: 'all snapshots of the report together would be ' + (snapshots + chars) + ' characters (limit ' + TDOC_LIST_SNAPSHOT_TOTAL_MAX_CHARS_ + ')' };
+    if (props && all + newBytes > TDOC_LIST_PROPERTIES_MAX_CHARS_) return { ok: false, reason: 'the properties of the report would reach ' + (all + newBytes) + ' bytes while it is written (limit ' + TDOC_LIST_PROPERTIES_MAX_CHARS_ + ')' };
+    return { ok: true, reason: '' };
+  } catch (e) {
+    return { ok: false, reason: 'the room left could not be measured (' + e.message + ')' };
   }
 }
 
@@ -36968,28 +37195,45 @@ function tdocListSnapshotValues_(snapshot) {
 }
 
 /** Pure: the status as kept, at most 8,500 characters: the reads that fit, and how many more there were. */
-function tdocListSourceStatusText_(reads, at) {
-  let kept = reads.slice();
-  let text = JSON.stringify({ v: 1, at: at, reads: kept, more: 0 });
+function tdocListSourceStatusText_(reads, at, notKept) {
+  const nk = (notKept || []).slice(0, 20);
+  // The unverified first: they are kept before any other when not all fit.
+  const order = reads.filter(function (r) { return r.verdict === 'unverified'; }).concat(reads.filter(function (r) { return r.verdict !== 'unverified'; }));
+  let kept = order.slice();
+  let text = JSON.stringify({ v: 1, at: at, reads: kept, more: 0, notKept: nk });
   while (text.length > 8500 && kept.length > 1) {
     kept = kept.slice(0, kept.length - 1);
-    text = JSON.stringify({ v: 1, at: at, reads: kept, more: reads.length - kept.length });
+    text = JSON.stringify({ v: 1, at: at, reads: kept, more: reads.length - kept.length, notKept: nk });
   }
-  if (text.length > 8500) text = JSON.stringify({ v: 1, at: at, reads: [], more: reads.length });
+  if (text.length > 8500) text = JSON.stringify({ v: 1, at: at, reads: [], more: reads.length, notKept: [] });
   return text;
 }
 
 /** Pure: a read, as kept and shown: meeting, what was used, why, and what is not known. */
 function compactTdocListRead_(r) {
-  return { meetingId: r.meetingId, key: r.key || '', verdict: r.verdict, excel: r.excel, page: r.page, tdocs: r.tdocs,
+  return { meetingId: r.meetingId, key: r.key || '', membership: r.membership || '', verdict: r.verdict, excel: r.excel, page: r.page, tdocs: r.tdocs, conflicts: r.conflictCount || 0,
     foreign: (r.foreign || []).slice(0, 5), unknownUpload: (r.unknown.upload || []).length, unknownReservation: (r.unknown.reservation || []).length,
     unknownContact: (r.unknown.contact || []).length, fromSnapshot: r.fromSnapshot || 0, snapshotAt: r.snapshotAt || '' };
 }
 
-/** Pure: the text of one read that did not use the workbook alone. */
+/**
+ * Pure: the class of a (compact) read -- owner decision D3: 'unverified' (which TDocs are the meeting's was NOT
+ * checked against its page), 'incomplete' (checked; metadata not available), 'checked' (checked; the page decided
+ * and the metadata is known), '' (the export agreed in everything, or the 'excel' mode: nothing to say).
+ */
+function tdocListReadClass_(r) {
+  if (r.verdict === 'unverified') return 'unverified';
+  if (!r.verdict || r.verdict === 'exact' || r.verdict === 'excel') return '';
+  return r.unknownUpload || r.unknownReservation || r.unknownContact ? 'incomplete' : 'checked';
+}
+
+/** Pure: the text of one read that did not use the workbook alone, or used it unchecked. */
 function describeTdocListRead_(r) {
   const who = 'meeting ' + r.meetingId + (r.key && r.key !== 'primary' ? ' (' + r.key + ')' : '');
-  let text = 'The TDocs of ' + who + ' were taken from the Portal\'s TDoc list page (' + r.tdocs + ' TDocs). The Excel export ' + r.excel + '.';
+  if (r.verdict === 'unverified') {
+    return 'MEMBERSHIP NOT VERIFIED -- the TDocs of ' + who + ' were taken from the Excel export alone: the Portal TDoc list page could not be used (' + r.page + '). Only the identity of the list was checked. Run the update again when the page can be read.';
+  }
+  let text = (tdocListReadClass_(r) === 'incomplete' ? 'METADATA INCOMPLETE -- ' : '') + 'The TDocs of ' + who + ' were taken from the Portal\'s TDoc list page (' + r.tdocs + ' TDocs; membership verified). The Excel export ' + r.excel + '.';
   const missing = [];
   if (r.unknownUpload) missing.push(r.unknownUpload + ' upload time(s)');
   if (r.unknownReservation) missing.push(r.unknownReservation + ' reservation time(s)');
@@ -37002,16 +37246,27 @@ function describeTdocListRead_(r) {
 /** The reads of the last update run that did not use the workbook alone, for its result ([] when all did). */
 function tdocListSourceRunWarnings_() {
   if (!TDOC_LIST_SOURCE_RUN_.active) return [];
-  return TDOC_LIST_SOURCE_RUN_.reads.filter(function (r) { return r.membership === 'page' && r.verdict !== 'exact'; }).map(function (r) { return describeTdocListRead_(compactTdocListRead_(r)); });
+  return TDOC_LIST_SOURCE_RUN_.reads.filter(function (r) { return tdocListReadClass_(compactTdocListRead_(r)) !== ''; }).map(function (r) { return describeTdocListRead_(compactTdocListRead_(r)); });
 }
 
 /** Report Status Summary: what the last update or build read from the page instead of the workbook. Never throws. */
 function tdocListSourceStatusLines_(context) {
   try {
     const status = JSON.parse(getReportStateStore_(context).getProperty(TDOC_LIST_SOURCE_STATUS_KEY_) || 'null');
-    if (!status || !Array.isArray(status.reads) || (!status.reads.length && !status.more)) return [];
-    return ['⚠️ TDOC LIST SOURCE (last update ' + String(status.at || '').slice(0, 16).replace('T', ' ') + ' UTC):\n'].concat(status.reads.map(function (r) { return '   ' + describeTdocListRead_(r) + '\n'; }))
-      .concat(status.more ? ['   ' + status.more + ' more list(s) were taken from the TDoc list page (see the log of the update).\n'] : []).concat(['\n']);
+    if (!status || !Array.isArray(status.reads) || (!status.reads.length && !status.more && !(status.notKept || []).length)) return [];
+    const when = ' (last update ' + String(status.at || '').slice(0, 16).replace('T', ' ') + ' UTC):\n';
+    const lines = [];
+    // D3: an unverified membership and incomplete metadata are told apart, each under its own heading.
+    [['unverified', '⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED'], ['incomplete', '⚠️ TDOC LIST METADATA INCOMPLETE'], ['checked', 'ℹ TDOC LIST SOURCE']].forEach(function (pair) {
+      const reads = status.reads.filter(function (r) { return tdocListReadClass_(r) === pair[0]; });
+      if (!reads.length) return;
+      lines.push(pair[1] + when);
+      reads.forEach(function (r) { lines.push('   ' + describeTdocListRead_(r) + '\n'); });
+    });
+    if (!lines.length) lines.push('ℹ TDOC LIST SOURCE' + when);
+    if (status.more) lines.push('   ' + status.more + ' more list(s) were not read from the Excel export alone (see the log of the update).\n');
+    if ((status.notKept || []).length) lines.push('   The metadata of meeting(s) ' + status.notKept.join(', ') + ' was not kept: the storage limit of the report was reached. The TDoc list is not affected.\n');
+    return lines.concat(['\n']);
   } catch (e) {
     return [];
   }
@@ -37040,18 +37295,30 @@ function readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedS
   const group = function (book) { return groupTdocListRows_(book, cfg, context, reallocationsSnapshot, use, linkedSource); };
   const page = readTdocListPage_(meetingId);
   const read = { meetingId: meetingId, key: tdocListReadKey_(linkedSource),
-    membership: '', verdict: '', excel: '', page: page.ok ? 'ok' : page.error, tdocs: page.ok ? page.parsed.rows.length : 0, foreign: [],
-    unknown: { upload: [], reservation: [], contact: [] }, fromSnapshot: 0, snapshotAt: '' };
+    membership: '', verdict: '', excel: '', page: page.ok ? 'ok' : page.error, tdocs: page.ok ? page.parsed.rows.length : 0, foreign: [], conflicts: [], conflictCount: 0,
+    unknown: { upload: [], reservation: [], contact: [] }, fromSnapshot: 0, snapshotAt: '',
+    pageSig: page.ok ? tdocListSignature_(portalTdocListPageRows_(page.parsed).data) : '', exportSig: '' };
   let phase = 'workbook';
   let fresh = null;
   let result = null;
   try {
     result = withTdocListWorkbook_(cfg.TDOC_LIST_URL, function (book) {
+      read.exportSig = tdocListSignature_(book.data);
       if (!page.ok) {
+        // D2: never silently. An export known to be another meeting's list is refused; any other is used, said to be NOT verified.
+        const known = tdocListExportKnownForeign_(meetingId, read.exportSig, context);
+        if (known) {
+          phase = 'group';
+          Logger.log('TDoc list sources (meeting ' + meetingId + '): REFUSED -- the TDoc list page could not be used (' + page.error + ') and the Excel export ' + known + '.');
+          const refusal = new Error('The TDoc list of meeting ' + meetingId + ' was not used: its Portal TDoc list page could not be read (' + page.error + '), and its Excel export ' + known +
+            '. Which TDocs are the meeting\'s cannot be verified, so nothing was changed. Run the update again when the page can be read.');
+          refusal.tdocListIdentity = true;
+          throw refusal;
+        }
         read.membership = 'excel';
         read.verdict = 'unverified';
-        read.excel = 'was used without the check against the page (' + page.error + ')';
-        Logger.log('TDoc list sources (meeting ' + meetingId + '): the TDoc list page could not be used (' + page.error + '); the Excel export is used, checked by its identity only.');
+        read.excel = 'was used WITHOUT the check against the page (' + page.error + '); only its identity was checked';
+        Logger.log('TDoc list sources (meeting ' + meetingId + '): the TDoc list page could not be used (' + page.error + '); the Excel export is used, checked by its identity only: membership NOT verified.');
         phase = 'group';
         return group(book);
       }
@@ -37072,7 +37339,17 @@ function readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedS
         return groups;
       }
       read.membership = 'page';
-      if (cmp.verdict === 'partial') {
+      if (cmp.verdict === 'conflict') {
+        phase = 'metadata';
+        try { fresh = tdocListWorkbookMetadata_(book, page.parsed); } catch (e) { fresh = {}; Logger.log('TDoc list sources (meeting ' + meetingId + '): the metadata of the Excel export could not be read (' + e.message + '); the snapshot\'s is used.'); }
+        read.conflicts = cmp.conflicts.slice(0, 20);
+        read.conflictCount = cmp.conflicts.length;
+        const fields = [];
+        cmp.conflicts.forEach(function (c) { if (fields.indexOf(c.field) === -1) fields.push(c.field); });
+        read.excel = 'lists the same TDocs but differs from the page in ' + cmp.conflicts.length + ' field(s) (' + fields.join(', ') + '; e.g. ' + cmp.conflicts[0].tdoc + ' ' + cmp.conflicts[0].field +
+          ': page "' + cmp.conflicts[0].page + '", export "' + cmp.conflicts[0].excel + '"); the page\'s values are used, the export\'s metadata for every TDoc';
+        cmp.conflicts.slice(0, 20).forEach(function (c) { Logger.log('TDoc list sources (meeting ' + meetingId + '): ' + c.tdoc + ' ' + c.field + ': page "' + c.page + '", Excel export "' + c.excel + '" -- the page decides.'); });
+      } else if (cmp.verdict === 'partial') {
         phase = 'metadata';
         try { fresh = tdocListWorkbookMetadata_(book, page.parsed); } catch (e) { fresh = {}; Logger.log('TDoc list sources (meeting ' + meetingId + '): the metadata of the Excel export could not be read (' + e.message + '); the snapshot\'s is used.'); }
         read.excel = 'is behind the page (' + cmp.missing.length + ' TDoc(s) of the page not in it' + (cmp.duplicates.length ? ', ' + cmp.duplicates.length + ' listed twice' : '') + '); its metadata is used for its ' + Object.keys(fresh).length + ' TDoc(s)';
@@ -37157,6 +37434,51 @@ function diagnoseTdocListSources() {
   const text = lines.join('\n');
   Logger.log('[TDOC LIST SOURCES] ' + text);
   return text;
+}
+
+/**
+ * Run from the Apps Script editor -- owner decision D5: the PREVIEW of a future back-fill. It writes nothing, and no
+ * menu calls it. For every TDoc table whose Contact cell is EMPTY: the contact that a list which agreed with its
+ * meeting's page has for it (the meeting's snapshot). A cell with any text is never a candidate: it is not
+ * overwritten, typed by hand or not. The Session column is not part of it (an automatic session follows the upload
+ * time once that is known, as before; a manual assignment is never touched). A back-fill, once approved, writes
+ * exactly these cells and nothing else.
+ */
+function previewTdocMetadataBackfill() {
+  const cfg = getReportConfig_();
+  const store = getReportStateStore_(null);
+  const known = {};
+  const meetings = [String(cfg.MEETING_ID || '')];
+  try { readLinkedMeetings_(null).sources.forEach(function (s) { meetings.push(String(s.meetingId)); }); } catch (e) { /* none */ }
+  meetings.forEach(function (id) {
+    const snap = readTdocListSnapshot_(store, id);
+    Object.keys(snap.tdocs).forEach(function (t) { if (snap.tdocs[t].c && !known[t]) known[t] = { contact: snap.tdocs[t].c, meetingId: id, at: snap.tdocs[t].at || snap.at }; });
+  });
+  const rows = tdocMetadataBackfillCandidates_(getReportBody_(null), known);
+  const text = 'Back-fill preview (nothing written): ' + rows.length + ' empty Contact cell(s) with a validated contact' + (rows.length ? ':\n' + rows.map(function (r) { return '  ' + r.tdoc + ': "' + r.contact + '" (meeting ' + r.meetingId + ', read ' + String(r.at).slice(0, 16).replace('T', ' ') + ' UTC)'; }).join('\n') : '.');
+  Logger.log('[BACKFILL PREVIEW] ' + text);
+  return text;
+}
+
+/** The empty Contact cells of the TDoc tables of `body` that `known` ({ tdoc: { contact, meetingId, at } }) can fill. Reads only. */
+function tdocMetadataBackfillCandidates_(body, known) {
+  const out = [];
+  const tables = body.getTables();
+  for (let i = 0; i < tables.length; i++) {
+    const t = tables[i];
+    if (t.getNumRows() < 4 || t.getRow(0).getNumCells() < 2) continue;
+    if (t.getRow(0).getCell(0).getText().trim() !== 'TDoc') continue;
+    // The number without " (revision of …)": a revision's table is a candidate as any other.
+    const n = parseExactSA4DocumentId_(tdocNumberOfCellText_(t.getRow(0).getCell(1).getText()).trim());
+    if (!n.isValid || !known[n.raw]) continue;
+    for (let r = 1; r < t.getNumRows(); r++) {
+      const row = t.getRow(r);
+      if (row.getNumCells() < 2 || row.getCell(0).getText().trim() !== 'Contact') continue;
+      if (row.getCell(1).getText().trim() === '') out.push({ tdoc: n.raw, contact: known[n.raw].contact, meetingId: known[n.raw].meetingId, at: known[n.raw].at });
+      break;
+    }
+  }
+  return out;
 }
 
 /**

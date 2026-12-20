@@ -29,6 +29,7 @@ const path = require('path');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
 const { loadTemplateRuntime, REPORT_CREATOR_PATH } = require('./helpers/load-template.js');
 const { makeFakeDocumentBody } = require('./helpers/fake-document.js');
+const { withUnverifiedTdocList } = require('./helpers/template-report.js'); // T-2026.10.40: see the helper
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -178,7 +179,7 @@ function report(opts) {
   r.registration = () => { const found = s.findRegistrationTable_(body); return found ? rowsOf(found.table) : null; };
   r.sessionCells = () => { const rows = r.registration(); const out = {}; rows.slice(1).sort((a, b) => (a[0] < b[0] ? -1 : 1)).forEach((row) => { out[row[0]] = row[4]; }); return out; };
   r.save = (clock, tdocs) => s.saveAdhocTdocSessions({ clock: clock, tdocs: tdocs });
-  return r;
+  return withUnverifiedTdocList(r);
 }
 const rowsOf = (t) => Array.from({ length: t.getNumRows() }, (_, i) => Array.from({ length: t.getRow(i).getNumCells() }, (_, k) => t.getRow(i).getCell(k).getText()));
 // The Session column shows the codes of the sessions (A01, A02, ...), by their chronological order.

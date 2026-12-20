@@ -154,7 +154,7 @@ console.log('A. Control 86172: the page and the workbook agree');
   before.build(); before.update();
   check('the document is that of T-2026.10.39, byte for byte', snapshot(now.body) === snapshot(before.body), true);
   const extra = keys(now, /^TDOC_LIST_/).filter((k) => !before.docProps.getProperty(k));
-  check('... the properties too, but for the snapshot of 86172 (nothing else; no status)', extra, ['TDOC_LIST_SNAPSHOT_86172', 'TDOC_LIST_SNAPSHOT_86172_a1']);
+  check('... the properties too, but for the snapshot of 86172 and the export history (D2; nothing else; no status)', extra, ['TDOC_LIST_EXPORT_HISTORY', 'TDOC_LIST_SNAPSHOT_86172', 'TDOC_LIST_SNAPSHOT_86172_a1']);
   const snap = now.exec(() => now.s.readTdocListSnapshot_(now.s.getReportStateStore_(null), '86172'));
   const first = snap.tdocs.S4aI260080;
   check('the snapshot: 47 TDocs; S4aI260080 with its contact, upload and reservation time from the workbook', [Object.keys(snap.tdocs).length, !!first.c, first.u, first.r], [47, true, 'T2026-09-28T23:35:31', 'T2026-09-28T16:12:28']);
@@ -189,15 +189,18 @@ console.log('B. 87018: the Portal serves 87019\'s workbook');
     ['', 'Orange, BBC', '4.5', 'https://www.3gpp.org/ftp/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/Docs/S4aI260131.zip', '']);
   check('no snapshot of 87018 (nothing validated); the status is kept for Report Status Summary', [keys(r, /^TDOC_LIST_SNAPSHOT_/), !!r.docProps.getProperty('TDOC_LIST_SOURCE_STATUS')], [[], true]);
   check('Report Status Summary shows it', r.exec(() => r.s.tdocListSourceStatusLines_(null)).join('').indexOf('NOT used') !== -1, true);
-  check('Update Report Now: "The report was updated, but ..."', /^The report was updated, but the TDocs of meeting 87018 were taken from the Portal's TDoc list page/.test(describe(u)), true);
+  check('Update Report Now: "The report was updated, but METADATA INCOMPLETE -- ..." (D3: membership verified, metadata incomplete)',
+    /^The report was updated, but METADATA INCOMPLETE -- The TDocs of meeting 87018 were taken from the Portal's TDoc list page \(31 TDocs; membership verified\)/.test(describe(u)), true);
   const doc = snapshot(r.body);
   const again = r.update();
   check('a second update changes nothing (idempotent)', [again.success, snapshot(r.body) === doc], [true, true]);
-  // A wrong page (a page of another meeting) is refused by the same guard.
+  // A wrong page (a page of another meeting): not the meeting's page (its form names 87019); and the export is known
+  // to serve another meeting's list (the build compared it) -- D2: refused, not taken unverified; nothing changed.
   const swapped = live(); swapped.build(); swapped.portal.pages['87018'] = PAGE['87019'];
   const d2 = snapshot(swapped.body);
   const s2 = swapped.update();
-  check('a page of another meeting (87019\'s for 87018) is refused by the identity guard, nothing changed', [s2.success, s2.notUpdated, /no row for S4aI260127/.test(s2.error), snapshot(swapped.body) === d2], [false, true, true, true]);
+  check('a page of another meeting (87019\'s for 87018) is not the meeting\'s page; the export is known foreign (D2): refused, nothing changed',
+    [s2.success, s2.notUpdated, /the page shows meeting 87019, not 87018/.test(s2.error), /Excel export has served another meeting's list since/.test(s2.error), snapshot(swapped.body) === d2], [false, true, true, true, true]);
 }
 
 // ---------------------------------------------------------------- C
@@ -242,11 +245,20 @@ const linkedReport = (code) => {
   const g = r.exec(() => r.s.downloadAndGroupTdocs_(r.s.getReportConfig_(), null, { S4aI260133: { new: '2.7' }, S4aI260128: { new: '2.6' } }, 'read'));
   const where = (t) => Object.keys(g).filter((item) => g[item].tdocs.some((td) => String(td.row[td.tdocCol]) === t));
   check('reallocations: S4aI260133 4.5 -> 2.7, S4aI260128 2.7 -> 2.6; S4aI270002 stays at 2.7 (its own list)', [where('S4aI260133'), where('S4aI260128'), where('S4aI270002')], [['2.7'], ['2.6'], ['2.7']]);
-  // A linked list that is wrong (87018's page for 87019) is refused, and nothing is written.
-  const docNow = snapshot(r.body); const propsNow = props(r);
+  // A linked page that is wrong (87018's page for 87019) is not 87019's page. 87019's export agreed with its page the
+  // last time (not known foreign, D2): it is used, with the linked identity (anchor S4aI270001), and said to be
+  // MEMBERSHIP NOT VERIFIED -- never as verified, and not as METADATA INCOMPLETE. The 36 TDocs stay as they are.
+  const docNow = snapshot(r.body);
   r.portal.pages['87019'] = PAGE['87018'];
   const bad = r.update();
-  check('a wrong linked page is refused by the linked identity (anchor S4aI270001), nothing changed', [bad.success, bad.notUpdated, /S4aI270001/.test(bad.error), snapshot(r.body) === docNow, props(r) === propsNow], [false, true, true, true, true]);
+  const badText = (bad.tdocListSources || []).join('\n');
+  check('a wrong linked page: not 87019\'s page; its export (agreed before) is used unverified, said so; the document unchanged',
+    [bad.success, /^MEMBERSHIP NOT VERIFIED -- the TDocs of meeting 87019 \(L1\) were taken from the Excel export alone: .*the page shows meeting 87018, not 87019/.test(badText),
+      /^The report was updated, but MEMBERSHIP NOT VERIFIED/.test(describe(bad)), snapshot(r.body) === docNow, r.order().length],
+    [true, true, true, true, 36]);
+  check('... Report Status Summary: the heading TDOC LIST MEMBERSHIP NOT VERIFIED, apart from METADATA INCOMPLETE',
+    (() => { const l = r.exec(() => r.s.tdocListSourceStatusLines_(null)).join('\n'); return [/⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED/.test(l), /⚠️ TDOC LIST METADATA INCOMPLETE/.test(l), l.indexOf('MEMBERSHIP NOT VERIFIED') < l.indexOf('METADATA INCOMPLETE')]; })(), [true, true, true]);
+  r.portal.pages['87019'] = PAGE['87019'];
 }
 
 // ---------------------------------------------------------------- D
@@ -405,7 +417,7 @@ console.log('H. Close Report, main meetings, the mode');
 console.log('I. Pure rules');
 {
   const s = report({}).s;
-  const parsed = { rows: [{ tdoc: 'S4aI260127' }, { tdoc: 'S4aI260128' }] };
+  const parsed = { rows: [{ tdoc: 'S4aI260127', agendaItem: '2.6' }, { tdoc: 'S4aI260128', agendaItem: '2.6' }] };
   const data = (list) => [['TDoc', 'Agenda item']].concat(list.map((t) => [t, '2.6']));
   check('compare: exact / partial (behind) / partial (twice) / foreign / unusable', [
     s.compareTdocListToPage_(data(['S4aI260127', 'S4aI260128']), parsed).verdict, s.compareTdocListToPage_(data(['S4aI260127']), parsed).verdict,
@@ -428,7 +440,8 @@ console.log('K. After the independent review');
   const parsed = s.parsePortalTdocListPage_(PAGE['86172']);
   const first = parsed.rows[0].tdoc;
   const header = ['TDoc', 'Title', 'Agenda item'];
-  const pageRows = parsed.rows.map((x) => [x.tdoc, 't', '1']);
+  // The page's own fields: an exact workbook agrees with the page field by field too (else it is a 'conflict', section L).
+  const pageRows = parsed.rows.map((x) => [x.tdoc, x.title, x.agendaItem]);
   // 1. A TDoc cell that is not one TDoc number is not on the page: the workbook is not 'exact'.
   const odd = s.compareTdocListToPage_([header].concat(pageRows, [[first + 'r1', 't', '1'], ['S4-261234x', 't', '1'], ['', '', '']]), parsed);
   check('a cell that is not one TDoc number makes the workbook foreign (never exact); an empty one is ignored', [odd.verdict, odd.foreign], ['foreign', [first + 'r1', 'S4-261234x']]);
@@ -511,6 +524,296 @@ console.log('K. After the independent review');
   const text = s.tdocListSourceStatusText_(many, '2026-12-20T00:00:00Z');
   const back = JSON.parse(text);
   check('a long status: at most 8,500 characters, readable, the rest counted', [text.length <= 8500, back.reads.length > 0, back.reads.length + back.more], [true, true, 200]);
+}
+
+// ---------------------------------------------------------------- L
+console.log('L. Owner decisions D1-D6 and the additional validation');
+{
+  const control86172 = (books) => {
+    const x = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: books || BOOK['86172'] } });
+    x.build();
+    return x;
+  };
+  const col = (name) => BOOK['86172'].header.indexOf(name);
+  const statusOf = (r) => r.exec(() => r.s.tdocListSourceStatusLines_(null)).join('\n');
+  const historyOf = (r, m) => (JSON.parse(r.docProps.getProperty('TDOC_LIST_EXPORT_HISTORY') || '{"meetings":{}}').meetings[m] || null);
+
+  // 1. The same TDoc identifiers, fields that differ (synthetic: the real 86172 workbook with five fields changed).
+  //    Field-level precedence: the page decides Title, Source, Type, For, Agenda item, TDoc Status, Is revision of,
+  //    Revised to and Uploaded; the workbook supplies only what the page does not have (Contact, Release, Related
+  //    WIs, the times).
+  const exact = control86172(); exact.update();
+  const changed = BOOK['86172'].rows.map((row) => row.slice());
+  const at = (t) => changed.findIndex((row) => row[0] === t);
+  changed[at('S4aI260080')][col('TDoc Status')] = 'agreed';
+  changed[at('S4aI260080')][col('Title')] = 'Another title';
+  changed[at('S4aI260080')][col('Agenda item')] = '2.6';
+  changed[at('S4aI260080')][col('Revised to')] = 'S4aI260092';
+  changed[at('S4aI260091')][col('Is revision of')] = '';
+  const conflictBook = { header: BOOK['86172'].header, rows: changed, tdocLinks: BOOK['86172'].tdocLinks };
+  const parsed86172 = exact.s.parsePortalTdocListPage_(PAGE['86172']);
+  const cmp = exact.s.compareTdocListToPage_([conflictBook.header].concat(conflictBook.rows), parsed86172);
+  check('same TDocs, different status/title/agenda item/revisions: the verdict is conflict, field by field',
+    [cmp.verdict, cmp.conflicts.map((c) => c.tdoc + ' ' + c.field).sort()],
+    ['conflict', ['S4aI260080 Agenda item', 'S4aI260080 Revised to', 'S4aI260080 TDoc Status', 'S4aI260080 Title', 'S4aI260091 Is revision of']]);
+  const cf = control86172(conflictBook);
+  const ucf = cf.update();
+  // The tables are those of the agreeing workbook, cell for cell (only the order within an agenda item is the page's,
+  // and the spaces of titles and sources as the page shows them; the page's '-' for no For is empty, as in the workbook).
+  const tablesOf = (r) => r.order().slice().sort().map((t) => JSON.stringify(Array.from({ length: tableOf(r, t).getNumRows() }, (x, i) => [tableOf(r, t).getRow(i).getCell(0).getText(), tableOf(r, t).getRow(i).getCell(1).getText().replace(/\s+/g, ' ').trim()])));
+  check('... every TDoc table is that of the agreeing workbook: the page decides every field it has',
+    [ucf.success, cf.order().length, tablesOf(cf).filter((x, i) => x !== tablesOf(exact)[i]).length], [true, 47, 0]);
+  check('... S4aI260080 stays at 2.5, "Revised to S4aI260091"; S4aI260091 below it',
+    [cellOf(tableOf(cf, 'S4aI260080'), 'Agenda Item'), /S4aI260091/.test(cellOf(tableOf(cf, 'S4aI260080'), 'Disposition') + cellOf(tableOf(cf, 'S4aI260080'), 'Revisions')), cf.order()[cf.order().indexOf('S4aI260080') + 1]],
+    ['2.5', true, 'S4aI260091']);
+  check('... the contacts are the workbook\'s (it lists the meeting\'s TDocs); the snapshot is kept; the history says conflict, agreed',
+    [cellOf(tableOf(cf, 'S4aI260080'), 'Contact'), keys(cf, /^TDOC_LIST_SNAPSHOT_\d+$/), historyOf(cf, '86172').verdict, !!historyOf(cf, '86172').agreedAt, historyOf(cf, '86172').foreignSince],
+    [cellOf(tableOf(exact, 'S4aI260080'), 'Contact'), ['TDOC_LIST_SNAPSHOT_86172'], 'conflict', true, '']);
+  check('... said as information, neither MEMBERSHIP NOT VERIFIED nor METADATA INCOMPLETE; 5 field(s) logged',
+    [/ℹ TDOC LIST SOURCE/.test(statusOf(cf)), /NOT VERIFIED|METADATA INCOMPLETE/.test(statusOf(cf) + (ucf.tdocListSources || []).join('')), cf.logs.filter((l) => /S4aI2600(80|91)/.test(l) && /page/i.test(l) && /Excel|workbook/i.test(l)).length > 0],
+    [true, false, true]);
+  const docCf = snapshot(cf.body); const propsCf = propsNoClock(cf);
+  check('... repeated updates change nothing', [cf.update().success, cf.update().success, snapshot(cf.body) === docCf, propsNoClock(cf) === propsCf], [true, true, true, true]);
+
+  // 2. The page belongs to the requested meeting.
+  const pr = report({ pages: {} });
+  const readPage = (html) => { pr.portal.pages['87018'] = html; return pr.exec(() => pr.s.readTdocListPage_('87018')); };
+  const p1 = readPage(PAGE['87018']);
+  const p2 = readPage(PAGE['87019']);
+  const p3 = readPage(PAGE['87018'].replace(/(<form[^>]*\saction=")[^"]*"/i, '$1./Other.aspx"'));
+  const p4 = readPage(PAGE['87018'].replace('</form>', '<a href="./TdocList.aspx?meetingId=99999">x</a></form>'));
+  check('page identity: its own page ok; 87019\'s page for 87018, a page naming no meeting, a page naming two: refused',
+    [p1.ok, p1.parsed.rows.length, p2.ok, p2.error, p3.ok, p3.error, p4.ok, p4.error],
+    [true, 31, false, 'the page shows meeting 87019, not 87018', false, 'the page does not name its meeting', false, 'the page is that of meeting 99999, not 87018']);
+
+  // 3. Incomplete or paginated pages are never taken as complete.
+  const pager = (html, s) => html.replace(/31 contributions found, displaying 1 to 31/, s);
+  const cut = PAGE['87018'].slice(0, Math.floor(PAGE['87018'].length * 0.6));
+  const variants = [['paginated (1 to 20 of 31)', pager(PAGE['87018'], '31 contributions found, displaying 1 to 20')],
+    ['fewer rows than found (31 of 32)', pager(PAGE['87018'], '32 contributions found, displaying 1 to 32')],
+    ['no pager', pager(PAGE['87018'], '')], ['truncated HTML', cut]];
+  check('incomplete or paginated pages: none is read as a list', variants.map((v) => [v[0], readPage(v[1]).ok]), variants.map((v) => [v[0], false]));
+  {
+    const live87018 = () => { const x = report({ props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127') }, pages: { 87018: PAGE['87018'] }, books: { 87018: BOOK['87018'] } }); x.build(); x.update(); return x; };
+    const x = live87018();
+    const doc = snapshot(x.body); const pp = props(x);
+    const out = variants.map((v) => { x.portal.pages['87018'] = v[1]; const u = x.update(); return [v[0], u.success, !!u.notUpdated, /Excel export has served another meeting's list/.test(u.error || '')]; });
+    check('... an update with any of them is refused (D2: the export is known foreign), nothing changed',
+      [out, snapshot(x.body) === doc, props(x) === pp], [variants.map((v) => [v[0], false, true, true]), true, true]);
+  }
+
+  // 4. D2: HTML unavailable.
+  {
+    // a. The export is known to have served another meeting's list: refused, whatever the outage.
+    const x = report({ props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127') }, pages: { 87018: PAGE['87018'] }, books: { 87018: BOOK['87018'] } });
+    x.build(); x.update();
+    const doc = snapshot(x.body); const pp = props(x);
+    const outs = [503, 'throw', 404].map((a) => { x.portal.pages['87018'] = a; const u = x.update(); return [u.success, !!u.notUpdated, /not used: its Portal TDoc list page could not be read/.test(u.error || ''), /has served another meeting's list since/.test(u.error || '')]; });
+    check('D2: page down (503, no answer, 404) and the export known foreign: refused every time, nothing changed',
+      [outs, snapshot(x.body) === doc, props(x) === pp], [[[false, true, true, true], [false, true, true, true], [false, true, true, true]], true, true]);
+    // b. No history (a report that never compared), but the export lists exactly the TDocs another meeting of the
+    //    same update has on its page: refused.
+    const y = report({ props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127') }, pages: { 87018: PAGE['87018'], 87019: PAGE['87019'] }, books: { 87018: BOOK['87018'], 87019: BOOK['87019'] } });
+    y.s.resolveMeetingById_ = (id) => (String(id) === '87019' ? { meeting: { type: 'adhoc', name: RECORD.name, startDate: '2027-02-04 15:30:00', endDate: '2027-02-04 19:30:00' }, documents: {}, sources: { ftpBase: MBS_DOCS } } : null);
+    y.build();
+    y.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, nextKey: 2, sources: [RECORD], sessionSources: {} }));
+    check('(the linked update first succeeds: 36 TDocs)', [y.update().success, y.order().length], [true, 36]);
+    y.docProps.deleteProperty('TDOC_LIST_EXPORT_HISTORY');
+    y.portal.pages['87018'] = 503;
+    const docY = snapshot(y.body);
+    const uy = y.update();
+    check('D2: no history, the export of 87018 lists exactly the TDocs of 87019\'s page: refused, nothing changed',
+      [uy.success, !!uy.notUpdated, /lists exactly the TDocs of meeting 87019/.test(uy.error || ''), snapshot(y.body) === docY, y.order().length], [false, true, true, true, 36]);
+    // c. A legitimate outage: the export agreed the last time. Used, said MEMBERSHIP NOT VERIFIED, never INCOMPLETE.
+    const z = control86172(); z.update();
+    const docZ = snapshot(z.body);
+    z.portal.pages['86172'] = 503;
+    const uz = z.update();
+    check('D2: page down, the export agreed the last time: used, MEMBERSHIP NOT VERIFIED (not METADATA INCOMPLETE), document unchanged',
+      [uz.success, /^MEMBERSHIP NOT VERIFIED -- /.test((uz.tdocListSources || [])[0] || ''), /METADATA INCOMPLETE/.test((uz.tdocListSources || []).join('')), /^The report was updated, but MEMBERSHIP NOT VERIFIED/.test(describe(uz)), snapshot(z.body) === docZ],
+      [true, true, false, true, true]);
+    check('... Report Status Summary: ⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED; the snapshot is not rewritten from an unverified read',
+      [/⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED/.test(statusOf(z)), /⚠️ TDOC LIST METADATA INCOMPLETE/.test(statusOf(z)), historyOf(z, '86172').verdict], [true, false, 'exact']);
+    const propsOut = props(z);
+    const uz2 = z.update();
+    check('... a second update during the outage: the same warning, the properties not rewritten (not even the status time)', [uz2.success, (uz2.tdocListSources || []).length, props(z) === propsOut], [true, 1, true]);
+    const h = z.s.mergeTdocListExportHistory_({ v: 1, meetings: { 1: { verdict: 'exact', at: 'a', foreignSince: '', agreedAt: 'a' } } }, [{ meetingId: '1', verdict: 'exact' }, { meetingId: '2', verdict: 'foreign' }], 'b');
+    check('... the history: an unchanged verdict keeps its entry (its times); a new one is added', [h.meetings[1], h.meetings[2]], [{ verdict: 'exact', at: 'a', foreignSince: '', agreedAt: 'a' }, { verdict: 'foreign', at: 'b', foreignSince: 'b', agreedAt: '' }]);
+    // d. The outage ends: everything as before it; the status is removed.
+    z.portal.pages['86172'] = PAGE['86172'];
+    const rz = z.update();
+    check('... the outage ends: nothing to say, the status removed, the document unchanged',
+      [rz.success, rz.tdocListSources === undefined, describe(rz), z.docProps.getProperty('TDOC_LIST_SOURCE_STATUS'), snapshot(z.body) === docZ], [true, true, '', null, true]);
+    // e. Both down: the update fails as before (no list), nothing changed.
+    z.portal.pages['86172'] = 503; z.portal.books['86172'] = 503;
+    const both = z.update();
+    check('... both page and export down: not updated, nothing changed', [both.success, snapshot(z.body) === docZ], [false, true]);
+  }
+
+  // 5. MCC fixes the Excel export (synthetic: a workbook of 87018 made from its page, with invented contacts named as such).
+  {
+    const x = report({ props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127') }, pages: { 87018: PAGE['87018'] }, books: { 87018: BOOK['87018'] } });
+    x.build(); x.update();
+    // A minute typed into one table, and one contact typed by hand: neither is touched by anything below.
+    const typed = tableOf(x, 'S4aI260128');
+    for (let i = 0; i < typed.getNumRows(); i++) {
+      const label = typed.getRow(i).getCell(0).getText().trim();
+      if (label === 'Minutes') typed.getRow(i).getCell(1).setText('Typed minutes, kept.');
+      if (label === 'Contact') typed.getRow(i).getCell(1).setText('Typed by hand');
+    }
+    const parsed = x.s.parsePortalTdocListPage_(PAGE['87018']);
+    const H = BOOK['87018'].header;
+    const fixedRows = parsed.rows.map((p, i) => {
+      const row = H.map(() => '');
+      const set = (name, v) => { row[H.indexOf(name)] = v; };
+      set('TDoc', p.tdoc); set('Title', p.title); set('Source', p.source); set('Type', p.type); set('For', p.forAction);
+      set('Agenda item', p.agendaItem); set('Agenda item description', p.agendaTopic); set('TDoc Status', p.status);
+      set('Is revision of', p.revisionOf); set('Revised to', p.revisedTo); set('Contact', 'Synthetic Contact ' + i);
+      set('Reservation date', '12/14/2026 10:00:00 AM'); set('Uploaded', p.uploaded ? '2026-12-15 10:00:00' : '');
+      return { row: row, link: p.url || '' };
+    });
+    const fixed = bookWith(BOOK['87018'], fixedRows);
+    check('(the synthetic fixed export agrees with the page)', x.s.compareTdocListToPage_([fixed.header].concat(fixed.rows), parsed).verdict, 'exact');
+    check('(before: the history says foreign, the status is kept)', [!!historyOf(x, '87018').foreignSince, !!x.docProps.getProperty('TDOC_LIST_SOURCE_STATUS')], [true, true]);
+    const doc = snapshot(x.body);
+    x.portal.books['87018'] = fixed;
+    const u = x.update();
+    check('MCC fix: exact; the snapshot of 87018 kept; foreign no longer remembered; the status removed; nothing more to say',
+      [u.success, historyOf(x, '87018').verdict, historyOf(x, '87018').foreignSince, keys(x, /^TDOC_LIST_SNAPSHOT_\d+$/), x.docProps.getProperty('TDOC_LIST_SOURCE_STATUS'), describe(u)],
+      [true, 'exact', '', ['TDOC_LIST_SNAPSHOT_87018'], null, '']);
+    check('... the document is not changed by it: no existing cell is overwritten (the typed minutes and contact kept, the empty contacts stay empty)',
+      [snapshot(x.body) === doc, cellOf(tableOf(x, 'S4aI260128'), 'Minutes'), cellOf(tableOf(x, 'S4aI260128'), 'Contact'), cellOf(tableOf(x, 'S4aI260127'), 'Contact')],
+      [true, 'Typed minutes, kept.', 'Typed by hand', '']);
+    const propsBefore = props(x);
+    const preview = x.exec(() => x.s.previewTdocMetadataBackfill());
+    check('D5: the back-fill preview lists the 30 empty Contact cells with the validated contact, not the typed one; it writes nothing',
+      [/^Back-fill preview \(nothing written\): 30 empty Contact cell\(s\)/.test(preview), /S4aI260157: "Synthetic Contact 0" \(meeting 87018/.test(preview), /S4aI260128:/.test(preview), snapshot(x.body) === doc, props(x) === propsBefore],
+      [true, true, false, true, true]);
+    // The export breaks again: remembered as foreign again; the page still decides.
+    x.portal.books['87018'] = BOOK['87018'];
+    const again = x.update();
+    check('... the export breaks again: foreign remembered again, the update still from the page, the snapshot of 87018 kept',
+      [again.success, !!historyOf(x, '87018').foreignSince, snapshot(x.body) === doc, keys(x, /^TDOC_LIST_SNAPSHOT_\d+$/)], [true, true, true, ['TDOC_LIST_SNAPSHOT_87018']]);
+    check('... its metadata now comes from the snapshot (validated before): nothing is missing, so not METADATA INCOMPLETE',
+      [/31 TDoc\(s\) with metadata kept from an earlier list/.test((again.tdocListSources || []).join('')), /METADATA INCOMPLETE|NOT VERIFIED/.test((again.tdocListSources || []).join(''))], [true, false]);
+  }
+
+  // 6. Snapshot isolation between linked meetings.
+  {
+    const x = linkedReport();
+    x.build();
+    x.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, nextKey: 2, sources: [RECORD], sessionSources: {} }));
+    x.update();
+    const snap = (m) => x.exec(() => x.s.readTdocListSnapshot_(x.s.getReportStateStore_(null), m));
+    const s19 = JSON.stringify(snap('87019'));
+    check('isolation: the snapshot of 87019 has its 5 TDocs only; 87018 has none (its export was foreign)', [Object.keys(snap('87019').tdocs).sort(), Object.keys(snap('87018').tdocs)], [PAGE_87019, []]);
+    // 87018's export is fixed (synthetic as above, from its page) while 87019's page is down.
+    const parsed = x.s.parsePortalTdocListPage_(PAGE['87018']);
+    const H = BOOK['87018'].header;
+    x.portal.books['87018'] = bookWith(BOOK['87018'], parsed.rows.map((p, i) => {
+      const row = H.map(() => ''); const set = (n, v) => { row[H.indexOf(n)] = v; };
+      set('TDoc', p.tdoc); set('Title', p.title); set('Source', p.source); set('Type', p.type); set('For', p.forAction); set('Agenda item', p.agendaItem);
+      set('Agenda item description', p.agendaTopic); set('TDoc Status', p.status); set('Is revision of', p.revisionOf); set('Revised to', p.revisedTo);
+      set('Contact', 'Synthetic Contact ' + i); set('Uploaded', p.uploaded ? '2026-12-15 10:00:00' : '');
+      return { row: row, link: p.url || '' };
+    }));
+    x.portal.pages['87019'] = 503;
+    const u = x.update();
+    check('... 87018 fixed, 87019\'s page down: 87018 kept with its 31 TDocs; 87019\'s snapshot untouched by either',
+      [u.success, Object.keys(snap('87018').tdocs).length, Object.keys(snap('87018').tdocs).some((t) => /^S4aI27/.test(t)), JSON.stringify(snap('87019')) === s19, x.order().length],
+      [true, 31, false, true, 36]);
+    check('... the status says 87019 unverified, 87018 nothing', [/MEMBERSHIP NOT VERIFIED -- the TDocs of meeting 87019/.test(statusOf(x)), /meeting 87018/.test(statusOf(x))], [true, false]);
+  }
+
+  // 7. D6: the limit of all snapshots together; the TDoc list is never cut by it.
+  {
+    const x = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172'), TDOC_LIST_SNAPSHOT_99999: JSON.stringify({ v: 1, g: 'a', n: 12, length: 199000, at: 'x' }) },
+      agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+    const built = x.build();
+    const u = x.update();
+    check('D6: snapshots of other meetings near the limit: the snapshot of 86172 NOT kept, said so; all 47 TDoc tables; the contacts from the workbook',
+      [built.ok, u.success, keys(x, /^TDOC_LIST_SNAPSHOT_86172/), /NOT kept/.test(statusOf(x)) || /not kept/i.test(statusOf(x)), x.order().length, cellOf(tableOf(x, 'S4aI260080'), 'Contact') !== ''],
+      [true, true, [], true, 47, true]);
+    check('... the document is that of an update without the limit', snapshot(x.body) === snapshot(exact.body), true);
+    const y = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172'), BIG: 'x'.repeat(440000) }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+    y.build(); const uy = y.update();
+    check('D6: the report\'s properties near their limit: the snapshot NOT kept; the update and its 47 tables as without it',
+      [uy.success, keys(y, /^TDOC_LIST_SNAPSHOT_86172/), y.order().length, snapshot(y.body) === snapshot(exact.body)], [true, [], 47, true]);
+    const room = x.exec(() => x.s.tdocListSnapshotRoom_(x.s.getReportStateStore_(null), '99999', 150000));
+    check('D6: a meeting\'s own earlier snapshot does not count against it', room.ok, true);
+  }
+}
+
+// ---------------------------------------------------------------- M
+console.log('M. After the independent review of the owner decisions');
+{
+  const historyOf = (r, m) => (JSON.parse(r.docProps.getProperty('TDOC_LIST_EXPORT_HISTORY') || '{"meetings":{}}').meetings[m] || null);
+  // 5. The page's meeting selector (the content shown), not only its address: 87019's grid under 87018's address.
+  const pr = report({ pages: {} });
+  const readPage = (html) => { pr.portal.pages['87018'] = html; return pr.exec(() => pr.s.readTdocListPage_('87018')); };
+  const other = PAGE['87019'].replace(/TdocList\.aspx\?meetingId=87019/g, 'TdocList.aspx?meetingId=87018').replace(/GenerateDocumentList\.aspx\?meetingId=87019/g, 'GenerateDocumentList.aspx?meetingId=87018');
+  const noSelector = PAGE['87018'].replace(/"_uniqueId":"rcbMeeting"/, '"_uniqueId":"rcbOther"');
+  check('page identity by content: another meeting\'s grid under this address, a page without its meeting selector: refused',
+    [pr.s.tdocListPageMeetingIds_(PAGE['87018']).selector, readPage(other).error, readPage(noSelector).error],
+    ['87018', 'the page shows meeting 87019, not 87018', 'the page\'s meeting selector does not name its meeting']);
+
+  // 1. CENTRAL keeps no history and no warning: an unverified list is refused there, never taken silently.
+  {
+    const x = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+    x.build(); x.update();
+    x.portal.pages['86172'] = 503;
+    x.s.getRegisteredReportDocument_ = () => ({ documentId: 'd' });
+    // CENTRAL holds the adopted report's properties: here the report's own, as CENTRAL's store would give them.
+    const own = x.docProps;
+    const storeOf = x.s.getReportStateStore_;
+    x.s.getReportStateStore_ = (context) => (context && context.mode === 'addon-background' ? own : storeOf(context));
+    let error = '';
+    try { x.exec(() => { x.s.beginTdocListSourceRun_(); x.s.downloadAndGroupTdocs_(x.s.getReportConfig_(), { mode: 'addon-background', documentId: 'd' }, {}, 'read'); }); } catch (e) { error = e.message + (e.tdocListIdentity ? ' [identity]' : ''); }
+    check('CENTRAL (background), the page down: refused, with the reason; not taken unverified', /^The TDoc list of meeting 86172 was not used: .*kept by the CENTRAL add-on.* \[identity\]$/.test(error), true);
+    let error2 = '';
+    try { x.exec(() => { x.s.beginTdocListSourceRun_(); x.s.downloadAndGroupTdocs_(x.s.getReportConfig_(), null, {}, 'read'); }); } catch (e) { error2 = e.message; }
+    check('... the same report in its own document: used unverified (its history has no foreign mark)', error2, '');
+  }
+
+  // 2. A foreign export of another meeting is no meeting's list: it does not make a correct export look foreign.
+  {
+    const x = report({ pages: {} });
+    const read = { meetingId: '87018', verdict: 'foreign', pageSig: 'A', exportSig: 'B' };
+    x.exec(() => { x.s.beginTdocListSourceRun_(); x.s.TDOC_LIST_SOURCE_RUN_.call.push(read); });
+    const asForeign = x.exec(() => x.s.tdocListExportKnownForeign_('87019', 'B', null));
+    read.verdict = 'exact';
+    const asExact = x.exec(() => x.s.tdocListExportKnownForeign_('87019', 'B', null));
+    const asPage = x.exec(() => x.s.tdocListExportKnownForeign_('87019', 'A', null));
+    check('D2 signature: not against a foreign export of another meeting; against an agreeing export or a page', [asForeign, /^lists exactly the TDocs of meeting 87018 \(its Excel export\)$/.test(asExact), /\(its TDoc list page\)$/.test(asPage)], ['', true, true]);
+  }
+
+  // 3. An export behind the page (partial) is no agreement: the foreign mark stays.
+  {
+    const x = report({ pages: {} });
+    const h = x.s.mergeTdocListExportHistory_({ v: 1, meetings: { 1: { verdict: 'foreign', at: 'a', foreignSince: 'a', agreedAt: '' } } }, [{ meetingId: '1', verdict: 'partial' }], 'b');
+    const e = x.s.mergeTdocListExportHistory_(h, [{ meetingId: '1', verdict: 'exact' }], 'c');
+    const c = x.s.mergeTdocListExportHistory_(h, [{ meetingId: '1', verdict: 'conflict' }], 'c');
+    check('history: partial keeps the foreign mark; exact or conflict clears it', [h.meetings[1].foreignSince, e.meetings[1].foreignSince, c.meetings[1].foreignSince], ['a', '', '']);
+  }
+
+  // 4. A snapshot that cannot be written does not lose the history or the status.
+  {
+    const x = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+    x.build();
+    x.docProps.deleteProperty('TDOC_LIST_EXPORT_HISTORY');
+    Object.keys(x.docProps._store).filter((k) => /^TDOC_LIST_SNAPSHOT_/.test(k)).forEach((k) => x.docProps.deleteProperty(k));
+    const set = x.docProps.setProperty.bind(x.docProps);
+    x.docProps.setProperty = (k, v) => { if (/^TDOC_LIST_SNAPSHOT_/.test(k)) throw new Error('quota'); return set(k, v); };
+    const u = x.update();
+    x.docProps.setProperty = set;
+    const st = JSON.parse(x.docProps.getProperty('TDOC_LIST_SOURCE_STATUS') || '{}');
+    check('a snapshot write that fails: the update succeeds; the history is kept; the status says the snapshot was not kept',
+      [u.success, historyOf(x, '86172') && historyOf(x, '86172').verdict, st.notKept, x.order().length], [true, 'exact', ['86172'], 47]);
+    // The room counts bytes and the peak of the write (old and new generations both exist).
+    const store = { getProperties: () => ({ TDOC_LIST_SNAPSHOT_1: JSON.stringify({ length: 10 }), TDOC_LIST_SNAPSHOT_1_a1: 'é'.repeat(150000), OTHER: 'x'.repeat(100000) }) };
+    const room = x.s.tdocListSnapshotRoom_(store, '1', 'é'.repeat(100000));
+    check('D6: the properties limit in UTF-8 bytes, the earlier generation counted while the new one is written', [room.ok, /bytes while it is written/.test(room.reason)], [false, true]);
+  }
 }
 
 // ---------------------------------------------------------------- J

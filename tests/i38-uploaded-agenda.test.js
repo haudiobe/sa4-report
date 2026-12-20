@@ -57,6 +57,14 @@ const snapshot = (body) => JSON.stringify(body._children.map((c) => (c.getType()
   : ['P', c.getHeading(), c.getText()])));
 const props = (r) => JSON.stringify(Object.keys(r.docProps._store).sort().map((k) => [k, r.docProps._store[k]]));
 const propsNoClock = (r) => props(r).replace(/\\"ts\\":\d+/g, 'ts').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'iso');
+// The resilient TDoc list (T-2026.10.40): this fake serves no Portal page, so the read is reported as
+// MEMBERSHIP NOT VERIFIED and kept in TDOC_LIST_SOURCE_STATUS (owner decisions D2, D3); the code taken out for the comparison has none.
+// Only TDOC_LIST_SOURCE_STATUS is left out, and only when it holds nothing but unverified reads (no history, no snapshot is
+// written by an unverified read: those keys stay in the comparison).
+const propsNoResilientList = (r) => JSON.stringify(JSON.parse(propsNoClock(r)).filter((x) => {
+  if (x[0] !== 'TDOC_LIST_SOURCE_STATUS') return true;
+  try { const st = JSON.parse(r.docProps._store[x[0]]); return !(st.reads.length && st.reads.every((y) => y.verdict === 'unverified') && !st.notKept.length); } catch (e) { return true; }
+}));
 const headings = (r) => r.outline().filter((x) => x.indexOf('# ') === 0).map((x) => x.slice(2));
 const signed = (buf) => Array.from(new Int8Array(buf.buffer, buf.byteOffset, buf.length));
 const B64 = (options) => xlsx(options).toString('base64');
@@ -158,7 +166,7 @@ console.log('A. Backward compatibility');
   const now = report({ [PRIMARY_ID]: LIST() });
   const before = report({ [PRIMARY_ID]: LIST() }, { code: released.code });
   check('no AGENDA_SOURCE: build and update give the document of PR #37, byte for byte', snapshot(now.body) === snapshot(before.body), true);
-  check('... and the same document properties (no new key; clock values aside)', propsNoClock(now) === propsNoClock(before), true);
+  check('... and the same document properties (no new key; clock values aside)', propsNoResilientList(now) === propsNoResilientList(before), true);
   check('... no mark on the document', now.marks(), []);
   // A stored workbook with AGENDA_SOURCE 'portal' (an uploaded agenda switched off): the Portal agenda, as before.
   const off = report({ [PRIMARY_ID]: LIST() });

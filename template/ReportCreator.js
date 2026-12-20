@@ -1302,7 +1302,8 @@ function describeUpdateReportNowFailure_(result) {
   }
   // Added to every message of an update that ran; on its own it says the update is not complete.
   const linkedOutcome = describeLinkedMeetingsOutcome_();
-  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1) : '') : '';
+  // Resilient TDoc list (2026-12-20): a heading in capitals (MEMBERSHIP NOT VERIFIED, METADATA INCOMPLETE) is kept as it is.
+  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + (/^[A-Z]{2}/.test(linkedOutcome) ? linkedOutcome : linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1)) : '') : '';
   const linkedTail = linkedOutcome && result && result.success === true ? '\n\nLinked meetings: ' + linkedOutcome : '';
   // After T-2026.10.12: refused before the report was touched (no saved meeting, or an ad-hoc meeting that is not ready).
   if (result && result.success !== true && result.notUpdated) return 'The report was not updated: ' + (result.error || 'it is not ready to be updated.');

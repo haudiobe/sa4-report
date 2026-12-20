@@ -26,26 +26,71 @@ MCC has been told about the defect. **This solution does not depend on the Porta
 
 ## The rule
 
-The meeting's own page is the **authoritative list of which TDocs belong to the meeting**. The page is used only when
-it passes the parser of Close Report (`parsePortalTdocListPage_`):
+The meeting's own page is the **authoritative list of which TDocs belong to the meeting** (owner decision D4). The
+page is used only when:
 
-- it is one complete list: the pager reads "N contributions found, displaying 1 to N";
-- every row has twelve cells;
-- no TDoc number appears twice.
+- it passes the parser of Close Report (`parsePortalTdocListPage_`): one complete list, the pager reading
+  "N contributions found, displaying 1 to N" with exactly N rows; every row has twelve cells and one valid TDoc
+  number; no TDoc number appears twice. A paginated page ("1 to 20" of 31), a page with fewer rows than it says, a
+  page without the pager and a truncated page are all refused, never read as a shorter list;
+- it is **the requested meeting's page** (`tdocListPageMeetingIds_`):
+  - its meeting selector (the combobox `rcbMeeting`, i.e. the content the page shows) has the ID asked for. The form
+    alone is not enough: ASP.NET sets the form's address from the URL requested, so another meeting's grid served
+    under this address would still carry it;
+  - its form posts to `TdocList.aspx?meetingId=<that ID>`;
+  - it names no other meeting ID in an address.
+
+  The meeting's name cannot be used for this: 87018 and 87019 have the same name. A page that names no meeting, shows
+  another one, or names two is refused (fail-safe: a future page with a link to a related meeting would be refused
+  too, and treated as the page unavailable).
 
 The Excel export supplies the **metadata** the page lacks (Contact, Release, Related WIs, upload and reservation
-times). That metadata is used only while the export agrees with the page.
+times). That metadata is used only for TDocs the page validates (D4).
 
 | The Excel export compared with the page | Verdict | Rows used | Metadata |
 |---|---|---|---|
-| exactly the page's TDocs, each listed once | `exact` | the workbook's rows, every column (byte-identical to .39) | the workbook's |
+| exactly the page's TDocs, each listed once, and every compared field agrees | `exact` | the workbook's rows, every column (byte-identical to .39) | the workbook's |
+| exactly the page's TDocs, each once, but a field differs (status, title, agenda item, revisions, ...) | `conflict` | the page's rows: the page decides every field it has | the workbook's (it lists the meeting's TDocs) |
 | a subset of the page, or a TDoc listed twice | `partial` | the page's rows | the workbook's for its own TDocs; for the others, the snapshot |
 | contains a TDoc the page does not list, or a TDoc cell that is not one TDoc number (`S4aI270001r1`) | `foreign` | the page's rows; **nothing** from the workbook | snapshot only |
 | cannot be downloaded or read | `unavailable` | the page's rows | snapshot only |
-| the page itself cannot be used | `unverified` | the workbook, as in .39; the identity guard decides; the log says it was not checked | the workbook's |
+| the page cannot be used, and the export is **known** to serve another meeting's list (D2) | refused | none: the update is refused, nothing is changed | — |
+| the page cannot be used, otherwise | `unverified` | the workbook, as in .39, under the unchanged identity guard; reported as MEMBERSHIP NOT VERIFIED (D2, D3) | the workbook's; no snapshot is written |
 | neither the page nor the export | — | none: the original download error, with the same text as before | — |
 
 When the page can be read, the report never gets a TDoc that the page does not list.
+
+**D2, "known to serve another meeting's list".** The export of a meeting is known foreign when either:
+
+- the export history (`TDOC_LIST_EXPORT_HISTORY`) has a foreign mark: it was `foreign` and has not agreed since. The
+  mark is set by a `foreign` read and cleared only by a later `exact` or `conflict` read (a `partial` export, behind
+  the page, is no agreement and keeps the mark), so a recovery by MCC clears it by itself; or
+- in the same update, it lists exactly the TDocs (`tdocListSignature_`) that another meeting read before it has on its
+  page, or in an export that agreed with that page (87018's export is 87019's list). A foreign export of another
+  meeting does not count: it is no meeting's list; or
+- the report's state is CENTRAL's (a background run or an adopted report). CENTRAL keeps no history and no status, so
+  neither the foreign mark nor a lasting warning is possible there: an unverified list is always refused.
+
+The refusal says why: "The TDoc list of meeting 87018 was not used: its Portal TDoc list page could not be read (...),
+and its Excel export has served another meeting's list since ... Which TDocs are the meeting's cannot be verified, so
+nothing was changed. Run the update again when the page can be read." Membership verification is never silently
+downgraded: an `unverified` read is always reported as such.
+
+### Field-level precedence
+
+| Field | Source when the page is used | Compared for `conflict` |
+|---|---|---|
+| Membership (which TDocs) | page | yes (the verdicts above) |
+| Title, Source, Type, For, Agenda item, TDoc Status | page | yes; spaces collapsed; the page's `-` counts as empty |
+| Is revision of, Revised to | page | yes, as sorted lists (`A , B` = `B, A`) |
+| Uploaded or not | page | yes (uploaded or not, not the time) |
+| Upload time, reservation time | workbook (`exact`, `conflict`, `partial`: its own TDocs), else snapshot, else *unknown* | no |
+| Contact, Release, Related WIs | workbook (as above), else snapshot, else empty | no |
+| Agenda topic, link of the TDoc | page | no |
+
+In `exact` the workbook's own rows are used, as in .39: they agree with the page in every compared field. In
+`conflict` the differing fields are logged (up to 20) and counted; the update says so as information ("ℹ"). The
+page's `-` for an empty field is written as empty, as the workbook has it.
 
 Every set of rows then goes through the **same** grouping as before (`groupTdocListRows_`, the former body of
 `downloadAndGroupTdocs_`). That covers the identity guard (`assertTdocListIdentity_`, or `assertLinkedSourceIdentity_`
@@ -66,6 +111,11 @@ session rules. The guard itself has not changed and is not bypassed.
   source has it; an agreeing workbook that says "not reserved" is believed.
 - **Existing tables.** An existing TDoc table is not rewritten. As before, an update changes only its Status. Manual
   sessions, minutes, dispositions, attendance and reallocations are not touched.
+- **Back-fill (D5), prepared, not active.** `previewTdocMetadataBackfill()` (script editor; writes nothing) lists the
+  TDoc tables whose Contact cell is **empty** and for which a snapshot (validated metadata) has a contact. A cell with
+  any text is never a candidate, whoever typed it. The Session column is not part of it: an automatic session follows
+  the upload time once it is known, as before, and a manual assignment is never touched. A back-fill that writes
+  exactly the previewed cells is a later step with its own owner approval; it is not in this candidate.
 
 ### When things are written
 
@@ -73,8 +123,12 @@ session rules. The guard itself has not changed and is not bypassed.
   succeeded**: `continuousUpdateCore_` and `buildSkeletonWithTdocTables` begin a run (`beginTdocListSourceRun_`)
   and commit it (`commitTdocListSources_`) as their last step. A failed update discards it. Several updates in one
   execution (the CENTRAL scheduler) each start with an empty record.
-- `TDOC_LIST_SOURCE_STATUS` is written only when a read was degraded (any verdict other than `exact`). It is deleted
-  when every read was `exact`.
+- `TDOC_LIST_SOURCE_STATUS` is written only when a read was not `exact`, or a snapshot could not be kept. It is
+  deleted when every read was `exact`.
+- `TDOC_LIST_EXPORT_HISTORY` keeps, per meeting ID, the verdict of the last comparison and since when it has held:
+  since when the export agrees, or since when it is foreign (D2). An entry is rewritten only when the verdict changes;
+  an `unverified` read does not change it.
+- The status is not rewritten when only its time would change. Repeated updates leave the properties as they are.
 - A refused or failed run writes nothing.
 - The status keeps the degraded reads that fit in 8,500 characters, and counts the rest; it is always valid JSON.
 - An update or a build in the `excel` mode removes a status left from the `verified` mode.
@@ -85,10 +139,26 @@ session rules. The guard itself has not changed and is not bypassed.
   add-on serves (500 KB in all); a snapshot could take up to 96 KB per meeting. The messages of the run are still
   shown.
 
+The commit writes the export history first, on its own: a snapshot that cannot be written (quota) loses neither the
+history nor the status, which then names the snapshot not kept.
+
+### Snapshot limits (D6)
+
+- One snapshot: at most 12 pieces of 8,000 characters (about 400 TDocs).
+- All snapshots of the report together (primary and linked meetings): at most 200,000 characters, counted from the
+  heads, without the snapshot being replaced (`tdocListSnapshotRoom_`).
+- All properties of the report at the peak of the write: at most 450,000 bytes in UTF-8 (Apps Script allows 500 KB).
+  The meeting's earlier snapshot counts as well, because both generations exist until the new head is written.
+
+Above any limit the snapshot is **not kept**: the earlier one stays, the log and Report Status Summary say so. The
+limits apply only to the snapshot: the TDoc list, the rows used and the document are exactly those of an update
+without the limit (tested).
+
 ### Linked meetings
 
 Each linked meeting is read the same way and independently, by its own meeting ID: its own page, its own workbook, its
-own snapshot. For 87019, the page lists S4aI270001–005, and the workbook is `exact` for it.
+own snapshot and its own history entry. For 87019, the page lists S4aI270001–005, and the workbook is `exact` for it.
+A read of one meeting never writes another meeting's snapshot (tested: 87018 recovers while 87019's page is down).
 
 ## Where it applies
 
@@ -114,35 +184,41 @@ Summary, which reads the report and not the Portal.
 |---|---|---|
 | `TDOC_LIST_SOURCE_MODE` | `verified` or `excel`. If missing, ad-hoc reports use `verified` and main-meeting reports use `excel` | the owner, by hand (rollback switch) |
 | `TDOC_LIST_SNAPSHOT_<meetingId>` (+ `_a1` … or `_b1` …) | `{v, g, n, length, at}` head (g: the generation) plus the JSON pieces | update or build that succeeded |
-| `TDOC_LIST_SOURCE_STATUS` | the degraded reads of the last update or build, `more`: those that did not fit | update or build that succeeded |
+| `TDOC_LIST_SOURCE_STATUS` | the reads of the last update or build that were not `exact`, `more`: those that did not fit; `notKept`: snapshots not kept (D6) | update or build that succeeded |
+| `TDOC_LIST_EXPORT_HISTORY` | `{v:1, meetings:{<id>:{verdict, at, foreignSince, agreedAt}}}` (D2) | update or build that succeeded |
 
 ## What the user sees
 
-- **Update Report Now** after a degraded read: the success message adds one paragraph per meeting. For example: *"The
-  TDocs of meeting 87018 were taken from the Portal's TDoc list page (31 TDocs). The Excel export was NOT used: 5 of its
-  5 TDocs are not on the meeting's page (S4aI270001, …) -- it is another meeting's list. Not available: 31 upload
-  time(s), … (not invented; existing sessions and table contents kept)."*
-- **Report Status Summary**: a section headed "⚠️ TDOC LIST SOURCE (last update …)" with the same lines, shown until
-  an update in which every read is `exact` again.
+Three classes (D3), never mixed up:
+
+| Class | When | Update Report Now | Report Status Summary |
+|---|---|---|---|
+| membership not verified | `unverified`: the page could not be used | "The report was updated, but MEMBERSHIP NOT VERIFIED -- the TDocs of meeting … were taken from the Excel export alone: …" | ⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED (shown first) |
+| metadata incomplete | membership verified by the page; some contacts or times unknown | "… METADATA INCOMPLETE -- The TDocs of meeting … were taken from the Portal's TDoc list page (31 TDocs; membership verified). … Not available: 15 upload time(s), … (not invented; existing sessions and table contents kept)." | ⚠️ TDOC LIST METADATA INCOMPLETE |
+| information | membership verified, metadata complete, but not `exact` (`conflict`, or metadata from the snapshot) | the paragraph without a heading | ℹ TDOC LIST SOURCE |
+
+- The warnings stay in Report Status Summary until an update in which the condition is gone (the status is removed
+  then).
 - **Close Report**: the source is shown as "Portal HTML fallback", the name Close Report already uses for the page.
 - **Log**: one line per decision, e.g. `TDoc list sources (meeting …)`, `TDoc list snapshot of meeting …: n TDoc(s)
-  kept`, `External TDoc verification source: Portal HTML fallback (…)`.
+  kept`, `... NOT kept -- ...`, `External TDoc verification source: Portal HTML fallback (…)`.
 - **`diagnoseTdocListSources()`** (run from the script editor; writes nothing). For each meeting (primary and linked)
   it logs: the page's TDoc count, the verdict for the Excel export (with the TDocs not on the page, and the page's
   TDocs missing from the export), and the snapshot. Use it before and after any change to a report.
+- **`previewTdocMetadataBackfill()`** (script editor; writes nothing): the D5 candidates.
 
 ## Owner decisions (D1–D6)
 
-The candidate implements the proposal in each row. Each can be changed before release.
+As decided by the owner on 2026-12-20, and implemented in this candidate:
 
-| # | Question | Proposal implemented |
+| # | Decision | Implementation |
 |---|---|---|
-| D1 | Default modes | `verified` for ad-hoc reports, `excel` for main-meeting reports (none was affected; their lists are larger and paginated). A main-meeting report can opt in with the property |
-| D2 | The page cannot be used | Use the workbook alone, as .39 does, under the unchanged identity guard, and log that it was not checked. The alternative is to refuse the update |
-| D3 | How a degraded update is reported | The update succeeds, its message says what was used and what is unknown, and Report Status Summary keeps the warning. It is not reported as a failure |
-| D4 | `partial` (the workbook is behind the page) | Use the page's rows. Metadata is taken from the workbook for its own TDocs only |
-| D5 | Back-filling an existing table's empty Contact or upload cells from a later `exact` read | Not done. Existing tables keep their content, as with every update since .17 |
-| D6 | Snapshot size | Capped at 12 × 8,000 characters (about 400 TDocs). Above the cap the snapshot is not written and the log says so. The update itself is not affected |
+| D1 | **Approved.** Verified HTML-first retrieval for AHG (ad-hoc) reports; the existing Excel behaviour for main meetings | `verified` for ad-hoc reports, `excel` for main-meeting reports; `TDOC_LIST_SOURCE_MODE` overrides per report |
+| D2 | **Modified.** Keep the identity guard, but fail safely when the page is unavailable and the export is known to have returned a foreign meeting's list; never silently downgrade membership verification | the refusal above (history, same-update signature); otherwise `unverified`, always reported as MEMBERSHIP NOT VERIFIED; the guard unchanged |
+| D3 | **Approved.** A successful update with verified membership but incomplete metadata shows a persistent warning, distinct from unverified membership | the three classes of § What the user sees |
+| D4 | **Approved.** The page decides membership; the export supplies metadata for validated TDocs only | the verdict table and § Field-level precedence |
+| D5 | Preserve all existing table information; prepare a safe future back-fill of missing automatically generated metadata; never overwrite manual information or session assignments | existing tables untouched; `previewTdocMetadataBackfill()` (read-only); the back-fill itself is a later, separately approved step |
+| D6 | **Approved** with the snapshot limit; verify the cumulative limits across linked meetings; exceeding them cannot truncate the TDoc list | § Snapshot limits |
 
 ## Limitations
 
@@ -154,16 +230,18 @@ The candidate implements the proposal in each row. Each can be changed before re
    assignments still work.
 3. **Reservation-clock alert.** The 6-hour reservation alert cannot fire for a TDoc whose reservation time is unknown.
 4. **One page per list.** A list that the page splits across pages ("displaying 1 to 50 of 116" without the rest) is
-   not complete, so the page is not used and the workbook alone applies (D2). Every SA4 ad-hoc list seen so far fits on
-   one page, including the 116 of 86178.
-5. **HTML layout dependence.** If the Portal changes the page layout, the parser refuses the page. The report then
-   falls back to the workbook alone (D2); it is never given wrong rows.
+   not complete, so the page is not used. The export is then used only if it is not known foreign, and reported as
+   MEMBERSHIP NOT VERIFIED (D2). Every SA4 ad-hoc list seen so far fits on one page, including the 116 of 86178.
+5. **HTML layout dependence.** If the Portal changes the page layout (or the form's meeting ID), the parser or the
+   page-identity check refuses the page. The report then behaves as with the page unavailable (D2); it is never given
+   wrong rows.
 6. **One more fetch per meeting and run** (the page). The automatic update stays within its quotas, but each list now
    takes two fetches. When the page cannot be used and the workbook alone is then refused, Close Report's 2.26.3
    fallback tries the page a second time.
-7. **CENTRAL keeps no snapshot.** Background runs and adopted reports keep no snapshot and no status (§ When things
-   are written). Their update messages still say what was used. A report with linked meetings, like MBS, is not
-   updated by CENTRAL at all (issue #36).
+7. **CENTRAL keeps no snapshot.** Background runs and adopted reports keep no snapshot, no status and no history
+   (§ When things are written). Their update messages still say what was used. When the page cannot be used there,
+   the update is refused (D2), never taken unverified; the next update with the page readable succeeds. A report with
+   linked meetings, like MBS, is not updated by CENTRAL at all (issue #36).
 8. **Two page fetchers.** Close Report's 2.26.3 fallback (`readPortalTdocListPageScope_`) keeps its own fetch, so that
    its released messages do not change. Both use the same parser.
 9. **agenda.csv and the uploaded agenda.** `verifiedTdocListValues_` treats a report without a saved meeting type as
@@ -171,36 +249,69 @@ The candidate implements the proposal in each row. Each can be changed before re
    type is saved; the uploaded agenda, refused for any other report). They read the document's own properties.
 10. **Build resumed in a later execution.** A build whose download and end fall in different executions (large-build
    checkpoints) keeps no snapshot for that build; the next update keeps it.
+11. **D2 without history.** For a report whose history has no foreign mark (a new report, or after the property was
+   deleted), the same-update signature check sees only the meetings read before the one whose page failed. A foreign
+   export that matches no other list of the update is then used as `unverified`, under the identity guard, and
+   reported as MEMBERSHIP NOT VERIFIED.
+12. **OPEN OWNER DECISION -- a build with the page unavailable.** A new report has no history. A build while its page
+   cannot be used takes the export unverified (said MEMBERSHIP NOT VERIFIED), and the unchanged identity guard records
+   its anchor from that list. If that export was another meeting's list, later updates from the correct page lack the
+   anchor and are refused (safe, but recovery needs the anchor cleared by the owner). Options: (a) refuse a build
+   whose list is unverified (strictest; a new report cannot be built while the page is down); (b) keep the current
+   behaviour. Not changed in this candidate, because the identity guard is not to be changed and (a) changes when a
+   report can be created.
+13. **Smaller points.** The status's time is that of the first update that reported it (it is not rewritten when
+   unchanged). Snapshots of meetings that are no longer linked are kept and count toward the 200,000 total; they can be
+   deleted by hand. A Contact cell holding only a person chip may read as empty to the back-fill preview (it is a
+   preview: nothing is written).
+14. **`conflict` reorders within an agenda item for a build.** When the page decides, a new build places the TDocs of
+   an agenda item in the page's order; the workbook's order may differ. Existing reports are not reordered.
 
 ## Migration and validation (MBS, on a disposable copy)
 
 Nothing here touches the live MBS report, the master template, CENTRAL or another report. Owner steps are marked
 **[owner]**.
 
-1. **[owner]** Make a copy of the MBS report and name it "DISPOSABLE TEST COPY …". Give its document ID and script ID.
-   Do not register it in CENTRAL.
-2. Read back the copy's script and compare it with .39 (compare-and-swap). Push the candidate bundle to the copy only.
-   Keep the read-back as the rollback point.
-3. **[owner]** Run `diagnoseTdocListSources` in the copy's editor. Expected:
-   - 87018: page 31 TDocs, Excel `foreign` (5 not on the page);
-   - 87019: page 5 TDocs, Excel `exact`.
-4. **[owner]** Run Update Report Now. Expected:
-   - the update succeeds with the "taken from the Portal's TDoc list page" paragraph for 87018;
-   - no TDoc S4aI270001–005 under the primary meeting's items;
-   - the minutes, sessions and attendance are unchanged.
-5. **[owner]** Run Linked Meetings → Preview for 87019. The preview is complete, with 5 TDocs. Link it, and confirm
-   that the report is not registered in CENTRAL.
-6. **[owner]** Run Update Report Now. Expected:
-   - 36 unique TDocs;
-   - reallocations S4aI260133 4.5→2.7 and S4aI260128 2.7→2.6;
-   - linked TDocs with their predecessors: 270001←260131 (2.6), 270002←260128 (2.7), 270003←260127 (2.6),
-     270004←260130 (2.4), 270005 new (2.7).
-7. **[owner]** Run Update Report Now again (idempotence). Expect the same document, 36 TDocs, and no new or duplicated
-   tables. Run `diagnoseTdocListSources` again: the 87019 snapshot exists, and no 87018 snapshot exists (Limitation 1).
-8. Record the evidence (logs, the diagnostics before and after, the TDoc counts) in a local evidence folder.
+**A Drive copy does not carry the report's state.** Document properties, script properties and triggers are not
+copied (issue #28): the copy has no `MEETING_ID`, `MEETING_TYPE`, `TDOC_LIST_ANCHOR`, ad-hoc sessions, linked
+meetings or attendance state, and no automatic update. The body (TDoc tables, minutes, dispositions, attendance tables,
+the Document Reallocations table) is copied. The copy must therefore be configured before it can be validated, and it
+must be checked that it has no automatic production-related operation.
 
-Production adoption of MBS is a separate step with its own owner gate. It repeats steps 2–7 on the live report after
-the release. With 2.33.0 the update needs no change to the anchor, the meeting IDs or the minutes.
+1. **[owner]** Make a copy of the MBS report and name it "DISPOSABLE TEST COPY …". Give its document ID and its bound
+   script ID. Do not register it in CENTRAL and do not install add-ons in it.
+2. **Configure the copy** (owner choice): (a) through the UI of the candidate: Configure Meeting (87018, ad-hoc), the
+   sessions, Linked Meetings (87019); the identity anchor is taken from the copied TDoc tables at the first update; or
+   (b) a temporary, read-only export of the production report's properties by an owner-authorised helper (a
+   production change, its own gate).
+3. Push the candidate bundle plus a copy-only helper (`Rc40CopyCheck.js`, not part of the release) to the copy only,
+   with compare-and-swap against its read-back. The push tool refuses the production IDs and any document whose name
+   lacks "DISPOSABLE". Keep the read-back as the rollback point.
+4. **[owner]** Run the helper's inventory (read-only): property keys, triggers (expected: none; any is deleted by the
+   helper's isolate step), CENTRAL registration (expected: none), the anchor, the sessions, the linked meetings, the
+   reallocation rows. Then its fingerprint step: SHA-256 digests of every minutes cell, every disposition cell and
+   the attendance tables, kept in the copy's own script properties.
+5. **[owner]** Run `diagnoseTdocListSources`. Expected: 87018 page 31 TDocs, Excel `foreign` (5 not on the page);
+   87019 page 5 TDocs, Excel `exact`.
+6. **[owner]** Run Update Report Now. Expected: success with "METADATA INCOMPLETE -- The TDocs of meeting 87018 were
+   taken from the Portal's TDoc list page (31 TDocs; membership verified)"; no S4aI270001–005 under the primary
+   meeting's items.
+7. **[owner]** Linked Meetings → Preview for 87019: complete, 5 TDocs. Link it; confirm the copy is not registered in
+   CENTRAL. Run Update Report Now. Expected:
+   - 31 primary TDocs, 5 linked TDocs, 36 unique TDocs, each table once;
+   - reallocations S4aI260133 4.5→2.7 and S4aI260128 2.7→2.6;
+   - the predecessors 270001←260131 (2.6), 270002←260128 (2.7), 270003←260127 (2.6), 270004←260130 (2.4); 270005
+     new (2.7).
+8. **[owner]** Run Update Report Now again (idempotence): the same document, 36 TDocs. Run the helper's validate step:
+   the counts and relationships above, and the fingerprints of minutes, dispositions and attendance unchanged.
+9. **[owner]** Run `previewTdocMetadataBackfill` (expected: none or only empty Contact cells; nothing written), then
+   the helper's finalize step, which removes its own properties; the helper file is removed with the next push.
+10. Record the evidence (logs, the diagnostics before and after, the counts, the fingerprint results) in a local
+    evidence folder.
+
+Production adoption of MBS is a separate step with its own owner gate. It repeats steps 3–9 on the live report after
+the release (without the configuration step: the live report has its properties). With 2.33.0 the update needs no
+change to the anchor, the meeting IDs or the minutes.
 
 ## Rollback
 
@@ -214,22 +325,36 @@ the release. With 2.33.0 the update needs no change to the anchor, the meeting I
 
 ## Adoption for RTC, Audio and 6G (after MBS succeeds)
 
-These reports are not touched by this candidate. Adopt them one at a time, after the MBS validation.
+These reports are not touched by this candidate. The same architecture applies to each, with **no meeting-specific
+code, property or workaround**: the mode follows the meeting type (D1), and each meeting, primary or linked, is read
+by its own ID. Adopt them one at a time, after the MBS validation and the release, each with its own owner gate.
 
-1. Run `diagnoseTdocListSources` on the report with its current code (.33/.35/.39 lack it; run it on a disposable copy
-   with the candidate, or compare the Portal page with the export by hand). Record the verdict for each meeting.
-2. If every verdict is `exact`, the update after adoption is byte-identical to the current one (test A). The only
-   difference is the extra page fetch.
-3. 6G (86178), whose export still serves earlier calls: expect `foreign`, and the update succeeds from the page's 116
-   TDocs. Check the count against the report before the update.
-4. Push the release bundle with compare-and-swap against the report's current read-back, run one update, then run
-   Report Status Summary. Keep the read-back as the rollback point.
-5. The adoption of AHG .39 (`docs/AHG_REVISIONS_FOLDER.md`) and issues #41, #42 and #44 are separate and are not part of
-   this change.
+For each report:
+
+1. **Inventory (read-only).** Record its release, its primary and linked meeting IDs, its meeting type, whether
+   CENTRAL serves it, and its triggers. For CENTRAL-served reports note Limitation 7 (no snapshot, no status kept).
+2. **Diagnosis on a disposable copy.** Make a copy, configure it as in § Migration step 2, push the release to the
+   copy, run `diagnoseTdocListSources`. Record each meeting's verdict and the page's count, and compare the count with
+   the report's TDoc tables.
+3. **Expected outcome by verdict:**
+   - `exact`: the update after adoption is byte-identical to the current one (test A); only one more fetch per meeting;
+   - `conflict`: the page's fields are used for new tables; existing tables keep their content; review the logged
+     fields;
+   - `foreign` or `partial` (for example 6G, 86178: the export serves earlier calls; expect the 116 TDocs of the
+     page): the update succeeds from the page, with METADATA INCOMPLETE until a validated export or snapshot exists;
+   - the page unusable: MEMBERSHIP NOT VERIFIED, or a refusal when the export is known foreign (D2). Investigate before
+     adoption.
+4. **Validation on the copy:** an update, a second update (idempotence), Report Status Summary, and the fingerprints of
+   minutes, dispositions and attendance unchanged.
+5. **Production:** push the release bundle with compare-and-swap against the report's current read-back, run one
+   update and Report Status Summary. Keep the read-back as the rollback point. Rollback per report:
+   `TDOC_LIST_SOURCE_MODE=excel`.
+6. The adoption of AHG .39 (`docs/AHG_REVISIONS_FOLDER.md`) and issues #41, #42 and #44 are separate and are not part
+   of this change.
 
 ## Tests
 
-- `tests/resilient-tdoc-list.test.js`, sections A–J:
+- `tests/resilient-tdoc-list.test.js`, sections A–L:
   - agreement (byte-identical to .39);
   - MBS 87018 and 87019 with the real fixtures (update, preview, link, 36 TDocs, reallocations, predecessors,
     idempotence);
@@ -244,6 +369,19 @@ These reports are not touched by this candidate. Adopt them one at a time, after
     update; CENTRAL (background, adopted); a new run per document; the excel mode clears the status; "not reserved";
     a time beats a date; unreadable metadata of an agreeing workbook; a snapshot write that stops half-way; a long
     status.
+  - section L, the owner decisions and the additional validation: the same TDocs with different status, title, agenda
+    item and revisions (`conflict`; every table as with the agreeing workbook; repeated updates); the page of another
+    meeting, a page naming no or two meetings; paginated, short, pager-less and truncated pages; D2 refusals (history,
+    same-update signature) and a legitimate outage (MEMBERSHIP NOT VERIFIED, not METADATA INCOMPLETE) and its end;
+    MCC fixing the export (synthetic workbook: `exact`, the foreign mark and the status cleared, typed minutes and
+    contacts kept, the back-fill preview) and breaking again; snapshot isolation between 87018 and 87019; D6 with
+    other meetings' snapshots and with the properties near their limits (the snapshot not kept, the tables as without
+    the limit).
+- Suites whose fakes serve no Portal page now see MEMBERSHIP NOT VERIFIED on every ad-hoc update (D2, D3).
+  `withUnverifiedTdocList()` (`tests/helpers/template-report.js`) checks that this line is all the resilient TDoc list
+  adds to a result, and leaves it out, so these suites still run the verified path (`adhoc-integration`,
+  `adhoc-tdoc-sessions`, `disposition-summary-close-report`, `report-structure-fix`). The backward-compatibility checks
+  of `i36-linked-meetings` and `i38-uploaded-agenda` compare the properties without the resilient list's own keys.
 - Existing tests that check the mechanics of the workbook-only source pin `TDOC_LIST_SOURCE_MODE=excel`
   (`tests/close-report-portal-page-fallback.test.js`). Where the verified source intentionally changes the fetch count,
   the expectation was updated with a comment (`adhoc-session-status`, `adhoc-tdoc-sessions`,

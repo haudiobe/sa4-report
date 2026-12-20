@@ -53,6 +53,10 @@
   [
    "      text += (text ? '\\n\\n' : '') + 'The document mark of the uploaded agenda (it stops background updates by the CENTRAL add-on) could not be set. Run Update Report Now again.';\n    }\n    // Resilient TDoc list (2026-12-20): a TDoc list taken from the Portal's page, not from the Excel export alone.\n    ((result && result.tdocListSources) || []).forEach(function (line) { text += (text ? '\\n\\n' : '') + line; });\n    return text;\n",
    "      text += (text ? '\\n\\n' : '') + 'The document mark of the uploaded agenda (it stops background updates by the CENTRAL add-on) could not be set. Run Update Report Now again.';\n    }\n    return text;\n"
+  ],
+  [
+   "  // Resilient TDoc list (2026-12-20): a heading in capitals (MEMBERSHIP NOT VERIFIED, METADATA INCOMPLETE) is kept as it is.\n  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + (/^[A-Z]{2}/.test(linkedOutcome) ? linkedOutcome : linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1)) : '') : '';\n",
+   "  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1) : '') : '';\n"
   ]
  ]
 }

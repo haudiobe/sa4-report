@@ -54,6 +54,14 @@ const snapshot = (body) => JSON.stringify(body._children.map((c) => (c.getType()
 const props = (r) => JSON.stringify(Object.keys(r.docProps._store).sort().map((k) => [k, r.docProps._store[k]]));
 /** The document properties without their clock values (two runs a moment apart). */
 const propsNoClock = (r) => props(r).replace(/\\"ts\\":\d+/g, 'ts').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'iso');
+// The resilient TDoc list (T-2026.10.40): this fake serves no Portal page, so the read is reported as
+// MEMBERSHIP NOT VERIFIED and kept in TDOC_LIST_SOURCE_STATUS (owner decisions D2, D3); the code taken out for the comparison has none.
+// Only TDOC_LIST_SOURCE_STATUS is left out, and only when it holds nothing but unverified reads (no history, no snapshot is
+// written by an unverified read: those keys stay in the comparison).
+const propsNoResilientList = (r) => JSON.stringify(JSON.parse(propsNoClock(r)).filter((x) => {
+  if (x[0] !== 'TDOC_LIST_SOURCE_STATUS') return true;
+  try { const st = JSON.parse(r.docProps._store[x[0]]); return !(st.reads.length && st.reads.every((y) => y.verdict === 'unverified') && !st.notKept.length); } catch (e) { return true; }
+}));
 const headings = (r) => r.outline().filter((x) => x.indexOf('# ') === 0);
 const record = (extra) => Object.assign({ key: 'L1', meetingId: LINKED_ID, name: 'Synthetic AHG call (continued)', startDate: '2027-01-12', endDate: '2027-01-12',
   tdocListUrl: LIST_URL(LINKED_ID), agendaTdoc: 'S4aA270001', anchor: null, ftpBase: '', revisionsUrl: '', agendaMap: {} }, extra || {});
@@ -120,7 +128,7 @@ console.log('A. Backward compatibility');
   const now = report({ [PRIMARY_ID]: PRIMARY() });
   const before = report({ [PRIMARY_ID]: PRIMARY() }, { code: released.code });
   check('no LINKED_MEETINGS: build and update give the document of T-2026.10.36, byte for byte', snapshot(now.body) === snapshot(before.body), true);
-  check('... and the same document properties (no provenance, no new key; clock values aside)', propsNoClock(now) === propsNoClock(before), true);
+  check('... and the same document properties (no provenance, no new key; clock values aside)', propsNoResilientList(now) === propsNoResilientList(before), true);
   check('... and the same list reads (one meeting)', [now.listReads, before.listReads], [before.listReads, now.listReads]);
   now.docProps.setProperty('LINKED_MEETINGS', '');
   check('an empty LINKED_MEETINGS is no linked meeting', now.exec(() => now.s.hasLinkedMeetings_()), false);

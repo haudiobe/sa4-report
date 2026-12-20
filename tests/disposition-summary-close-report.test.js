@@ -40,7 +40,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
 const { makeFakeDocumentBody } = require('./helpers/fake-document.js');
-const { templateReport, zip } = require('./helpers/template-report.js');
+const { templateReport, withUnverifiedTdocList, zip } = require('./helpers/template-report.js');
 const { codeWithoutListIdentity, codeWithoutDispositionSummary, creatorWithoutDispositionSummary, creatorWithoutMeetingTimeZones, DISPOSITION_SECTION_START, DISPOSITION_SECTION_END, DISPOSITION_SECTION_FUNCTIONS, DISPOSITION_CHANGED_FUNCTIONS,
   DISPOSITION_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
@@ -123,7 +123,7 @@ function withDialogs(r) {
   r.s.HtmlService = { createHtmlOutput: (html) => { const o = { setWidth: () => o, setHeight: () => o, getContent: () => html }; return o; } };
   r.ui.dialogs = [];
   r.ui.showModalDialog = (output, title) => { r.ui.dialogs.push([title, output.getContent()]); r.ui.alerts.push([title, r.logs[r.logs.length - 1], 'dialog', output.getContent()]); };
-  return r;
+  return withUnverifiedTdocList(r); // T-2026.10.40: the fake serves no Portal page (see the helper)
 }
 
 /** A built template report with status dropdowns; `decisions` { n: option } are picked in the dropdowns by hand. */

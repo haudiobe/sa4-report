@@ -43,7 +43,9 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
 const { makeFakeDocumentBody } = require('./helpers/fake-document.js');
-const { templateReport } = require('./helpers/template-report.js');
+const { templateReport: plainTemplateReport, withUnverifiedTdocList } = require('./helpers/template-report.js');
+// T-2026.10.40: the fake serves no Portal page; the MEMBERSHIP NOT VERIFIED line is checked and left out (see the helper).
+const templateReport = (o) => withUnverifiedTdocList(plainTemplateReport(o));
 const { codeBeforeStructureFix, codeWithoutDispositionSummary, codeWithoutConfigurationGuard,codeWithoutAbstractCacheChange, codeWithoutAttendanceEmptyTextFix, creatorWithoutConfigurationGuard, SECTION_START, SECTION_END, SECTION_FUNCTIONS, CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
