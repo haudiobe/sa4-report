@@ -307,3 +307,10 @@ Nothing in production. No existing report is migrated.
    upgraded**: linked meetings are for new reports, or for an existing AHG report only through a separate, explicit
    per-report upgrade decision.
 6. Rollback: the deploy script's `--rollback --from master-<stamp>`, or the named version.
+
+## Resilient TDoc list (2.33.0, candidate)
+
+Since 2026-12-17 the Portal's Excel export has served one meeting's workbook for another with the same title
+(87018 and 87019). In an ad-hoc report, 2.33.0 reads the meeting's own TDoc list page first and uses the export only
+where it agrees. Each linked meeting is read the same way, by its own meeting ID; its identity check is unchanged. See
+docs/RESILIENT_TDOC_LIST.md.

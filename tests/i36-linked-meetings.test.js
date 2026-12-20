@@ -247,7 +247,9 @@ console.log('G. Close Report');
   r.lists[LINKED_ID] = { tdocs: [t(b(2), '4.3')], agenda: null };
   const f = r.fetches.length;
   const c2 = r.exec(() => r.s.closeReportCore_());
-  check('a linked list refused: not verified, and the Portal page (one meeting only) is not tried', [c2.externalVerified, r.fetches.slice(f).filter((x) => /TdocList\.aspx/.test(x)).length, /not used for a report with linked meetings/.test(c2.problems.join(' '))], [false, 0, true]);
+  // 2.33.0 (resilient TDoc list): each meeting's own page is read with its list (the linked meeting's, by its own ID);
+  // the Close Report fallback to the primary meeting's page (one meeting only) is still not tried.
+  check('a linked list refused: not verified, and the Portal page (one meeting only) is not tried', [c2.externalVerified, r.fetches.slice(f).filter((x) => /TdocList\.aspx/.test(x) && x.indexOf('meetingId=' + LINKED_ID) === -1).length, /not used for a report with linked meetings/.test(c2.problems.join(' '))], [false, 0, true]);
 }
 
 // ---------------------------------------------------------------- H
@@ -588,7 +590,8 @@ console.log('J. Pure rules');
 // ---------------------------------------------------------------- K
 console.log('K. What changed');
 {
-  const section = CODE.slice(CODE.indexOf(I36_SECTION_START));
+  // 2.33.0: the RESILIENT TDOC LIST section follows this one; the section ends at its own END line.
+  const section = CODE.slice(CODE.indexOf(I36_SECTION_START), CODE.indexOf('// END OF ISSUE 36', CODE.indexOf(I36_SECTION_START)));
   const declared = [...section.matchAll(/^function ([A-Za-z0-9_$]+)\(/gm)].map((x) => x[1]);
   check('the section: these functions, nothing else', declared, I36_SECTION_FUNCTIONS);
   check('the section has no year or TDoc prefix in its code (nothing inferred from them)', section.split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).filter((l) => /\b20(2|3)\d\b|S4a[A-Z]2\d/.test(l)), []);

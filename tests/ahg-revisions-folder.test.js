@@ -35,7 +35,7 @@ const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
 const { REPORT_CREATOR_PATH } = require('./helpers/load-template.js');
 const { createReport, firstRunFor, plain } = require('./helpers/template-creator.js');
 const { configurableReport } = require('./helpers/config-dialog.js');
-const { codeWithoutAhgRevisionsFolder, creatorWithoutAhgRevisionsFolder, AHG_REVISIONS_SECTION_FUNCTIONS, AHG_REVISIONS_CHANGED_FUNCTIONS, AHG_REVISIONS_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
+const { codeWithoutResilientList, creatorWithoutResilientList, codeWithoutAhgRevisionsFolder, creatorWithoutAhgRevisionsFolder, AHG_REVISIONS_SECTION_FUNCTIONS, AHG_REVISIONS_CHANGED_FUNCTIONS, AHG_REVISIONS_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
 function check(name, actual, expected) {
@@ -425,7 +425,8 @@ check('listings: 6 meetings, and samples of S4aV, A4aR and a main meeting', [Obj
 // ====================================================================
 console.log('10. what changed (ledger)');
 {
-  const now = fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '');
+  // The resilient TDoc list (2.33.0) came after: this layer is compared without it.
+  const now = codeWithoutResilientList(fs.readFileSync(CODE_JS_PATH, 'utf8').replace(/\r/g, '')).code;
   const view = codeWithoutAhgRevisionsFolder(now);
   check('the take-out finds every change exactly once', view.problems, []);
   const names = (code) => (code.match(/^function ([A-Za-z0-9_$]+)\(/gm) || []).map((l) => l.slice(9, -1));
@@ -433,7 +434,7 @@ console.log('10. what changed (ledger)');
   const before = names(view.code);
   check('the new functions are those of the section', names(now).filter((n) => before.indexOf(n) === -1).sort(), AHG_REVISIONS_SECTION_FUNCTIONS.slice().sort());
   check('the changed functions', before.filter((n) => bodyOf(now, n) !== bodyOf(view.code, n)).sort(), AHG_REVISIONS_CHANGED_FUNCTIONS.slice().sort());
-  const creatorNow = fs.readFileSync(REPORT_CREATOR_PATH, 'utf8').replace(/\r/g, '');
+  const creatorNow = creatorWithoutResilientList(fs.readFileSync(REPORT_CREATOR_PATH, 'utf8').replace(/\r/g, '')).code;
   const creatorView = creatorWithoutAhgRevisionsFolder(creatorNow);
   check('ReportCreator.js: one change, in confirmAdhocRevisionsFolderWith_', [creatorView.problems, names(creatorNow).filter((n) => bodyOf(creatorNow, n) !== bodyOf(creatorView.code, n))],
     [[], AHG_REVISIONS_CREATOR_CHANGED_FUNCTIONS]);

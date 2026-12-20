@@ -1,0 +1,52 @@
+{
+ "_meta": {
+  "purpose": "Real, read-only Portal responses for tests/resilient-tdoc-list.test.js. HTML pages are the exact bytes, gzipped. Excel workbooks are reduced to the rows of their first sheet (header + every row with a TDoc), each cell as the text the sheet shows (a date-time as yyyy-MM-dd HH:mm:ss), and the TDoc cell hyperlink. Session cookies were not kept.",
+  "evidence": "dist/backups/mbs-linked-87019-diagnosis-20261220 (local) and C:/Users/thomas/projects/_assets/sa4-report/portal-lists-20261220",
+  "fetchedAt": {
+   "87018/87019/86178": "20261220T184242Z (86178: same evening)",
+   "86172": "2026-12-20T19:32:18Z"
+  }
+ },
+ "files": {
+  "html-87018.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=87018",
+   "sha256OfOriginal": "3705926186fdea7e51f8f3d411bdc5fe7e73dea14d60032409a388cda1e30cf0",
+   "bytes": 215289
+  },
+  "html-87019.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=87019",
+   "sha256OfOriginal": "512d92e3daa5d8b5b70bb1c86fe385995827aa2d4c49dc1b7b55c9ada40e5597",
+   "bytes": 140259
+  },
+  "html-86178.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=86178",
+   "sha256OfOriginal": "a9e4306329bf4320c06be9262952c54027594974a5701cbed9bf3aa6950fa092",
+   "bytes": 496260
+  },
+  "html-86172.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=86172",
+   "sha256OfOriginal": "43020a556da7817c9fa7de0acc08abeb874bfb998509c66c88fdba16b15bf025",
+   "bytes": 291063
+  },
+  "xlsx-87018.json": {
+   "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=87018",
+   "sha256OfOriginal": "709c11448a0c7880efcad31e324c4422803ad8881d0f232ac11a802878518fa7",
+   "rows": 5
+  },
+  "xlsx-87019.json": {
+   "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=87019",
+   "sha256OfOriginal": "709c11448a0c7880efcad31e324c4422803ad8881d0f232ac11a802878518fa7",
+   "rows": 5
+  },
+  "xlsx-86178.json": {
+   "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=86178",
+   "sha256OfOriginal": "2d1abc4cee69e079e50ef1806f32c271aff32acbb1926668f91ae5446c043e7f",
+   "rows": 36
+  },
+  "xlsx-86172.json": {
+   "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=86172",
+   "sha256OfOriginal": "051daeee01cd7e7066c6a398eea5cf99685d2d677ef883ecbde679c1940c3a7d",
+   "rows": 47
+  }
+ }
+}

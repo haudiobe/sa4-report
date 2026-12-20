@@ -199,3 +199,10 @@ An ad-hoc report with linked meetings reads one list per meeting, and each list 
 the report's own list as above (but never by the report's tables, which also hold the other meetings' TDocs), a linked
 meeting's list by its own agenda TDoc or the anchor accepted when it was linked. Any refusal stops the run before
 anything changes. See docs/ISSUE36_LINKED_MEETINGS.md.
+
+## Resilient TDoc list (2.33.0, candidate)
+
+Since 2026-12-17 the Portal's Excel export has served one meeting's workbook for another with the same title
+(87018 and 87019). In an ad-hoc report, 2.33.0 reads the meeting's own TDoc list page first and uses the export only
+where it agrees. Every list used still passes the guard described here, which is unchanged. See
+docs/RESILIENT_TDOC_LIST.md.

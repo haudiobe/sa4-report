@@ -464,8 +464,9 @@ console.log('E. revised in the report: not reserved, reserved but not uploaded, 
   const before = [shownAll(multi), JSON.stringify(multi.tdocs), multi.api.count('batchUpdate')];
   const fetchesBefore = multi.fetches.length;
   closeReport(multi);
-  check('Close Report changes no status, nothing in the TDoc list, writes nothing through the API; it only downloads the list',
-    [shownAll(multi), JSON.stringify(multi.tdocs), multi.api.count('batchUpdate'), multi.fetches.slice(fetchesBefore).map((f) => /GenerateDocumentList/.test(f))], before.concat([[true]]));
+  // 2.33.0 (resilient TDoc list): an ad-hoc report reads the meeting's TDoc list page first, then its Excel export.
+  check('Close Report changes no status, nothing in the TDoc list, writes nothing through the API; it only downloads the list (its page, then its Excel export)',
+    [shownAll(multi), JSON.stringify(multi.tdocs), multi.api.count('batchUpdate'), multi.fetches.slice(fetchesBefore).map((f) => (/TdocList\.aspx/.test(f) ? 'page' : /GenerateDocumentList/.test(f) ? 'list' : f))], before.concat([['page', 'list']]));
 
   // Pure: the same rules on rows of the list.
   const { sandbox: s } = loadCode();

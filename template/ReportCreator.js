@@ -1296,6 +1296,8 @@ function describeUpdateReportNowFailure_(result) {
     if (result && result.uploadedAgendaMarkMissing) {
       text += (text ? '\n\n' : '') + 'The document mark of the uploaded agenda (it stops background updates by the CENTRAL add-on) could not be set. Run Update Report Now again.';
     }
+    // Resilient TDoc list (2026-12-20): a TDoc list taken from the Portal's page, not from the Excel export alone.
+    ((result && result.tdocListSources) || []).forEach(function (line) { text += (text ? '\n\n' : '') + line; });
     return text;
   }
   // Added to every message of an update that ran; on its own it says the update is not complete.

@@ -605,8 +605,11 @@ console.log('source-structure assertion: agendaSelectorMatches_() production cal
     failures++;
     console.log('  FAIL could not locate "function downloadAndGroupTdocs_(" in Code.js');
   } else {
-    check('downloadAndGroupTdocs_() DOES call agendaSelectorMatches_() (migrated by SA4-IMPL-005 -- see tests/tdoc-agenda-filter.test.js)',
-      /\bagendaSelectorMatches_\s*\(/.test(migratedBody), true);
+    // 2.33.0 (resilient TDoc list): the grouping body of downloadAndGroupTdocs_() moved, unchanged, into
+    // groupTdocListRows_(), which both its paths call; the agenda selector is applied there.
+    const groupBody = extractBody(withoutOwnDefinition, 'groupTdocListRows_');
+    check('downloadAndGroupTdocs_() DOES call agendaSelectorMatches_() (migrated by SA4-IMPL-005 -- see tests/tdoc-agenda-filter.test.js; since 2.33.0 through groupTdocListRows_())',
+      /\bagendaSelectorMatches_\s*\(/.test(migratedBody) || (/\bgroupTdocListRows_\s*\(/.test(migratedBody + extractBody(withoutOwnDefinition, 'readVerifiedTdocList_')) && /\bagendaSelectorMatches_\s*\(/.test(groupBody || '')), true);
   }
 
   const KNOWN_NON_CALLERS = [
