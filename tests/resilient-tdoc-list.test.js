@@ -757,6 +757,10 @@ console.log('M. After the independent review of the owner decisions');
     [pr.s.tdocListPageMeetingIds_(PAGE['87018']).selector, readPage(other).error, readPage(noSelector).error],
     ['87018', 'the page shows meeting 87019, not 87018', 'the page\'s meeting selector does not name its meeting']);
 
+  const ids = (s) => pr.s.tdocListPageMeetingIds_(s).selector;
+  check('the selector is read in either order of its settings, never across two settings objects',
+    [ids('{"_uniqueId":"rcbMeeting","x":1,"_value":"87018"}'), ids('{"_value":"87018","x":1,"_uniqueId":"rcbMeeting"}'), ids('{"_uniqueId":"rcbMeeting"},{"_value":"87018"}')], ['87018', '87018', '']);
+
   // 1. CENTRAL keeps no history and no warning: an unverified list is refused there, never taken silently.
   {
     const x = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });

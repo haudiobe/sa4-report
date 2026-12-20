@@ -36752,7 +36752,8 @@ function readTdocListPage_(meetingId) {
 function tdocListPageMeetingIds_(html) {
   const text = String(html || '');
   const form = text.match(/<form[^>]*\saction="[^"]*TdocList\.aspx\?meetingId=(\d+)"/i);
-  const selector = text.match(/"_uniqueId":"rcbMeeting"[^}]*?"_value":"(\d+)"/);
+  // Either order of the selector's settings (_uniqueId before or after _value), within one settings object.
+  const selector = text.match(/"_uniqueId":"rcbMeeting"[^{}]*?"_value":"(\d+)"/) || text.match(/"_value":"(\d+)"[^{}]*?"_uniqueId":"rcbMeeting"/);
   const all = [];
   const re = /[?&](?:amp;)?meetingId=(\d+)/gi;
   let m;

@@ -240,7 +240,11 @@ As decided by the owner on 2026-12-20, and implemented in this candidate:
    fallback tries the page a second time.
 7. **CENTRAL keeps no snapshot.** Background runs and adopted reports keep no snapshot, no status and no history
    (§ When things are written). Their update messages still say what was used. When the page cannot be used there,
-   the update is refused (D2), never taken unverified; the next update with the page readable succeeds. A report with
+   the update is refused (D2), never taken unverified; the next update with the page readable succeeds. During a page
+   outage this also blocks the readers of such a report that go through the same check (Close Report's external
+   check, the session dialogs, the Linked Meetings preview), which .39 served from the export under the identity
+   guard. A background run only logs the refusal. The meeting selector is read in either order of its settings; if
+   the Portal changes the page beyond that, every page is refused and these reports wait for a fix. A report with
    linked meetings, like MBS, is not updated by CENTRAL at all (issue #36).
 8. **Two page fetchers.** Close Report's 2.26.3 fallback (`readPortalTdocListPageScope_`) keeps its own fetch, so that
    its released messages do not change. Both use the same parser.
