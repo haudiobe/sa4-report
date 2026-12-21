@@ -7851,7 +7851,8 @@ function findTdocTable_(body, tdocNumber, index) {
  * the cell is left untouched. Returns true when the cell was changed.
  */
 function setDispositionRevisedTo_(table, revisedTo) {
-  const marker = 'Revised to ' + String(revisedTo || '').trim().toUpperCase();
+  // Resilient TDoc list (2026-12-21): the number as the Portal spells it, not in capitals (RESILIENT TDOC LIST section).
+  const marker = revisedToMarker_(revisedTo);
 
   for (let r = 0; r < table.getNumRows(); r++) {
     const row = table.getRow(r);
@@ -7862,7 +7863,7 @@ function setDispositionRevisedTo_(table, revisedTo) {
 
     const current = row.getCell(1).getText().trim();
     if (current === marker) return false;                        // already correct
-    if (/revised\s+to/i.test(current)) return false;             // already mentions a revision
+    if (/revised\s+to/i.test(current)) return correctRevisedToSpelling_(row.getCell(1), revisedTo); // already mentions a revision
 
     row.getCell(1).setText(current ? current + ' — ' + marker : marker);
     return true;
@@ -37757,6 +37758,34 @@ function diagnoseLinkedMeetingAgenda() {
   const text = lines.join('\n');
   Logger.log(text);
   return text;
+}
+
+// ---------------------------------------------------------------- "Revised to": the spelling of the TDoc number
+
+/** Pure: the text the update writes into the Disposition of a revised TDoc, the number as the Portal spells it (S4aI270001, not S4AI270001). */
+function revisedToMarker_(revisedTo) {
+  const parsed = parseExactSA4DocumentId_(revisedTo);
+  return 'Revised to ' + (parsed.isValid ? parsed.raw : String(revisedTo || '').trim().toUpperCase());
+}
+
+/**
+ * Earlier releases wrote that number in capitals. Where a Disposition cell has exactly that text, the letters that differ are
+ * replaced, one by one: whatever else is in the cell, and its links and formatting, stay. Returns whether it was changed.
+ */
+function correctRevisedToSpelling_(cell, revisedTo) {
+  const marker = revisedToMarker_(revisedTo);
+  const written = 'Revised to ' + marker.slice('Revised to '.length).toUpperCase();
+  if (written === marker) return false;
+  const content = cell.getText();
+  const at = content.indexOf(written);
+  if (at === -1 || /[A-Za-z0-9]/.test(content.charAt(at + written.length))) return false;
+  const text = cell.editAsText();
+  for (let i = 0; i < marker.length; i++) {
+    if (marker.charAt(i) === written.charAt(i)) continue;
+    text.insertText(at + i + 1, marker.charAt(i));
+    text.deleteText(at + i, at + i);
+  }
+  return true;
 }
 
 // =========================================================

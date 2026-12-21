@@ -325,7 +325,7 @@ console.log('G. the revision pairs within the time (after Run 5, 2026-11-26)');
   check('the control (no budget): every revision below its original, "Revised to" once, typed text kept', [
     PAIRS.every(([o, rv]) => control.order().indexOf(rv) === control.order().indexOf(o) + 1),
     control.field('S4aA269002', 'Disposition'), control.field('S4aA269001', 'Minutes')],
-    [true, 'Discussed on Tuesday — Revised to S4AA269012', 'Typed minutes of 001, kept.']);
+    [true, 'Discussed on Tuesday — Revised to S4aA269012', 'Typed minutes of 001, kept.']);
 
   // The same, each pair "costs" 25 s of its own clock (its disposition): the 60 s of the pairs end inside the third pair.
   const r = templateReport({ tdocs: LIST() });
@@ -343,7 +343,7 @@ console.log('G. the revision pairs within the time (after Run 5, 2026-11-26)');
   check('... the pairs before it are done (moved, "Revised to"), typed text kept', [
     r.order().indexOf('S4aA269011') === r.order().indexOf('S4aA269001') + 1, r.order().indexOf('S4aA269012') === r.order().indexOf('S4aA269002') + 1,
     r.field('S4aA269002', 'Disposition'), r.field('S4aA269001', 'Minutes'), r.field('S4aA269005', 'Minutes')],
-    [true, true, 'Discussed on Tuesday — Revised to S4AA269012', 'Typed minutes of 001, kept.', 'Typed minutes of 005, kept.']);
+    [true, true, 'Discussed on Tuesday — Revised to S4aA269012', 'Typed minutes of 001, kept.', 'Typed minutes of 005, kept.']);
   // The next update, in time: it starts at that pair.
   seen.length = 0;
   r.s.setDispositionRevisedTo_ = function (table, child) { seen.push(child); return realDisposition.apply(this, arguments); };
@@ -471,7 +471,7 @@ console.log('H. every stage of the update on one timeline (diagnostics only, aft
   check('with and without the timing: the same report (text, order of the tables) and the same report state', [view(timed).text === view(plain).text, view(timed).order, view(timed).props], [true, view(plain).order, view(plain).props]);
   check('... and the same results of both updates (complete, nothing left to the next update)', [strip(a1), strip(a2)], [strip(b1), strip(b2)]);
   check('... the revision below its original, "Revised to" written once, typed text kept', [timed.order().indexOf('S4aA269012') === timed.order().indexOf('S4aA269002') + 1, timed.field('S4aA269002', 'Disposition'), timed.field('S4aA269001', 'Minutes')],
-    [true, 'Discussed on Tuesday — Revised to S4AA269012', 'Typed minutes of 001, kept.']);
+    [true, 'Discussed on Tuesday — Revised to S4aA269012', 'Typed minutes of 001, kept.']);
 
   // The timeline of the last update: every stage named, each stage of the update once (depth 0), the nested ones marked.
   const stages = timed.exec(() => timed.s.PERF_STAGES_.slice());

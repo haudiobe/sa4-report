@@ -286,6 +286,15 @@ mapping, the dialog and the update:
 - A build uses the agenda it has just read, not the headings it is about to clear.
 - `diagnoseLinkedMeetingAgenda()` (script editor; writes nothing) shows the stored agenda, the headings and what is offered.
 
+**"Revised to S4AI270001" (2026-12-21).** Every release so far wrote the number in capitals when an update filled the
+Disposition of a table that was already there (a build wrote it correctly). Now it is written as the Portal spells it. Where
+a cell has exactly that earlier text for the revision the Portal names, the next update replaces the wrong letters only;
+typed text around it, links and formatting stay. This applies to every report that gets this release, also main meetings,
+whose numbers (`S4-261234`) are the same either way.
+
+The counts of the Disposition Summary grow with the TDocs of a linked meeting, one update after they were inserted (the
+one-update delay of docs/ISSUE28_PHASE_A.md).
+
 **The MCC rename.** MCC confirmed that the duplicate name was unintentional and proposed the correction. Nothing here
 depends on it. Meetings are read, linked, checked and kept by meeting ID; a name is only shown. If the name changes
 between the preview and the linking, the preview has to be repeated. A meeting linked before the rename keeps the old name
@@ -442,7 +451,7 @@ For each report:
 
 ## Tests
 
-- `tests/resilient-tdoc-list.test.js`, sections A–Q:
+- `tests/resilient-tdoc-list.test.js`, sections A–R:
   - agreement (byte-identical to .39);
   - MBS 87018 and 87019 with the real fixtures (update, preview, link, 36 TDocs, reallocations, predecessors,
     idempotence);
@@ -477,7 +486,8 @@ For each report:
   - section P, the first validation on the disposable copy: the six e-mail cells and the reallocation reproduced on
     T-2026.10.39 and on this code; the notice after a completed update (shown, not raised; escaped; the update succeeds
     without it; a refused or incomplete update stays an error);
-  - section Q, the agenda items of Linked Meetings, for a copied report and an existing one.
+  - section Q, the agenda items of Linked Meetings, for a copied report and an existing one;
+  - section R, the spelling of "Revised to", and the count of the Disposition Summary with a linked meeting.
 - The fake Portals of the suites about other features serve no page, so `loadCode()` lets their builds take the export as
   before the 2026-12-21 rule, unless a suite asks for the rule (`requirePortalPage: true`, as this suite does).
 - Suites whose fakes serve no Portal page now see MEMBERSHIP NOT VERIFIED on every ad-hoc update (D2, D3).

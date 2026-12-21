@@ -95,6 +95,14 @@
   [
    "    return !(String(target) in linkedReportItemsWithHeadings_(context, {}, [String(target)]));\n",
    "    return !JSON.parse(getReportStateStore_(context).getProperty('PARSED_AGENDA') || '[]').some(function (x) { return String(x.number) === String(target); });\n"
+  ],
+  [
+   "  // Resilient TDoc list (2026-12-21): the number as the Portal spells it, not in capitals (RESILIENT TDOC LIST section).\n  const marker = revisedToMarker_(revisedTo);\n",
+   "  const marker = 'Revised to ' + String(revisedTo || '').trim().toUpperCase();\n"
+  ],
+  [
+   "    if (/revised\\s+to/i.test(current)) return correctRevisedToSpelling_(row.getCell(1), revisedTo); // already mentions a revision\n",
+   "    if (/revised\\s+to/i.test(current)) return false;             // already mentions a revision\n"
   ]
  ],
  "creator": [

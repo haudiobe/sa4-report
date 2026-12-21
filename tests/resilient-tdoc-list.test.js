@@ -21,6 +21,7 @@
  *   O.  the real responses of 2026-12-21, after the rename (tests/fixtures/portal-lists-20261221)
  *   P.  what the first validation on the disposable copy reported (2026-12-21)
  *   Q.  the agenda items Linked Meetings knows, in a copied and in an existing report (2026-12-21)
+ *   R.  "Revised to": the number as the Portal spells it; the count of the Disposition Summary (2026-12-21)
  *   J.  what changed in Code.js and ReportCreator.js (ledger)
  *
  * Run: node tests/resilient-tdoc-list.test.js
@@ -1276,6 +1277,49 @@ console.log('Q. Linked Meetings: the agenda items of a copied and of an existing
     check(name + ': the preview, the dialog, the check of the lists and the diagnostics ask for no property write at all', [p.ok, calls, snapshot(r.body) === text], [true, [], true]);
   });
   const w = make(true); check('(the count sees the writes there are: linking and an update)', spied(w, () => { accept(w, preview(w)); }).some((c) => /LINKED_MEETINGS/.test(c)), true);
+}
+
+// R. "Revised to S4AI270001" (2026-12-21, the linked validation on the copy): the number in capitals, as every release so far wrote it into an existing table.
+console.log('R. "Revised to": the number as the Portal spells it');
+{
+  const field = (r, n, l) => cellOf(tableOf(r, n), l);
+  const cellObj = (r, n, l) => { const t = tableOf(r, n); for (let i = 0; i < t.getNumRows(); i++) if (t.getRow(i).getCell(0).getText().trim() === l) return t.getRow(i).getCell(1); return null; };
+  const PRED = { S4aI260127: 'S4aI270003', S4aI260128: 'S4aI270002', S4aI260130: 'S4aI270004', S4aI260131: 'S4aI270001' };
+  const names4 = Object.keys(PRED);
+  // Tables that were there before their revisions were reserved: an update fills their Disposition (a build writes it itself).
+  const make = (texts) => { const r = linkedReport(); r.build(); r.exec(() => names4.forEach((n) => cellObj(r, n, 'Disposition').setText((texts || {})[n] || ''))); return r; };
+  const s = report({}).s;
+  check('the generated text, in every series and for main meetings; anything that is no TDoc number as before',
+    ['s4ai270001', 'S4AI270001', 'S4aA270002', 'S4AP270003', 'a4ar270004', 'S4AR270005', 'S4AV270006', 's4-261234', 'S4-261234', ' s5-12 '].map((x) => s.revisedToMarker_(x)),
+    ['S4aI270001', 'S4aI270001', 'S4aA270002', 'S4aP270003', 'A4aR270004', 'S4aR270005', 'S4aV270006', 'S4-261234', 'S4-261234', 'S5-12'].map((x) => 'Revised to ' + x));
+
+  const fresh = make(); const u = fresh.update();
+  check('an update writes the Portal\'s spelling into an empty Disposition', [u.success, names4.map((n) => field(fresh, n, 'Disposition'))], [true, names4.map((n) => 'Revised to ' + PRED[n])]);
+
+  const old = make({ S4aI260127: 'Revised to S4AI270003', S4aI260128: 'Discussed on Tuesday — Revised to S4AI270002, see minutes', S4aI260130: 'Will be revised to something', S4aI260131: 'Revised to S4AI2700019' });
+  const c = cellObj(old, 'S4aI260128', 'Disposition'); c.editAsText().setLinkUrl(0, 8, 'https://example.org/typed');
+  let whole = 0; const set = c.setText; c.setText = (v) => { whole++; return set(v); };
+  old.update();
+  const once = names4.map((n) => field(old, n, 'Disposition'));
+  check('what an earlier release wrote: only the wrong letters are replaced; text typed around it, its link and any other text stay',
+    [once, whole, c.editAsText().getLinkUrl(3)],
+    [['Revised to S4aI270003', 'Discussed on Tuesday — Revised to S4aI270002, see minutes', 'Will be revised to something', 'Revised to S4AI2700019'], 0, 'https://example.org/typed']);
+  const doc = snapshot(old.body); old.update();
+  check('a second update changes nothing', snapshot(old.body) === doc, true);
+  const other = make({ S4aI260127: 'Revised to S4AI270099' }); other.update();
+  check('a Disposition that names another TDoc than the Portal is not touched', field(other, 'S4aI260127', 'Disposition'), 'Revised to S4AI270099');
+
+  // The count of the summary: with five new TDocs, the three lists still have every TDoc once, by its Status; what is typed below stays.
+  const g = make(); g.update(); g.exec(() => cellObj(g, 'S4aI260134', 'Status').setText('noted'));
+  g.exec(() => { g.s.writeDispositionSummary_(g.body, { scope: g.s.reportTdocScope_(g.body) }); g.body.appendParagraph('Typed below the summary.'); });
+  const counts = () => g.body._children.filter((x) => x.getType() !== 'TABLE' && /^(Agreed, Endorsed and Approved|Other Disposed|Documents Not Yet Disposed).* \(\d+\)$/.test(x.getText())).map((x) => Number(/\((\d+)\)$/.exec(x.getText())[1]));
+  const byStatus = () => { const n = [0, 0, 0]; g.exec(() => g.s.detectTdocTablesInDocument_(g.body)).forEach((x) => { const v = x.status.toLowerCase(); n[['agreed', 'endorsed', 'approved'].indexOf(v) !== -1 ? 0 : ['noted', 'revised', 'merged', 'withdrawn', 'replied'].indexOf(v) !== -1 ? 1 : 2]++; }); return n; };
+  const c0 = counts(); const s0 = byStatus();
+  g.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, nextKey: 2, sources: [RECORD], sessionSources: {} }));
+  g.update(); const between = counts(); g.update(); const c1 = counts();
+  check('(the update that inserts TDocs leaves the summary to the next one: the one-update delay decided on 2026-11-27)', between, c0);
+  check('the Disposition Summary after 87019 is linked: "Documents Not Yet Disposed" grows by its five reserved TDocs, the other counts stay, typed text stays',
+    [c0, c1, c1[2] - c0[2], c1.reduce((a, b) => a + b, 0), g.body._children.some((x) => x.getType() !== 'TABLE' && x.getText() === 'Typed below the summary.')], [s0, byStatus(), 5, 36, true]);
 }
 
 // ---------------------------------------------------------------- J
