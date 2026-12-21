@@ -59,7 +59,10 @@ console.log('source-structure: which functions were migrated, which were not');
 {
   const source = fs.readFileSync(CODE_JS_PATH, 'utf8');
 
-  const migrated = extractFunctionBody(source, 'downloadAndGroupTdocs_');
+  // 2.33.0 (resilient TDoc list): the grouping body of downloadAndGroupTdocs_() moved, unchanged, into groupTdocListRows_(),
+  // which it calls on both of its paths; the two together are what downloadAndGroupTdocs_() was.
+  const dispatch = extractFunctionBody(source, 'downloadAndGroupTdocs_');
+  const migrated = dispatch && (dispatch + (extractFunctionBody(source, 'groupTdocListRows_') || ''));
   if (!migrated) {
     failures++;
     console.log('  FAIL could not locate "function downloadAndGroupTdocs_(" in Code.js');

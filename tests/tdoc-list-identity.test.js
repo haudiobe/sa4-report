@@ -120,7 +120,9 @@ console.log('A. the contamination case: report X holds TDocs of meeting Y; the P
     [false, false, 'unchanged', 6, [[id(2), 'revision-not-verified']], true, true]);
   // After T-2026.10.18: with the list refused, Close Report tries the Portal's TDoc list page (TdocList.aspx) through the same
   // guard (tests/close-report-portal-page-fallback.test.js); here that page is not served, so nothing is verified.
-  check('... the list read once, by Close Report, then the Portal page tried once; nothing else fetched', [listFetches(r, f2), r.fetches.slice(f2).filter((f) => /TdocList\.aspx/.test(f)).length, r.fetches.length - f2], [1, 1, 2]);
+  // 2.33.0 (resilient TDoc list): an ad-hoc report's list is read page first (not served here: the list alone, refused), and
+  // the fallback of T-2026.10.18 then tries the page once more.
+  check('... the list read once, by Close Report, the Portal page tried with it and once more by the fallback; nothing else fetched', [listFetches(r, f2), r.fetches.slice(f2).filter((f) => /TdocList\.aspx/.test(f)).length, r.fetches.length - f2], [1, 2, 3]);
 
   const b = r.build();
   check('Build Report from Scratch: refused before the document is cleared', [b.ok, snapshot(r.body) === doc, props(r) === store], [false, true, true]);

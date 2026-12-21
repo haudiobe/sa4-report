@@ -96,6 +96,11 @@ function loadCode(options) {
   // opts.code: another Code.js (e.g. a released one, from git) to run the same tests against.
   vm.runInContext(opts.code || fs.readFileSync(CODE_JS_PATH, 'utf8'), sandbox, { filename: 'Code.js' });
 
+  // Owner decision 2026-12-21: a build of an ad-hoc report needs the meeting's Portal TDoc list page. The fake Portals of
+  // the suites about other features serve no such page: for them the build takes the Excel export as before that rule.
+  // `requirePortalPage: true` leaves the rule as it is in Code.js; tests/resilient-tdoc-list.test.js sets it and tests the rule.
+  if (opts.requirePortalPage !== true && typeof sandbox.tdocListReadEstablishes_ === 'function') sandbox.tdocListReadEstablishes_ = () => false;
+
   return { sandbox, docProps, scriptProps };
 }
 

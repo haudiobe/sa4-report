@@ -57,7 +57,7 @@ function templateReport(options) {
   const props = Object.assign({}, PROPS, o.props || {});
   Object.keys(props).forEach((k) => { if (props[k] === null) delete props[k]; });
   // With a Drive (the personal settings of the user) the report is a whole template bundle: Code.js and ReportCreator.js.
-  const loaded = (o.drive ? loadTemplateRuntime : loadCode)({ documentProperties: props, scriptProperties: o.token === false ? {} : { REVIEWER_API_TOKEN: 'synthetic-test-token' }, code: o.code });
+  const loaded = (o.drive ? loadTemplateRuntime : loadCode)({ documentProperties: props, scriptProperties: o.token === false ? {} : { REVIEWER_API_TOKEN: 'synthetic-test-token' }, code: o.code, requirePortalPage: o.requirePortalPage });
   const s = loaded.sandbox;
   const same = o.sameDocumentAs || null;
   const body = same ? same.body : makeFakeDocumentBody(s, { tableSeparators: !!o.tableSeparators, endParagraph: !!o.endParagraph });
@@ -164,4 +164,34 @@ function templateReport(options) {
   return r;
 }
 
-module.exports = { templateReport, zip, CACHE, PROPS, AGENDA, REPORT_ID, TEMPLATE_ID, DOCS };
+/**
+ * For suites whose fake serves no Portal TDoc list page (T-2026.10.40): every update of an ad-hoc report then says
+ * MEMBERSHIP NOT VERIFIED (owner decisions D2, D3) -- the verified path still runs. r.update() checks that this line is
+ * all the resilient TDoc list adds, and leaves it out of the result; anything else stays in it (and fails the suite).
+ */
+function withUnverifiedTdocList(r) {
+  const update = r.update;
+  r.update = () => {
+    const u = update();
+    if (u && Array.isArray(u.tdocListSources)) {
+      const other = u.tdocListSources.filter((l) => !/^MEMBERSHIP NOT VERIFIED -- the TDocs of meeting \d+ were taken from the Excel export alone: the Portal TDoc list page could not be used \(/.test(l));
+      if (!other.length) delete u.tdocListSources;
+    }
+    return u;
+  };
+  return r;
+}
+
+/**
+ * One update for which the Portal serves the meeting's TDoc list page with exactly the TDocs of the fake list (owner
+ * decision 2026-12-21: only a verified list records the identity anchor of a report without an agenda TDoc).
+ */
+function updateWithVerifiedPage(r) {
+  const read = r.s.readTdocListPage_;
+  r.s.readTdocListPage_ = () => ({ ok: true, error: '', parsed: { ok: true, total: r.tdocs.length, error: '', rows: r.tdocs.map((t) => ({ tdoc: t.id, title: t.title || 'Synthetic title of ' + t.id, source: 'ExampleCorp',
+    type: t.type || 'discussion', forAction: 'Agreement', meetingName: '', agendaItem: t.agenda, agendaTopic: 'Synthetic item', status: t.status || '', revisionOf: t.isRevisionOf || '', revisedTo: t.revisedTo || '',
+    uploaded: !!t.uploaded, url: t.uploaded ? zip(t.id) : '' })) } });
+  try { return r.update(); } finally { r.s.readTdocListPage_ = read; }
+}
+
+module.exports = { templateReport, updateWithVerifiedPage, withUnverifiedTdocList, zip, CACHE, PROPS, AGENDA, REPORT_ID, TEMPLATE_ID, DOCS };

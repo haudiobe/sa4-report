@@ -54,6 +54,14 @@ const snapshot = (body) => JSON.stringify(body._children.map((c) => (c.getType()
 const props = (r) => JSON.stringify(Object.keys(r.docProps._store).sort().map((k) => [k, r.docProps._store[k]]));
 /** The document properties without their clock values (two runs a moment apart). */
 const propsNoClock = (r) => props(r).replace(/\\"ts\\":\d+/g, 'ts').replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z/g, 'iso');
+// The resilient TDoc list (T-2026.10.40): this fake serves no Portal page, so the read is reported as
+// MEMBERSHIP NOT VERIFIED and kept in TDOC_LIST_SOURCE_STATUS (owner decisions D2, D3); the code taken out for the comparison has none.
+// Only TDOC_LIST_SOURCE_STATUS is left out, and only when it holds nothing but unverified reads (no history, no snapshot is
+// written by an unverified read: those keys stay in the comparison).
+const propsNoResilientList = (r) => JSON.stringify(JSON.parse(propsNoClock(r)).filter((x) => {
+  if (x[0] !== 'TDOC_LIST_SOURCE_STATUS') return true;
+  try { const st = JSON.parse(r.docProps._store[x[0]]); return !(st.reads.length && st.reads.every((y) => y.verdict === 'unverified') && !st.notKept.length); } catch (e) { return true; }
+}));
 const headings = (r) => r.outline().filter((x) => x.indexOf('# ') === 0);
 const record = (extra) => Object.assign({ key: 'L1', meetingId: LINKED_ID, name: 'Synthetic AHG call (continued)', startDate: '2027-01-12', endDate: '2027-01-12',
   tdocListUrl: LIST_URL(LINKED_ID), agendaTdoc: 'S4aA270001', anchor: null, ftpBase: '', revisionsUrl: '', agendaMap: {} }, extra || {});
@@ -120,7 +128,7 @@ console.log('A. Backward compatibility');
   const now = report({ [PRIMARY_ID]: PRIMARY() });
   const before = report({ [PRIMARY_ID]: PRIMARY() }, { code: released.code });
   check('no LINKED_MEETINGS: build and update give the document of T-2026.10.36, byte for byte', snapshot(now.body) === snapshot(before.body), true);
-  check('... and the same document properties (no provenance, no new key; clock values aside)', propsNoClock(now) === propsNoClock(before), true);
+  check('... and the same document properties (no provenance, no new key; clock values aside)', propsNoResilientList(now) === propsNoResilientList(before), true);
   check('... and the same list reads (one meeting)', [now.listReads, before.listReads], [before.listReads, now.listReads]);
   now.docProps.setProperty('LINKED_MEETINGS', '');
   check('an empty LINKED_MEETINGS is no linked meeting', now.exec(() => now.s.hasLinkedMeetings_()), false);
@@ -247,7 +255,9 @@ console.log('G. Close Report');
   r.lists[LINKED_ID] = { tdocs: [t(b(2), '4.3')], agenda: null };
   const f = r.fetches.length;
   const c2 = r.exec(() => r.s.closeReportCore_());
-  check('a linked list refused: not verified, and the Portal page (one meeting only) is not tried', [c2.externalVerified, r.fetches.slice(f).filter((x) => /TdocList\.aspx/.test(x)).length, /not used for a report with linked meetings/.test(c2.problems.join(' '))], [false, 0, true]);
+  // 2.33.0 (resilient TDoc list): each meeting's own page is read with its list (the linked meeting's, by its own ID);
+  // the Close Report fallback to the primary meeting's page (one meeting only) is still not tried.
+  check('a linked list refused: not verified, and the Portal page (one meeting only) is not tried', [c2.externalVerified, r.fetches.slice(f).filter((x) => /TdocList\.aspx/.test(x) && x.indexOf('meetingId=' + LINKED_ID) === -1).length, /not used for a report with linked meetings/.test(c2.problems.join(' '))], [false, 0, true]);
 }
 
 // ---------------------------------------------------------------- H
@@ -588,13 +598,14 @@ console.log('J. Pure rules');
 // ---------------------------------------------------------------- K
 console.log('K. What changed');
 {
-  const section = CODE.slice(CODE.indexOf(I36_SECTION_START));
+  // 2.33.0: the RESILIENT TDOC LIST section follows this one; the section ends at its own END line.
+  const section = CODE.slice(CODE.indexOf(I36_SECTION_START), CODE.indexOf('// END OF ISSUE 36', CODE.indexOf(I36_SECTION_START)));
   const declared = [...section.matchAll(/^function ([A-Za-z0-9_$]+)\(/gm)].map((x) => x[1]);
   check('the section: these functions, nothing else', declared, I36_SECTION_FUNCTIONS);
   check('the section has no year or TDoc prefix in its code (nothing inferred from them)', section.split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).filter((l) => /\b20(2|3)\d\b|S4a[A-Z]2\d/.test(l)), []);
   check('the hooks are in these released functions only', I36_CHANGED_FUNCTIONS, ['downloadAndGroupTdocs_', 'issue28SessionResolver_', 'updateRevisions_', 'updateRevisionsFast_', 'readPortalTdocListPageScope_', 'downloadAndProcessFromWeb', 'previewAdhocSessionRule', 'continuousUpdateForDocument_', 'continuousUpdateCore_', 'analyzeReportStatus', 'buildSkeletonWithTdocTables', 'enableAutomaticUpdatesForAddon']);
   check('ReportCreator.js: one menu item in the ad-hoc submenu, nothing else', [creatorWithoutIssue36(CREATOR).problems, (CREATOR.match(/openLinkedMeetings/g) || []).length], [[], 1]);
-  check('the identity of the report\'s own list is still assertTdocListIdentity_() (unchanged)', /else assertTdocListIdentity_\(data, cfg, context, use\);/.test(CODE), true);
+  check('the identity of the report\'s own list is still assertTdocListIdentity_() (unchanged)', /else assertTdocListIdentity_\(data, cfg, context, book\.unverified && use === 'update' \? 'read' : use\);/.test(CODE), true);
 }
 
 console.log(failures ? '\n' + failures + ' check(s) FAILED' : '\nall checks passed');

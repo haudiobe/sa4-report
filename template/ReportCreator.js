@@ -1257,12 +1257,42 @@ function updateReportNow() {
   } finally {
     lock.releaseLock();
   }
-  const problem = describeUpdateReportNowFailure_(result);
+  // Resilient TDoc list (2026-12-21): a completed update whose TDoc lists were not all from the Excel export is no error: a notice says so.
+  const notice = describeUpdateReportNowNotice_(result);
+  let problem = describeUpdateReportNowFailure_(result);
   if (problem) {
+    if (notice) problem += '\n\n' + notice;
     Logger.log('Update Report Now failed: ' + problem);
     throw new Error(problem);
   }
+  if (notice) showUpdateReportNowNotice_(notice);
   return result;
+}
+
+/**
+ * Pure (resilient TDoc list, owner decision D3): what an update that ran says of its TDoc lists -- MEMBERSHIP NOT
+ * VERIFIED, METADATA INCOMPLETE, or where they were taken from; '' when there is nothing to say. Not a failure.
+ */
+function describeUpdateReportNowNotice_(result) {
+  return result && result.success === true ? (result.tdocListSources || []).join('\n\n') : '';
+}
+
+/**
+ * Shows that notice after a completed update: a window that does not wait for an answer (a ui.alert() after the document
+ * was changed once hung and failed a completed build, 2.17.3). When it cannot be shown the update has still succeeded:
+ * the notice is in the log, and in Report Status Summary until an update without it. Never throws.
+ */
+function showUpdateReportNowNotice_(notice) {
+  Logger.log('Update Report Now completed, with a notice: ' + notice);
+  try {
+    const text = String(notice).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = HtmlService.createHtmlOutput('<div style="font-family:Arial,sans-serif;font-size:13px;line-height:1.45"><p><b>The report was updated.</b></p>' +
+      '<p style="white-space:pre-wrap">' + text + '</p><p style="color:#5f6368">Report Status Summary shows this until it no longer applies.</p>' +
+      '<button onclick="google.script.host.close()">Close</button></div>').setWidth(520).setHeight(320);
+    DocumentApp.getUi().showModelessDialog(html, 'Update completed: note on the TDoc list');
+  } catch (e) {
+    Logger.log('The notice could not be shown (' + e.message + '); see Report Status Summary.');
+  }
 }
 
 /** The error text for a result of continuousUpdateCore_(), or '' when the update completed (pure). */

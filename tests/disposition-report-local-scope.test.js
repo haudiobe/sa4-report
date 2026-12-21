@@ -27,7 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { CODE_JS_PATH } = require('./helpers/load-code.js');
-const { templateReport } = require('./helpers/template-report.js');
+const { updateWithVerifiedPage, templateReport } = require('./helpers/template-report.js');
 const { codeWithoutCloseReportPageFallback, codeWithoutReportLocalScope, REPORT_LOCAL_SCOPE_NEW_FUNCTIONS, REPORT_LOCAL_SCOPE_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
@@ -231,7 +231,7 @@ const SCENARIOS = [
   ['6. an MBS-style report without AGENDA_TDOC (the anchor)', (code) => {
     const r = built(code, MEETING(), DECISIONS);
     withoutAgendaTdoc(r);
-    const first = r.update();
+    const first = updateWithVerifiedPage(r);
     const anchor = JSON.parse(r.docProps.getProperty('TDOC_LIST_ANCHOR') || 'null');
     const out = [['the first update without an agenda TDoc records the anchor from the report', [first.success, anchor && anchor.tdoc], [true, id(1)]]];
     portalUnavailable(r);
@@ -244,7 +244,7 @@ const SCENARIOS = [
   ['6a. an MBS-style report without AGENDA_TDOC, a wrong list that overlaps it without the anchor', (code) => {
     const r = built(code, MEETING(), DECISIONS);
     withoutAgendaTdoc(r);
-    r.update();
+    updateWithVerifiedPage(r);
     // Another meeting's list: 02 and 05 of the report (not 01, the anchor), and 41, 42.
     r.tdocs = [t(2, '4.3', 'withdrawn'), t(5, '4.4', 'agreed'), t(41, '4.3'), t(42, '4.7')];
     const doc = snapshot(r.body);
@@ -455,7 +455,7 @@ console.log('L. what changed in Code.js: against T-2026.10.17, only the summary\
   check('every change is in Code.js exactly once', view.problems, []);
   const functionNames = (src) => (src.match(/^function\s+[A-Za-z0-9_$]+\s*\(/gm) || []).map((m) => m.replace(/^function\s+|\s*\($/g, ''));
   const functionSource = (src, name) => { const start = src.indexOf('\nfunction ' + name + '('); return start === -1 ? null : src.slice(start + 1, src.indexOf('\n}\n', start) + 2); };
-  check('Code.js is version 2.32.2 (2.32.2 the AHG revisions folder as T-2026.10.39; 2.32.1 the RTC ad-hoc series S4aR as T-2026.10.38; 2.32.0 issue #36, linked meetings for ad-hoc reports, on T-2026.10.36; 2.31.0 issue #34, the configurable discussion subject, on T-2026.10.35; 2.30.0 issue #28 phase C, a candidate; 2.29.0 issue #28 phase B, a candidate; 2.28.0 issue #28 phase A, a candidate; 2.27.2 a TDoc handed to the plenary as T-2026.10.34; 2.27.1 the Close Report validation as T-2026.10.33; 2.27.0 the Undisposed Documents and the local document availability as T-2026.10.32; 2.26.15 the concurrent-edit hotfix as T-2026.10.31; 2.26.14 released Goes to Plenary as T-2026.10.30; 2.26.13 the Revisions-cell cleanup and the overnight pause as T-2026.10.29; 2.26.12 the local listing agent as T-2026.10.28; 2.26.11 all before it as T-2026.10.27; 2.26.2 released this change, T-2026.10.18; 2.26.3 the Portal-page fallback of Close Report; 2.26.4 the agenda Word conversion; 2.26.5 the agenda readers; 2.26.6 the TDoc-list download fallback, 2.26.7 the large-build checkpoints; the ledgers take the headers out)', (FULL.match(/^ \* Version: (\d+\.\d+\.\d+)/m) || [])[1], '2.32.2');
+  check('Code.js is version 2.33.0 (2.33.0 the resilient TDoc list, a candidate; 2.32.2 the AHG revisions folder as T-2026.10.39; 2.32.1 the RTC ad-hoc series S4aR as T-2026.10.38; 2.32.0 issue #36, linked meetings for ad-hoc reports, on T-2026.10.36; 2.31.0 issue #34, the configurable discussion subject, on T-2026.10.35; 2.30.0 issue #28 phase C, a candidate; 2.29.0 issue #28 phase B, a candidate; 2.28.0 issue #28 phase A, a candidate; 2.27.2 a TDoc handed to the plenary as T-2026.10.34; 2.27.1 the Close Report validation as T-2026.10.33; 2.27.0 the Undisposed Documents and the local document availability as T-2026.10.32; 2.26.15 the concurrent-edit hotfix as T-2026.10.31; 2.26.14 released Goes to Plenary as T-2026.10.30; 2.26.13 the Revisions-cell cleanup and the overnight pause as T-2026.10.29; 2.26.12 the local listing agent as T-2026.10.28; 2.26.11 all before it as T-2026.10.27; 2.26.2 released this change, T-2026.10.18; 2.26.3 the Portal-page fallback of Close Report; 2.26.4 the agenda Word conversion; 2.26.5 the agenda readers; 2.26.6 the TDoc-list download fallback, 2.26.7 the large-build checkpoints; the ledgers take the headers out)', (FULL.match(/^ \* Version: (\d+\.\d+\.\d+)/m) || [])[1], '2.33.0');
   if (released === null) {
     console.log('  note: ' + RELEASED_TAG + ' is not available in this checkout; the comparison with it is skipped.');
   } else {

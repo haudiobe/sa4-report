@@ -21,6 +21,7 @@
  */
 
 const { loadCode } = require('./helpers/load-code.js');
+const { withUnverifiedTdocList } = require('./helpers/template-report.js'); // T-2026.10.40: see the helper
 const { makeFakeDocumentBody } = require('./helpers/fake-document.js');
 const FX = require('./fixtures/teams-attendance-synthetic.js');
 
@@ -117,7 +118,7 @@ function report() {
   r.same = (elements, which) => { const now = r.container(which); return !!now && now.length === elements.length && now.every((e, i) => e === elements[i]); };
   /** The TDoc tables (two columns, first cell "TDoc") that lie inside a generated container. */
   r.tdocTablesInside = () => [OPENING, ATTENDANCE].map((which) => (r.container(which) || []).filter((e) => e.getType() === 'TABLE' && e.getRow(0).getCell(0).getText() === 'TDoc').length);
-  return r;
+  return withUnverifiedTdocList(r);
 }
 
 // ================================================================ 1. the order of the parts

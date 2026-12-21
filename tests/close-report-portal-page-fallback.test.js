@@ -17,7 +17,8 @@
  *   C.  the conditions: Excel valid -> Excel, no page; Excel refused -> page; Excel unavailable -> page; both wrong -> not
  *       ready, zero mutation; a page with a plausible count but no agenda TDoc -> refused
  *   D.  MBS (no agenda TDoc): the anchor and the report bootstrap decide the page as they decide a list; nothing stored
- *   E.  not for the update, not for the summary: Update Report Now refuses the wrong list and never fetches the page;
+ *   E.  not for the update, not for the summary: Update Report Now refuses the wrong list and never fetches the page
+ *       (2.33.0: with TDOC_LIST_SOURCE_MODE=excel, as every report here; the verified source is tests/resilient-tdoc-list.test.js);
  *       Update Disposition Summary fetches nothing
  *   L.  what changed in Code.js: against T-2026.10.18, one section and three functions of Close Report
  *
@@ -28,7 +29,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
-const { templateReport } = require('./helpers/template-report.js');
+const { updateWithVerifiedPage, templateReport } = require('./helpers/template-report.js');
 const { codeWithoutAgendaWordConversion, codeWithoutCloseReportPageFallback, PAGE_FALLBACK_SECTION_START, PAGE_FALLBACK_SECTION_END, PAGE_FALLBACK_SECTION_FUNCTIONS, PAGE_FALLBACK_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
@@ -72,6 +73,9 @@ function withDialogs(r) {
 /** A built template report (ad-hoc, agenda TDoc S4aA260090) with status dropdowns. */
 function built(tdocs, decisions, options) {
   const r = withDialogs(templateReport(Object.assign({ tdocs: tdocs, tableSeparators: true, endParagraph: true }, options || {})));
+  // 2.33.0: these reports keep the Excel-only TDoc list source (TDOC_LIST_SOURCE_MODE=excel), whose Close Report fallback
+  // this file covers; the verified source (the page first, for updates and builds as well) is tests/resilient-tdoc-list.test.js.
+  r.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel');
   const b = r.build();
   if (!b.ok) throw new Error('build failed: ' + (b.error || b.message));
   const u = r.update();
@@ -198,6 +202,9 @@ console.log('B. the real case: the wrong export, the real page, a report of the 
   const list = parsed.rows.map((r) => ({ id: r.tdoc, agenda: r.agendaItem, status: r.status, uploaded: r.uploaded, revisedTo: r.revisedTo || '', type: r.type }));
   const r = withDialogs(templateReport({ tdocs: list, tableSeparators: true, endParagraph: true, agenda: items,
     props: { MEETING_ID: '86178', MEETING_NAME: 'SA4-e (AH) on FS_6G_MED', REPORT_SUFFIX: '6G Media', AGENDA_TDOC: 'S4aP260098', TDOC_LIST_URL: 'https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=86178' } }));
+  // 2.33.0: the Excel-only source, as in built() above (the verified source updates this report from the page:
+  // tests/resilient-tdoc-list.test.js).
+  r.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel');
   const b = r.build();
   if (!b.ok) throw new Error('build failed: ' + (b.error || b.message));
   const u = r.update();
@@ -327,7 +334,10 @@ console.log('D. MBS, no agenda TDoc: the anchor and the report bootstrap decide 
   // D1. The anchor recorded by the first update; a wrong export without its row refused; the page with it accepted via the anchor.
   const r = built(CLEAN(), CLEAN_DECISIONS);
   withoutAgendaTdoc(r);
-  check('the first update without an agenda TDoc records the anchor', [r.update().success, (anchorOf(r) || {}).tdoc], [true, id(1)]);
+  // Owner decision 2026-12-21: only a list verified against its page records an anchor; so this one update is not in the 'excel' mode.
+  r.docProps.deleteProperty('TDOC_LIST_SOURCE_MODE');
+  check('the first update without an agenda TDoc records the anchor', [updateWithVerifiedPage(r).success, (anchorOf(r) || {}).tdoc], [true, id(1)]);
+  r.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel');
   const store = props(r);
   r.tdocs = [t(2, '4.3', 'withdrawn'), t(41, '4.3')];
   servePage(r, pageOfList(CLEAN(), null));
@@ -377,8 +387,9 @@ console.log('E. not for the update, not for the summary');
     [(src.match(/readPortalTdocListPageScope_\(/g) || []).length, /readPortalTdocListPageScope_\(cfg, excelProblem\)/.test(fn('readMeetingTdocScope_')), (src.match(/readMeetingTdocScope_\(\);/g) || []).length, /= readMeetingTdocScope_\(\);/.test(fn('closeReportCore_'))],
     [2, true, 1, true]);
   check('PORTAL_TDOC_LIST_PAGE_URL_ is fetched in one place, and the update, the build and the legacy import name neither it nor the parser',
+    // 2.33.0: a third place, readTdocListPage_() of the resilient TDoc list (verified mode; tests/resilient-tdoc-list.test.js).
     [(src.match(/PORTAL_TDOC_LIST_PAGE_URL_/g) || []).length, ['continuousUpdateCore_', 'downloadAndGroupTdocs_', 'downloadAndProcessFromWeb', 'buildSkeletonWithTdocTables', 'updateDispositionSummary', 'writeDispositionSummary_', 'syncDispositionSummaryOnUpdate_']
-      .filter((name) => /PORTAL_TDOC_LIST_PAGE|parsePortalTdocListPage_|readPortalTdocListPageScope_|TdocList\.aspx/.test(fn(name)))], [2, []]);
+      .filter((name) => /PORTAL_TDOC_LIST_PAGE|parsePortalTdocListPage_|readPortalTdocListPageScope_|TdocList\.aspx/.test(fn(name)))], [3, []]);
 }
 
 // ====================================================================== L

@@ -47,7 +47,8 @@ A record holds:
      they do when a download fails.
 2. **Nothing inferred** from a year or a TDoc prefix. The section has no year or prefix in its code; a test checks
    this.
-3. **Agenda.** The report has one agenda: PARSED_AGENDA plus the items of the primary list (as before). A linked
+3. **Agenda.** The report has one agenda: PARSED_AGENDA plus the items of the primary list (as before),
+   and, since 2.33.0, the agenda headings the document has (docs/RESILIENT_TDOC_LIST.md § Agenda items). A linked
    TDoc is placed under its list's agenda item only if the report has that item, or under the item its `agendaMap`
    names. An item with neither is **skipped and noted** (log and provenance `skipped`). No heading is ever created
    or reordered from a linked list.
@@ -307,3 +308,10 @@ Nothing in production. No existing report is migrated.
    upgraded**: linked meetings are for new reports, or for an existing AHG report only through a separate, explicit
    per-report upgrade decision.
 6. Rollback: the deploy script's `--rollback --from master-<stamp>`, or the named version.
+
+## Resilient TDoc list (2.33.0, candidate)
+
+Since 2026-12-17 the Portal's Excel export has served one meeting's workbook for another with the same title
+(87018 and 87019). In an ad-hoc report, 2.33.0 reads the meeting's own TDoc list page first and uses the export only
+where it agrees. Each linked meeting is read the same way, by its own meeting ID; its identity check is unchanged. See
+docs/RESILIENT_TDOC_LIST.md.

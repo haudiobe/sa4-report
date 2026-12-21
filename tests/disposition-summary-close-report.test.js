@@ -40,7 +40,7 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
 const { makeFakeDocumentBody } = require('./helpers/fake-document.js');
-const { templateReport, zip } = require('./helpers/template-report.js');
+const { templateReport, withUnverifiedTdocList, zip } = require('./helpers/template-report.js');
 const { codeWithoutListIdentity, codeWithoutDispositionSummary, creatorWithoutDispositionSummary, creatorWithoutMeetingTimeZones, DISPOSITION_SECTION_START, DISPOSITION_SECTION_END, DISPOSITION_SECTION_FUNCTIONS, DISPOSITION_CHANGED_FUNCTIONS,
   DISPOSITION_CREATOR_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
@@ -123,7 +123,7 @@ function withDialogs(r) {
   r.s.HtmlService = { createHtmlOutput: (html) => { const o = { setWidth: () => o, setHeight: () => o, getContent: () => html }; return o; } };
   r.ui.dialogs = [];
   r.ui.showModalDialog = (output, title) => { r.ui.dialogs.push([title, output.getContent()]); r.ui.alerts.push([title, r.logs[r.logs.length - 1], 'dialog', output.getContent()]); };
-  return r;
+  return withUnverifiedTdocList(r); // T-2026.10.40: the fake serves no Portal page (see the helper)
 }
 
 /** A built template report with status dropdowns; `decisions` { n: option } are picked in the dropdowns by hand. */
@@ -464,8 +464,9 @@ console.log('E. revised in the report: not reserved, reserved but not uploaded, 
   const before = [shownAll(multi), JSON.stringify(multi.tdocs), multi.api.count('batchUpdate')];
   const fetchesBefore = multi.fetches.length;
   closeReport(multi);
-  check('Close Report changes no status, nothing in the TDoc list, writes nothing through the API; it only downloads the list',
-    [shownAll(multi), JSON.stringify(multi.tdocs), multi.api.count('batchUpdate'), multi.fetches.slice(fetchesBefore).map((f) => /GenerateDocumentList/.test(f))], before.concat([[true]]));
+  // 2.33.0 (resilient TDoc list): an ad-hoc report reads the meeting's TDoc list page first, then its Excel export.
+  check('Close Report changes no status, nothing in the TDoc list, writes nothing through the API; it only downloads the list (its page, then its Excel export)',
+    [shownAll(multi), JSON.stringify(multi.tdocs), multi.api.count('batchUpdate'), multi.fetches.slice(fetchesBefore).map((f) => (/TdocList\.aspx/.test(f) ? 'page' : /GenerateDocumentList/.test(f) ? 'list' : f))], before.concat([['page', 'list']]));
 
   // Pure: the same rules on rows of the list.
   const { sandbox: s } = loadCode();

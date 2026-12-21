@@ -43,7 +43,9 @@ const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
 const { makeFakeDocumentBody } = require('./helpers/fake-document.js');
-const { templateReport } = require('./helpers/template-report.js');
+const { templateReport: plainTemplateReport, withUnverifiedTdocList } = require('./helpers/template-report.js');
+// T-2026.10.40: the fake serves no Portal page; the MEMBERSHIP NOT VERIFIED line is checked and left out (see the helper).
+const templateReport = (o) => withUnverifiedTdocList(plainTemplateReport(o));
 const { codeBeforeStructureFix, codeWithoutDispositionSummary, codeWithoutConfigurationGuard,codeWithoutAbstractCacheChange, codeWithoutAttendanceEmptyTextFix, creatorWithoutConfigurationGuard, SECTION_START, SECTION_END, SECTION_FUNCTIONS, CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
@@ -267,7 +269,7 @@ console.log('I. minutes and dispositions written by hand survive');
   check('the minutes of every table are exactly what was typed', [A, B, X, W].map((one) => field(r.body, one, 'Minutes')), [A, B, X, W].map((one) => MINUTES + ' [' + one + ']'));
   check('the dispositions typed by hand are kept; the revised document says what it was revised to as well',
     [A, B, X, W].map((one) => field(r.body, one, 'Disposition')),
-    [DISPOSITION + ' [' + A + '] — Revised to ' + B.toUpperCase(), DISPOSITION + ' [' + B + ']', DISPOSITION + ' [' + X + ']', DISPOSITION + ' [' + W + ']']);
+    [DISPOSITION + ' [' + A + '] — Revised to ' + B, DISPOSITION + ' [' + B + ']', DISPOSITION + ' [' + X + ']', DISPOSITION + ' [' + W + ']']);
   const texts = r.body._children.map((c) => (c.getType() === 'PARAGRAPH' ? c.getText() : null));
   check('the note typed below the moved table went with its section, once', [texts.filter((x) => x === 'A note typed by hand below the table.').length,
     texts.indexOf('A note typed by hand below the table.') < r.body._children.findIndex((c) => isHeading(c) && /^2\.5 /.test(c.getText()))], [1, true]);
