@@ -1257,6 +1257,25 @@ console.log('Q. Linked Meetings: the agenda items of a copied and of an existing
   const text = g.exec(() => g.s.diagnoseLinkedMeetingAgenda());
   check('diagnoseLinkedMeetingAgenda(): says that no agenda is stored and which headings count; writes nothing',
     [/PARSED_AGENDA\): NONE/.test(text), /"2\.4 /.test(text) && /"2\.6 /.test(text) && /"2\.7 /.test(text), /offered by Linked Meetings…: .*2\.4.*2\.6.*2\.7/.test(text), snapshot(g.body) === was, JSON.stringify(g.docProps._store) === props], [true, true, true, true, true]);
+
+  // Read-only means that nothing is even asked to be written (2026-12-21: a check on the copy said the properties had changed; it compared
+  // their order). Every write call is counted, also one that writes what is there already.
+  const spied = (r, fn) => {
+    const calls = []; const stores = [['document', r.docProps], ['script', r.s.PropertiesService.getScriptProperties()]]; const undo = [];
+    stores.forEach(([name, st]) => ['setProperty', 'setProperties', 'deleteProperty', 'deleteAllProperties'].forEach((m) => { const f = st[m]; if (typeof f !== 'function') return; st[m] = function (k) { calls.push(name + ' ' + m + ' ' + (typeof k === 'string' ? k : '')); return f.apply(st, arguments); }; undo.push(() => { st[m] = f; }); }));
+    try { r.exec(fn); } finally { undo.forEach((u) => u()); }
+    return calls;
+  };
+  [['a copied report', () => make(true)], ['an existing report', () => make(false)], ['a report with 87019 linked', () => { const r = make(false); accept(r, preview(r)); r.update(); return r; }],
+    ['a report without an accepted list (no anchor)', () => { const r = make(true); r.docProps.deleteProperty('TDOC_LIST_ANCHOR'); return r; }]].forEach(([name, of]) => {
+    const r = of(); const text = snapshot(r.body); const linked = !!r.docProps.getProperty('LINKED_MEETINGS');
+    if (linked) r.s.resolveMeetingById_ = () => ({ meeting: { type: 'adhoc', name: 'synthetic', startDate: '2027-02-11 15:30:00', endDate: '2027-02-11 19:30:00' }, documents: {}, sources: { ftpBase: MBS_DOCS } });
+    const id = linked ? '86172' : '87019'; r.portal.pages['86172'] = PAGE['86172']; r.portal.books['86172'] = BOOK['86172'];
+    let p = null;
+    const calls = spied(r, () => { p = r.s.previewLinkedMeeting(id); r.s.linkedMeetingsData(); r.s.diagnoseLinkedMeetingAgenda(); r.s.diagnoseTdocListSources(); if (linked) r.s.checkLinkedMeetings(); });
+    check(name + ': the preview, the dialog, the check of the lists and the diagnostics ask for no property write at all', [p.ok, calls, snapshot(r.body) === text], [true, [], true]);
+  });
+  const w = make(true); check('(the count sees the writes there are: linking and an update)', spied(w, () => { accept(w, preview(w)); }).some((c) => /LINKED_MEETINGS/.test(c)), true);
 }
 
 // ---------------------------------------------------------------- J
