@@ -1257,12 +1257,42 @@ function updateReportNow() {
   } finally {
     lock.releaseLock();
   }
-  const problem = describeUpdateReportNowFailure_(result);
+  // Resilient TDoc list (2026-12-21): a completed update whose TDoc lists were not all from the Excel export is no error: a notice says so.
+  const notice = describeUpdateReportNowNotice_(result);
+  let problem = describeUpdateReportNowFailure_(result);
   if (problem) {
+    if (notice) problem += '\n\n' + notice;
     Logger.log('Update Report Now failed: ' + problem);
     throw new Error(problem);
   }
+  if (notice) showUpdateReportNowNotice_(notice);
   return result;
+}
+
+/**
+ * Pure (resilient TDoc list, owner decision D3): what an update that ran says of its TDoc lists -- MEMBERSHIP NOT
+ * VERIFIED, METADATA INCOMPLETE, or where they were taken from; '' when there is nothing to say. Not a failure.
+ */
+function describeUpdateReportNowNotice_(result) {
+  return result && result.success === true ? (result.tdocListSources || []).join('\n\n') : '';
+}
+
+/**
+ * Shows that notice after a completed update: a window that does not wait for an answer (a ui.alert() after the document
+ * was changed once hung and failed a completed build, 2.17.3). When it cannot be shown the update has still succeeded:
+ * the notice is in the log, and in Report Status Summary until an update without it. Never throws.
+ */
+function showUpdateReportNowNotice_(notice) {
+  Logger.log('Update Report Now completed, with a notice: ' + notice);
+  try {
+    const text = String(notice).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = HtmlService.createHtmlOutput('<div style="font-family:Arial,sans-serif;font-size:13px;line-height:1.45"><p><b>The report was updated.</b></p>' +
+      '<p style="white-space:pre-wrap">' + text + '</p><p style="color:#5f6368">Report Status Summary shows this until it no longer applies.</p>' +
+      '<button onclick="google.script.host.close()">Close</button></div>').setWidth(520).setHeight(320);
+    DocumentApp.getUi().showModelessDialog(html, 'Update completed: note on the TDoc list');
+  } catch (e) {
+    Logger.log('The notice could not be shown (' + e.message + '); see Report Status Summary.');
+  }
 }
 
 /** The error text for a result of continuousUpdateCore_(), or '' when the update completed (pure). */
@@ -1296,14 +1326,11 @@ function describeUpdateReportNowFailure_(result) {
     if (result && result.uploadedAgendaMarkMissing) {
       text += (text ? '\n\n' : '') + 'The document mark of the uploaded agenda (it stops background updates by the CENTRAL add-on) could not be set. Run Update Report Now again.';
     }
-    // Resilient TDoc list (2026-12-20): a TDoc list taken from the Portal's page, not from the Excel export alone.
-    ((result && result.tdocListSources) || []).forEach(function (line) { text += (text ? '\n\n' : '') + line; });
     return text;
   }
   // Added to every message of an update that ran; on its own it says the update is not complete.
   const linkedOutcome = describeLinkedMeetingsOutcome_();
-  // Resilient TDoc list (2026-12-20): a heading in capitals (MEMBERSHIP NOT VERIFIED, METADATA INCOMPLETE) is kept as it is.
-  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + (/^[A-Z]{2}/.test(linkedOutcome) ? linkedOutcome : linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1)) : '') : '';
+  const linkedNote = linkedOutcome ? (result && result.success === true ? 'The report was updated, but ' + linkedOutcome.charAt(0).toLowerCase() + linkedOutcome.slice(1) : '') : '';
   const linkedTail = linkedOutcome && result && result.success === true ? '\n\nLinked meetings: ' + linkedOutcome : '';
   // After T-2026.10.12: refused before the report was touched (no saved meeting, or an ad-hoc meeting that is not ready).
   if (result && result.success !== true && result.notUpdated) return 'The report was not updated: ' + (result.error || 'it is not ready to be updated.');

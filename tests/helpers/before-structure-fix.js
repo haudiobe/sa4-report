@@ -969,7 +969,7 @@ const RESILIENT_LIST_SECTION_FUNCTIONS = ['tdocListSourceMode_', 'resetTdocListS
   'writeTdocListSnapshot_', 'commitTdocListSources_', 'tdocListSnapshotRoom_', 'tdocListSnapshotValues_', 'tdocListSourceStatusText_', 'compactTdocListRead_', 'tdocListReadClass_', 'describeTdocListRead_', 'tdocListSourceRunWarnings_', 'tdocListSourceStatusLines_',
   'tdocListRunSourceLabel_', 'readVerifiedTdocList_', 'recordAddonRunFailure_', 'addonRunWarnings_', 'addonRunProblemLines_', 'addonOtherProblemLines_', 'addonRunStatusLines_', 'stageTdocListSnapshot_', 'tdocSessionEvidenceUnknown_', 'diagnoseTdocListSources', 'previewTdocMetadataBackfill', 'tdocMetadataBackfillCandidates_', 'verifiedTdocListValues_'];
 const RESILIENT_LIST_CHANGED_FUNCTIONS = ['downloadAndProcessFromWeb', 'continuousUpdateForDocument_', 'runAddonScheduler_', 'showAddonSchedulerStatusForAddon', 'registerReportDocument_', 'downloadAndGroupLinkedTdocs_', 'downloadAndGroupTdocs_', 'refreshRegistrationSessionColumn_', 'continuousUpdateCore_', 'buildSkeletonWithTdocTables', 'analyzeReportStatus', 'readMeetingTdocScope_', 'readTdocListWorkbook_'];
-const RESILIENT_LIST_CREATOR_CHANGED_FUNCTIONS = ['describeUpdateReportNowFailure_'];
+const RESILIENT_LIST_CREATOR_CHANGED_FUNCTIONS = ['updateReportNow', 'describeUpdateReportNowNotice_', 'showUpdateReportNowNotice_'];
 const RESILIENT_LIST_LEDGER = require('./resilient-list-ledger.json');
 
 /** True when `code` (Code.js) has the resilient TDoc list. */

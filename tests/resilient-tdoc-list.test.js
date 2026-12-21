@@ -19,6 +19,7 @@
  *   I.  pure rules
  *   L., M.  owner decisions D1-D6 and their review; N.  owner decisions of 2026-12-21, the Portal defect and the MCC rename
  *   O.  the real responses of 2026-12-21, after the rename (tests/fixtures/portal-lists-20261221)
+ *   P.  what the first validation on the disposable copy reported (2026-12-21)
  *   J.  what changed in Code.js and ReportCreator.js (ledger)
  *
  * Run: node tests/resilient-tdoc-list.test.js
@@ -64,6 +65,8 @@ const MBS_AGENDA_CSV = (() => {
 const CREATOR = fs.readFileSync(path.join(__dirname, '..', 'template', 'ReportCreator.js'), 'utf8').replace(/\r/g, '');
 const BEFORE = codeWithoutResilientList(CODE);
 /** describeUpdateReportNowFailure_() of ReportCreator.js: the text Update Report Now shows. */
+/** describeUpdateReportNowNotice_() of ReportCreator.js: the notice after a completed update (owner decision D3; not an error). */
+const notice = (() => { const at = CREATOR.indexOf('function describeUpdateReportNowNotice_('); const end = CREATOR.indexOf('\n}\n', at) + 2; return new Function(CREATOR.slice(at, end) + '\nreturn describeUpdateReportNowNotice_;')(); })();
 const describe = (() => { const at = CREATOR.indexOf('function describeUpdateReportNowFailure_('); const end = CREATOR.indexOf('\n}\n', at) + 2; return new Function(CREATOR.slice(at, end) + '\nreturn describeUpdateReportNowFailure_;')(); })();
 const LIST_URL = (m) => 'https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=' + m;
 const MBS_DOCS = 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/Docs/';
@@ -192,7 +195,7 @@ console.log('B. 87018: the Portal serves 87019\'s workbook');
   check('no snapshot of 87018 (nothing validated); the status is kept for Report Status Summary', [keys(r, /^TDOC_LIST_SNAPSHOT_/), !!r.docProps.getProperty('TDOC_LIST_SOURCE_STATUS')], [[], true]);
   check('Report Status Summary shows it', r.exec(() => r.s.tdocListSourceStatusLines_(null)).join('').indexOf('NOT used') !== -1, true);
   check('Update Report Now: "The report was updated, but METADATA INCOMPLETE -- ..." (D3: membership verified, metadata incomplete)',
-    /^The report was updated, but METADATA INCOMPLETE -- The TDocs of meeting 87018 were taken from the Portal's TDoc list page \(31 TDocs; membership verified\)/.test(describe(u)), true);
+    /^METADATA INCOMPLETE -- The TDocs of meeting 87018 were taken from the Portal's TDoc list page \(31 TDocs; membership verified\)/.test(notice(u)) && describe(u) === '', true);
   const doc = snapshot(r.body);
   const again = r.update();
   check('a second update changes nothing (idempotent)', [again.success, snapshot(r.body) === doc], [true, true]);
@@ -256,7 +259,7 @@ const linkedReport = (code) => {
   const badText = (bad.tdocListSources || []).join('\n');
   check('a wrong linked page: not 87019\'s page; its export (agreed before) is used unverified, said so; the document unchanged',
     [bad.success, /^MEMBERSHIP NOT VERIFIED -- the TDocs of meeting 87019 \(L1\) were taken from the Excel export alone: .*the page shows meeting 87018, not 87019/.test(badText),
-      /^The report was updated, but MEMBERSHIP NOT VERIFIED/.test(describe(bad)), snapshot(r.body) === docNow, r.order().length],
+      /^MEMBERSHIP NOT VERIFIED/.test(notice(bad)) && describe(bad) === '', snapshot(r.body) === docNow, r.order().length],
     [true, true, true, true, 36]);
   check('... Report Status Summary: the heading TDOC LIST MEMBERSHIP NOT VERIFIED, apart from METADATA INCOMPLETE',
     (() => { const l = r.exec(() => r.s.tdocListSourceStatusLines_(null)).join('\n'); return [/⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED/.test(l), /⚠️ TDOC LIST METADATA INCOMPLETE/.test(l), l.indexOf('MEMBERSHIP NOT VERIFIED') < l.indexOf('METADATA INCOMPLETE')]; })(), [true, true, true]);
@@ -637,7 +640,7 @@ console.log('L. Owner decisions D1-D6 and the additional validation');
     z.portal.pages['86172'] = 503;
     const uz = z.update();
     check('D2: page down, the export agreed the last time: used, MEMBERSHIP NOT VERIFIED (not METADATA INCOMPLETE), document unchanged',
-      [uz.success, /^MEMBERSHIP NOT VERIFIED -- /.test((uz.tdocListSources || [])[0] || ''), /METADATA INCOMPLETE/.test((uz.tdocListSources || []).join('')), /^The report was updated, but MEMBERSHIP NOT VERIFIED/.test(describe(uz)), snapshot(z.body) === docZ],
+      [uz.success, /^MEMBERSHIP NOT VERIFIED -- /.test((uz.tdocListSources || [])[0] || ''), /METADATA INCOMPLETE/.test((uz.tdocListSources || []).join('')), /^MEMBERSHIP NOT VERIFIED/.test(notice(uz)) && describe(uz) === '', snapshot(z.body) === docZ],
       [true, true, false, true, true]);
     check('... Report Status Summary: ⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED; the snapshot is not rewritten from an unverified read',
       [/⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED/.test(statusOf(z)), /⚠️ TDOC LIST METADATA INCOMPLETE/.test(statusOf(z)), historyOf(z, '86172').verdict], [true, false, 'exact']);
@@ -1093,6 +1096,98 @@ console.log('O. Real responses after the MCC rename of 2026-12-21');
 }
 
 // ---------------------------------------------------------------- J
+// P. The first validation on the disposable MBS copy (2026-12-21): what it reported, reproduced on T-2026.10.39 and on this code.
+console.log('P. The primary validation of 2026-12-21: e-mail cells, a reallocation not applied, the notice');
+{
+  // The messages of the MBS list about these TDocs, by their real dates (UTC); the authors are synthetic.
+  const MAIL = [['127', '2026-12-15T23:31:06Z A|2026-12-16T18:01:44Z B|2026-12-17T07:41:53Z C|2026-12-17T08:59:59Z B|2026-12-17T09:36:18Z D|2026-12-17T09:42:32Z D|2026-12-17T13:37:48Z B'],
+    ['128', '2026-12-15T23:31:14Z A|2026-12-17T09:11:57Z C|2026-12-17T12:15:42Z B|2026-12-18T19:59:37Z B'], ['130', '2026-12-15T23:31:18Z A|2026-12-16T18:01:59Z B'],
+    ['131', '2026-12-15T23:31:22Z A|2026-12-17T10:57:26Z C|2026-12-17T13:33:18Z B|2026-12-18T14:35:20Z B'], ['134', '2026-12-15T23:31:25Z A'],
+    ['148', '2026-12-15T23:31:29Z A|2026-12-16T18:37:23Z B|2026-12-16T21:47:32Z E|2026-12-16T22:56:39Z A|2026-12-17T02:21:23Z E|2026-12-17T09:18:36Z B'], ['149', '2026-12-15T23:31:33Z A|2026-12-16T20:51:57Z B|2026-12-16T23:05:21Z A'],
+    ['150', '2026-12-15T23:31:36Z A|2026-12-16T20:59:18Z B|2026-12-16T23:09:53Z A'], ['151', '2026-12-15T23:31:39Z A'], ['152', '2026-12-15T23:31:44Z A|2026-12-17T14:25:27Z B'],
+    ['153', '2026-12-16T15:37:35Z A|2026-12-16T21:07:41Z B|2026-12-16T21:55:27Z A'], ['154', '2026-12-16T10:43:58Z B|2026-12-16T15:37:43Z A|2026-12-16T23:23:42Z A|2026-12-17T11:52:09Z F']];
+  const messages = [].concat(...MAIL.map(([n, list]) => list.split('|').map((x, i) => { const [date, who] = x.split(' '); return { title: 'Re: [S4aI260' + n + '] Discussion', author: 'Delegate ' + who, date: date, link: 'https://list.example/' + n + '-' + i, messageId: n + '-' + i, preview: '' }; })));
+  const all = MAIL.map((x) => 'S4aI260' + x[0]);
+  const REPORTED = ['S4aI260127', 'S4aI260128', 'S4aI260131', 'S4aI260148', 'S4aI260152', 'S4aI260154']; // what the validation named
+  const mailOf = (r) => { const out = {}; all.forEach((n) => { out[n] = cellOf(tableOf(r, n), 'E-mail Discussion') || ''; }); return out; };
+  const lines = (text) => text.split('\n').map((l) => l.trim()).filter(String);
+  const lostIn = (before, after) => all.filter((n) => lines(before[n]).some((l) => lines(after[n]).indexOf(l) === -1));
+  const exportOf = (s) => { const H = BOOK['87018'].header; return bookWith(BOOK['87018'], s.parsePortalTdocListPage_(PAGE['87018']).rows.map((p) => { const row = H.map(() => ''); const set = (k, v) => { row[H.indexOf(k)] = v; };
+    set('TDoc', p.tdoc); set('Title', p.title); set('Source', p.source); set('Type', p.type); set('For', p.forAction); set('Agenda item', p.agendaItem); set('Agenda item description', p.agendaTopic); set('TDoc Status', p.status); set('Is revision of', p.revisionOf); set('Revised to', p.revisedTo);
+    return { row: row, link: p.url || '' }; })); };
+  const R39 = 'T-2026.10.39, a right export'; const NOW = 'now, the wrong export';
+  const run = (code, wrong, start) => {
+    const r = report({ code: code, props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127'), EMAIL_START_DATE: start }, pages: { 87018: PAGE['87018'] }, books: { 87018: BOOK['87018'] } });
+    if (!wrong) r.portal.books['87018'] = exportOf(report({}).s);
+    r.s.collectHybridListservMessages_ = (cfg) => messages.filter((m) => new Date(m.date) >= new Date(cfg.EMAIL_START_DATE)).map((m) => Object.assign({}, m));
+    r.s.collectorUpdate_ = () => { r.s.checkRSSFeed_(r.s.getCollectorConfig_()); return { failures: [] }; };
+    r.build();
+    return r;
+  };
+  /** What a Drive copy does not carry: the stored messages. */
+  const asCopy = (r, start) => { Object.keys(r.docProps._store).filter((k) => /^DISCUSS_/.test(k)).forEach((k) => r.docProps.deleteProperty(k)); r.docProps.setProperty('EMAIL_START_DATE', start); };
+
+  [[R39, BEFORE.code, false], [NOW, undefined, true]].forEach(([name, code, wrong]) => {
+    const r = run(code, wrong, '2026-12-15');
+    const u0 = r.update(); const before = mailOf(r);
+    asCopy(r, '2026-12-17');
+    const u1 = r.update(); const cut = mailOf(r);
+    check(name + ': a copy whose e-mail start date is LATER (17 December) loses the older lines, in exactly the six cells reported; the six with older mail only are left alone',
+      [u0.success, u1.success, lostIn(before, cut), all.filter((n) => before[n] === cut[n]).length], [true, true, REPORTED, 6]);
+    check('... only lines of before the start date are lost, none of later',
+      REPORTED.every((n) => lines(before[n]).filter((l) => lines(cut[n]).indexOf(l) === -1).every((l) => / on 2026-12-1[56]/.test(l)) && lines(cut[n]).every((l) => / on 2026-12-1[78]/.test(l))), true);
+    r.docProps.setProperty('EMAIL_START_DATE', '2026-12-15');
+    const u2 = r.update();
+    check('... with the right start date the next update writes every cell as before, character by character', [u2.success, mailOf(r)], [true, before]);
+    // The other explanation of the same six names: cells that said "No e-mail discussion." and get their first message.
+    const p = run(code, wrong, '2026-12-17'); const collect = p.s.collectHybridListservMessages_;
+    p.s.collectHybridListservMessages_ = () => []; p.update(); const none = mailOf(p);
+    p.s.collectHybridListservMessages_ = collect; p.update();
+    check('... the same six names also when "No e-mail discussion." is replaced by the first messages: the validation must tell the two apart',
+      [all.every((n) => none[n] === 'No e-mail discussion.'), lostIn(none, mailOf(p))], [true, REPORTED]);
+  });
+
+  // S4aI260128 2.7 -> 2.6: in the Document Reallocations table, "Apply Document Reallocations" not run.
+  const sectionOf = (r, tdoc) => { let at = ''; let found = ''; r.body._children.forEach((c) => { if (c.getType() !== 'TABLE') { const m = /^(\d+(?:\.\d+)*)\s/.exec(c.getText()); if (m && c.getHeading() !== 'NORMAL') at = m[1]; } else if (c.getRow(0).getCell(0).getText() === 'TDoc' && c.getRow(0).getCell(1).getText().trim() === tdoc) found = at; }); return [found, cellOf(tableOf(r, tdoc), 'Agenda Item')]; };
+  [[R39, BEFORE.code, false], [NOW, undefined, true]].forEach(([name, code, wrong]) => {
+    const r = run(code, wrong, '2026-12-15');
+    r.exec(() => r.s.saveReallocation('S4aI260128', '2.7', '2.6', 'synthetic'));
+    const u = r.update(); const v = r.update(); const kept = sectionOf(r, 'S4aI260128');
+    r.exec(() => r.s.applyDocumentReallocations());
+    const applied = sectionOf(r, 'S4aI260128');
+    const w = r.update();
+    check(name + ': an update does not move a TDoc table that is there; Apply Document Reallocations does, and the next update keeps it',
+      [u.success, v.success, kept, applied, w.success, sectionOf(r, 'S4aI260128')], [true, true, ['2.7', '2.7'], ['2.6', '2.6'], true, ['2.6', '2.6']]);
+  });
+
+  // The notice: a completed update is not an error.
+  const part = (name) => { const at = CREATOR.indexOf('function ' + name + '('); return CREATOR.slice(at, CREATOR.indexOf('\n}\n', at) + 2); };
+  const press = (result, o) => {
+    const seen = { dialogs: [], logs: [], error: '', returned: null };
+    const env = { assertNotTemplateMaster_: () => {}, LockService: { getDocumentLock: () => ({ tryLock: () => true, releaseLock: () => { seen.released = true; } }) }, continuousUpdateCore_: () => result, Logger: { log: (l) => seen.logs.push(l) },
+      HtmlService: { createHtmlOutput: (h) => { const x = { html: h, setWidth: () => x, setHeight: () => x }; return x; } },
+      DocumentApp: { getUi: () => ({ showModelessDialog: (h, title) => { if (o && o.uiFails) throw new Error('synthetic UI failure'); seen.dialogs.push([title, h.html, !!seen.released]); } }) } };
+    const run1 = new Function(...Object.keys(env), ['updateReportNow', 'describeUpdateReportNowNotice_', 'showUpdateReportNowNotice_', 'describeUpdateReportNowFailure_'].map(part).join('\n') + '\nreturn updateReportNow;')(...Object.values(env));
+    try { seen.returned = run1(); } catch (e) { seen.error = e.message; }
+    return seen;
+  };
+  const real = run(undefined, true, '2026-12-15').update();
+  const a = press(real);
+  check('METADATA INCOMPLETE after a completed update: no error, a window "Update completed", after the lock is released',
+    [real.success, /^METADATA INCOMPLETE/.test(real.tdocListSources[0]), a.error, a.returned === real, a.dialogs.length, a.dialogs[0][0], /The report was updated\..*METADATA INCOMPLETE -- The TDocs of meeting 87018/.test(a.dialogs[0][1]), /error|failed/i.test(a.dialogs[0][1]), a.dialogs[0][2]],
+    [true, true, '', true, 1, 'Update completed: note on the TDoc list', true, false, true]);
+  const down = press({ success: true, error: null, tdocListSources: ['MEMBERSHIP NOT VERIFIED -- the TDocs <b>x</b>'] });
+  check('MEMBERSHIP NOT VERIFIED: the same, never silent; its text is escaped', [down.error, down.dialogs.length, /MEMBERSHIP NOT VERIFIED -- the TDocs &lt;b&gt;/.test(down.dialogs[0][1])], ['', 1, true]);
+  const noUi = press(real, { uiFails: true });
+  check('the window cannot be shown: the update has still succeeded, and the log says it', [noUi.error, noUi.returned === real, noUi.logs.some((l) => /METADATA INCOMPLETE/.test(l)), noUi.logs.some((l) => /could not be shown/.test(l))], ['', true, true, true]);
+  const failed = press({ success: false, error: 'synthetic', notUpdated: true });
+  const half = press({ success: true, error: null, collectorFailures: [{ step: 'e-mail discussions', error: 'RSS is down' }], tdocListSources: real.tdocListSources });
+  check('a refused update, and one with a failed part, are errors as before; the note on the list is added to the second',
+    [failed.error, failed.dialogs.length, /^The report update finished, but one part failed:/.test(half.error), /METADATA INCOMPLETE/.test(half.error), half.dialogs.length], ['The report was not updated: synthetic', 0, true, true, 0]);
+  const clean = press({ success: true, error: null });
+  check('nothing to say: the update simply ends', [clean.error, clean.dialogs.length], ['', 0]);
+}
+
 console.log('J. What changed (ledger)');
 {
   check('the take-out finds every change exactly once', BEFORE.problems, []);
@@ -1102,7 +1197,7 @@ console.log('J. What changed (ledger)');
   check('the new functions are those of the section', names(CODE).filter((n) => before.indexOf(n) === -1).sort(), RESILIENT_LIST_SECTION_FUNCTIONS.slice().sort());
   check('the changed functions', before.filter((n) => bodyOf(CODE, n) !== bodyOf(BEFORE.code, n)).sort(), RESILIENT_LIST_CHANGED_FUNCTIONS.slice().sort());
   const creator = creatorWithoutResilientList(CREATOR);
-  check('ReportCreator.js: one change, in describeUpdateReportNowFailure_', [creator.problems, names(CREATOR).filter((n) => bodyOf(CREATOR, n) !== bodyOf(creator.code, n))], [[], RESILIENT_LIST_CREATOR_CHANGED_FUNCTIONS]);
+  check('ReportCreator.js: one change, in updateReportNow (with its notice)', [creator.problems, names(CREATOR).filter((n) => bodyOf(CREATOR, n) !== bodyOf(creator.code, n)), names(creator.code).filter((n) => names(CREATOR).indexOf(n) === -1)], [[], RESILIENT_LIST_CREATOR_CHANGED_FUNCTIONS, []]);
   check('untouched: the identity guard, the page parser, the workbook download, the linked identity and merge',
     ['evaluateTdocListIdentity_', 'assertTdocListIdentity_', 'tdocListAnchorFor_', 'chooseTdocListAnchor_', 'parsePortalTdocListPage_', 'portalTdocListPageRows_', 'downloadTdocListXlsx_',
       'assertLinkedSourceIdentity_', 'evaluateLinkedSourceIdentity_', 'mergeLinkedTdocGroups_', 'linkedMeetingPreview_', 'readPortalTdocListPageScope_'].filter((n) => bodyOf(CODE, n) !== bodyOf(BEFORE.code, n)), []);

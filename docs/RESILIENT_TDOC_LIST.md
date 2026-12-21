@@ -221,12 +221,16 @@ Summary, which reads the report and not the Portal.
 
 ## What the user sees
 
-Three classes (D3), never mixed up:
+Three classes (D3), never mixed up. A completed update is **not an error**: *Update Report Now* opens the window "Update
+completed: note on the TDoc list", which begins "The report was updated." and then has the text of the table. It appears
+after the update has finished and waits for nothing; if it cannot be shown, the update has still succeeded, and the text
+is in the log and in Report Status Summary. (Until 2026-12-21 this candidate raised the text as an error; found in the
+first validation on the disposable copy.) Only a refused or incomplete update is an error.
 
 | Class | When | Update Report Now | Report Status Summary |
 |---|---|---|---|
-| membership not verified | `unverified`: the page could not be used | "The report was updated, but MEMBERSHIP NOT VERIFIED -- the TDocs of meeting … were taken from the Excel export alone: …" | ⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED (shown first) |
-| metadata incomplete | membership verified by the page; some contacts or times unknown | "… METADATA INCOMPLETE -- The TDocs of meeting … were taken from the Portal's TDoc list page (31 TDocs; membership verified). … Not available: 15 upload time(s), … (not invented; existing sessions and table contents kept)." | ⚠️ TDOC LIST METADATA INCOMPLETE |
+| membership not verified | `unverified`: the page could not be used | "MEMBERSHIP NOT VERIFIED -- the TDocs of meeting … were taken from the Excel export alone: …" | ⚠️ TDOC LIST MEMBERSHIP NOT VERIFIED (shown first) |
+| metadata incomplete | membership verified by the page; some contacts or times unknown | "METADATA INCOMPLETE -- The TDocs of meeting … were taken from the Portal's TDoc list page (31 TDocs; membership verified). … Not available: 15 upload time(s), … (not invented; existing sessions and table contents kept)." | ⚠️ TDOC LIST METADATA INCOMPLETE |
 | information | membership verified, metadata complete, but not `exact` (`conflict`, or metadata from the snapshot) | the paragraph without a heading | ℹ TDOC LIST SOURCE |
 
 - The warnings stay in Report Status Summary until an update in which the condition is gone (the status is removed
@@ -260,6 +264,16 @@ Further owner decisions, 2026-12-21:
 | The existing-report fallback rules approved | D2, unchanged |
 | CENTRAL's fail-safe accepted, failures visible in operational reporting | § CENTRAL: failed background updates |
 | Regression tests for the duplicate-name defect and for the recovery after MCC renames 87019 to "MBS SWG post 138/2" | test sections N and O |
+
+**First validation on the disposable copy (2026-12-21).** Test section P reproduces what it reported, on T-2026.10.39 and on
+this code, with the same result:
+
+- *E-mail discussion.* An update writes a cell again from the messages since the e-mail start date. A Drive copy has no
+  stored messages. If its start date is later than that of the original report (without a stored one: the meeting start
+  date), the older lines go; with the right start date the next update brings them back while the list's RSS still has them.
+  When configuring a copy, take the **e-mail start date and the time zone** from the original.
+- *Reallocations.* A row in Document Reallocations places new TDocs and those of a build. An update does not move a TDoc
+  table that is already in the report; *Apply Document Reallocations* does.
 
 **The MCC rename.** MCC confirmed that the duplicate name was unintentional and proposed the correction. Nothing here
 depends on it. Meetings are read, linked, checked and kept by meeting ID; a name is only shown. If the name changes
@@ -417,7 +431,7 @@ For each report:
 
 ## Tests
 
-- `tests/resilient-tdoc-list.test.js`, sections A–O:
+- `tests/resilient-tdoc-list.test.js`, sections A–P:
   - agreement (byte-identical to .39);
   - MBS 87018 and 87019 with the real fixtures (update, preview, link, 36 TDocs, reallocations, predecessors,
     idempotence);
@@ -449,6 +463,9 @@ For each report:
   - section O, the real responses of 2026-12-21 (`tests/fixtures/portal-lists-20261221`): 87019 renamed and exact with its
     new workbook (other date format, the same times); 87018 still foreign; the linked report unchanged by the rename;
     86178 and 84512, one title and one file; 87027 with an export older than the page.
+  - section P, the first validation on the disposable copy: the six e-mail cells and the reallocation reproduced on
+    T-2026.10.39 and on this code; the notice after a completed update (shown, not raised; escaped; the update succeeds
+    without it; a refused or incomplete update stays an error).
 - The fake Portals of the suites about other features serve no page, so `loadCode()` lets their builds take the export as
   before the 2026-12-21 rule, unless a suite asks for the rule (`requirePortalPage: true`, as this suite does).
 - Suites whose fakes serve no Portal page now see MEMBERSHIP NOT VERIFIED on every ad-hoc update (D2, D3).
