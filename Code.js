@@ -26,6 +26,11 @@
  *     main meeting stays on the workbook unless it is set to 'verified'.
  *   - The snapshot and TDOC_LIST_SOURCE_STATUS are kept only when an
  *     update or a build has succeeded, never in CENTRAL's shared store.
+ *   - A build of an ad-hoc report, and an anchor taken when a meeting is
+ *     linked, need that page: without it they are refused before anything
+ *     is changed. An unverified list never records an identity anchor.
+ *   - CENTRAL add-on: a failed background update is kept with the report's
+ *     registration and shown in Add-on Status and Report Status Summary.
  * 2.32.2 (2026-12-16)
  *   - AHG revisions folder (AHG REVISIONS FOLDER section): the drafts
  *     folder of an ad-hoc report is derived on the served host
@@ -1986,7 +1991,8 @@ function continuousUpdateForDocument_(documentId) {
     );
   }
 
-  const updated = updateRegisteredReportDocument_(documentId, { lastRunAt: new Date().toISOString() });
+  // Owner decision 2026-12-21: a success removes the kept failure; what it said of its TDoc lists is kept (RESILIENT TDOC LIST section).
+  const updated = updateRegisteredReportDocument_(documentId, { lastRunAt: new Date().toISOString(), lastFailure: null, lastWarnings: addonRunWarnings_(coreResult.tdocListSources) });
 
   return {
     documentId: documentId,
@@ -2107,6 +2113,8 @@ function runAddonScheduler_() {
         summary.failed++;
         summary.documents.push({ documentId: entry.documentId, outcome: 'failed', error: e.message });
         Logger.log('runAddonScheduler_(): ' + entry.documentId + ' failed: ' + e.message);
+        // Owner decision 2026-12-21: visible in Add-on Status and Report Status Summary too (RESILIENT TDOC LIST section).
+        recordAddonRunFailure_(entry.documentId, e.message);
       }
     });
 
@@ -2474,7 +2482,10 @@ function showAddonSchedulerStatusForAddon() {
     lines.push('Interval: every ' + registryEntry.intervalHours + ' hour(s)');
     lines.push('Last run: ' + (registryEntry.lastRunAt || 'never'));
     lines.push('Registered: ' + registryEntry.registeredAt);
+    // Owner decision 2026-12-21: failed or overdue background updates (RESILIENT TDOC LIST section).
+    addonRunProblemLines_(registryEntry, Date.now()).forEach(function (line) { lines.push(line); });
   }
+  addonOtherProblemLines_(documentId, Date.now()).forEach(function (line) { lines.push(line); });
   lines.push('');
   lines.push('Central scheduler trigger: ' + (triggerStatus.exists ? 'running (' + triggerStatus.count + ')' : 'not running'));
 
@@ -3242,6 +3253,14 @@ function registerReportDocument_(documentId, details) {
     lastRunAt: info.lastRunAt !== undefined ? info.lastRunAt : (existing ? existing.lastRunAt : null),
     intervalHours: info.intervalHours !== undefined ? info.intervalHours : (existing ? existing.intervalHours : 1)
   };
+  // Owner decision 2026-12-21: a failed background update, and the warnings of the last one, stay visible (RESILIENT TDOC LIST section).
+  ['lastFailure', 'lastWarnings'].forEach(function (k) {
+    const v = info[k] !== undefined ? info[k] : (existing ? existing[k] : null);
+    if (v) entry[k] = v;
+  });
+  // Switching the updates on starts anew: an old failure is not of this run, and overdue counts from here.
+  if (entry.enabled) entry.enabledAt = existing && existing.enabled ? (existing.enabledAt || existing.registeredAt) : new Date().toISOString();
+  if (entry.enabled && existing && !existing.enabled && info.lastFailure === undefined) { delete entry.lastFailure; delete entry.lastWarnings; }
 
   PropertiesService.getScriptProperties().setProperty(reportRegistryDocKey_(documentId), JSON.stringify(entry));
 
@@ -4767,6 +4786,8 @@ function downloadAndProcessFromWeb() {
     // After T-2026.10.16: the list of this meeting, or nothing.
     try {
       assertTdocListIdentity_(sheet.getDataRange().getValues(), cfg, undefined, 'read');
+      // Owner decision 2026-12-21: in an ad-hoc report only a list that agrees with the meeting's TDoc list page (RESILIENT TDOC LIST section).
+      assertLegacyTdocListVerified_(sheet.getDataRange().getValues(), cfg);
     } catch (e) {
       tempFile.setTrashed(true);
       throw e;
@@ -4783,6 +4804,8 @@ function downloadAndProcessFromWeb() {
     
   } catch (e) {
     Logger.log('Error downloading TDOC list: ' + e.message);
+    // Owner decision 2026-12-21: a refusal stops the caller too (Build Initial Report does not go on to say it succeeded).
+    if (e.tdocListUnverified) throw e;
     DocumentApp.getUi().alert('Error downloading TDOC list: ' + e.message);
   }
 }
@@ -10995,6 +11018,8 @@ function analyzeReportStatus() {
   lines.push('📊 REPORT STATUS ANALYSIS\n');
   lines.push('═══════════════════════════════════\n');
   // Issue #36: TDocs of linked meetings the last update could not place come first (ISSUE 36 section).
+  // Owner decision 2026-12-21: background updates that failed come first (RESILIENT TDOC LIST section).
+  addonRunStatusLines_().forEach(function (line) { lines.push(line); });
   linkedSkippedStatusLines_(null).forEach(function (line) { lines.push(line); });
   // Resilient TDoc list (2026-12-20): what the last update read from the TDoc list page instead of the Excel export (RESILIENT TDOC LIST section).
   tdocListSourceStatusLines_(null).forEach(function (line) { lines.push(line); });
@@ -13678,7 +13703,8 @@ function downloadAndGroupTdocs_(cfg, context, reallocationsSnapshot, use, linked
   if (!linkedSource) beginTdocListCall_();
   if (!linkedSource && hasLinkedMeetings_(context)) return downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use);
   // Resilient TDoc list (2026-12-20): the meeting's own TDoc list page decides which TDocs are its; the Excel export is used where it agrees (RESILIENT TDOC LIST section).
-  if (tdocListSourceMode_(context) === 'verified') return readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedSource);
+  // Owner decision 2026-12-21: a build of an ad-hoc report, and an anchor taken when a meeting is linked, always need the page.
+  if (tdocListSourceMode_(context) === 'verified' || tdocListReadEstablishes_(use, linkedSource, context)) return readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedSource);
   return readExcelOnlyTdocList_(cfg, context, reallocationsSnapshot, use, linkedSource);
 }
 
@@ -35797,7 +35823,8 @@ function downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use) 
     const sourceCfg = Object.assign({}, cfg, { TDOC_LIST_URL: record.tdocListUrl, MEETING_ID: String(record.meetingId), AGENDA_TDOC: String(record.agendaTdoc || '') });
     let groups = null;
     try {
-      groups = downloadAndGroupTdocs_(sourceCfg, context, reallocations, 'read', { record: record });
+      // Owner decision 2026-12-21: a build needs the TDoc list page of every linked meeting too (RESILIENT TDOC LIST section).
+      groups = downloadAndGroupTdocs_(sourceCfg, context, reallocations, 'read', { record: record, build: use === 'build' });
     } catch (e) {
       if (e.linkedMeetings) throw e;
       throw linkedMeetingsError_('the TDoc list of linked meeting ' + record.meetingId + ' (' + record.key + ') could not be read: ' + e.message + ' -- no list was used and nothing was changed');
@@ -36453,6 +36480,10 @@ function linkedMeetingsHtml_() {
 //        last agreed with the page), or lists exactly what another meeting
 //        of this read has (owner decision D2);
 //      - neither: the download error, as before.
+//      Owner decision 2026-12-21: a BUILD, and the linking of a meeting that
+//      is identified by an anchor taken now, need the page: without it they
+//      are refused before anything is changed (also in the 'excel' mode).
+//      An update whose list is not verified records no anchor.
 //      Never a TDoc the page does not list, when the page could be read.
 //   4. Every set of rows goes through the SAME grouping as before
 //      (groupTdocListRows_()): the identity guard (assertTdocListIdentity_ or,
@@ -36552,9 +36583,60 @@ function tdocListStateIsShared_(context) {
   try { return !!getRegisteredReportDocument_(context.documentId || getReportDocumentId_(context)); } catch (e) { return true; }
 }
 
+/** Whether the report is an ad-hoc meeting's (an unset or unknown meeting type is not). */
+function tdocListReportIsAdhoc_(context) {
+  try { return normalizeMeetingType_(getReportStateStore_(context).getProperty('MEETING_TYPE')) === 'adhoc'; } catch (e) { return false; }
+}
+
+/**
+ * Whether a read ESTABLISHES which list is the meeting's (owner decision 2026-12-21): a build (also its linked
+ * meetings' lists), linking a meeting that is identified by an anchor taken now, or an update of a report that has no
+ * TDoc table yet (it would be the build). Such a read needs the meeting's TDoc list page, for an ad-hoc report whatever
+ * TDOC_LIST_SOURCE_MODE says: no anchor comes from an unverified export. A main meeting's report is as before.
+ */
+function tdocListReadEstablishes_(use, linkedSource, context) {
+  if (!tdocListReportIsAdhoc_(context)) return false;
+  if (use === 'build' || (linkedSource && (linkedSource.build || linkedSource.firstUse))) return true;
+  return use === 'update' && !(linkedSource && linkedSource.record) && !detectTdocTablesInDocument_(getReportBody_(context)).length;
+}
+
+/** The refusal of such a read when the page cannot be used: nothing was read from the export, nothing changed. */
+function tdocListUnverifiedRefusal_(meetingId, reason, linking, use) {
+  Logger.log('TDoc list sources (meeting ' + meetingId + '): REFUSED -- the TDoc list page could not be used (' + reason + '); ' + (linking ? 'linking a meeting' : (use === 'update' ? 'the first TDoc tables of a report' : 'a build')) + ' needs it.');
+  const error = new Error((linking ? 'The meeting was not linked' : (use === 'update' ? 'The report has no TDoc table yet and was not updated' : 'The report was not built')) + ': which TDocs belong to meeting ' + meetingId + ' cannot be verified, because its Portal TDoc list page could not be used (' + reason +
+    '). The Excel export alone is not accepted for this. The document was not changed. Try again when the page can be read.');
+  error.tdocListIdentity = true;
+  return error;
+}
+
+/**
+ * The legacy import (downloadAndProcessFromWeb(): Build Initial Report, Update All from Web) reads the export itself. In
+ * an ad-hoc report it is used only when it lists exactly the TDocs of the meeting's page, `values` its raw rows: else a
+ * throw, before the document is changed. A main meeting's import is as before.
+ */
+function assertLegacyTdocListVerified_(values, cfg) {
+  if (!tdocListReadEstablishes_('build', null, undefined)) return;
+  const meetingId = String(cfg.MEETING_ID || '');
+  const page = readTdocListPage_(meetingId);
+  let error = null;
+  if (!page.ok) {
+    error = tdocListUnverifiedRefusal_(meetingId, page.error, false, 'build');
+  } else {
+    const cmp = compareTdocListToPage_(values, page.parsed);
+    if (cmp.verdict === 'exact' || cmp.verdict === 'conflict') return;
+    error = new Error('The TDoc list was not imported: the Excel export of meeting ' + meetingId + ' does not list the TDocs of its Portal TDoc list page (' +
+      (cmp.reason || cmp.foreign.length + ' not on the page, ' + cmp.missing.length + ' of the page not in it') + '). The document was not changed. Use Build Report from Scratch or Update Report Now, which read the page.');
+    error.tdocListIdentity = true;
+  }
+  error.tdocListUnverified = true;
+  throw error;
+}
+
 /** The 'excel' mode: the workbook alone, as before; the read is recorded (it clears an earlier status). */
 function readExcelOnlyTdocList_(cfg, context, reallocationsSnapshot, use, linkedSource) {
-  const groups = withTdocListWorkbook_(cfg.TDOC_LIST_URL, function (book) { return groupTdocListRows_(book, cfg, context, reallocationsSnapshot, use, linkedSource); });
+  // An ad-hoc report's export used alone is not verified: an update takes no anchor from it. A main meeting's: as before.
+  const unverified = tdocListReportIsAdhoc_(context);
+  const groups = withTdocListWorkbook_(cfg.TDOC_LIST_URL, function (book) { book.unverified = unverified; return groupTdocListRows_(book, cfg, context, reallocationsSnapshot, use, linkedSource); });
   recordTdocListRead_({ meetingId: String(cfg.MEETING_ID || ''), key: tdocListReadKey_(linkedSource), membership: 'excel', verdict: 'excel', excel: 'used alone (TDOC_LIST_SOURCE_MODE)', page: '', tdocs: 0, foreign: [],
     unknown: { upload: [], reservation: [], contact: [] }, fromSnapshot: 0, snapshotAt: '' });
   return groups;
@@ -36627,7 +36709,8 @@ function groupTdocListRows_(book, cfg, context, reallocationsSnapshot, use, link
   }
   // After T-2026.10.16: the list of this meeting, on its raw rows, or nothing. Issue #36: a linked meeting's list against its own record.
   if (linkedSource && linkedSource.record) assertLinkedSourceIdentity_(data, linkedSource);
-  else assertTdocListIdentity_(data, cfg, context, use);
+  // Owner decision 2026-12-21: an export not verified against the page is checked as by a reader -- it records no anchor.
+  else assertTdocListIdentity_(data, cfg, context, book.unverified && use === 'update' ? 'read' : use);
   // Ad-hoc sessions (stage B): the upload time of each TDoc. null, and
   // nothing read, unless this is an ad-hoc report with sessions.
   const uploadTimes = book.sheet ? readTdocUploadTimesForSessions_(book.spreadsheet, book.sheet, headers, data, context) : tdocListPageTimesFor_(book.uploadTimes, 'upload', context);
@@ -37295,6 +37378,8 @@ function readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedS
   const meetingId = String(cfg.MEETING_ID || '');
   const group = function (book) { return groupTdocListRows_(book, cfg, context, reallocationsSnapshot, use, linkedSource); };
   const page = readTdocListPage_(meetingId);
+  // Owner decision 2026-12-21: a build, or an anchor taken when a meeting is linked, never rests on the export alone.
+  if (!page.ok && tdocListReadEstablishes_(use, linkedSource, context)) throw tdocListUnverifiedRefusal_(meetingId, page.error, !!(linkedSource && linkedSource.firstUse), use);
   const read = { meetingId: meetingId, key: tdocListReadKey_(linkedSource),
     membership: '', verdict: '', excel: '', page: page.ok ? 'ok' : page.error, tdocs: page.ok ? page.parsed.rows.length : 0, foreign: [], conflicts: [], conflictCount: 0,
     unknown: { upload: [], reservation: [], contact: [] }, fromSnapshot: 0, snapshotAt: '',
@@ -37321,6 +37406,8 @@ function readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedS
         read.excel = 'was used WITHOUT the check against the page (' + page.error + '); only its identity was checked';
         Logger.log('TDoc list sources (meeting ' + meetingId + '): the TDoc list page could not be used (' + page.error + '); the Excel export is used, checked by its identity only: membership NOT verified.');
         phase = 'group';
+        // As in the 'excel' mode: a main meeting's list records its anchor as before.
+        book.unverified = tdocListReportIsAdhoc_(context);
         return group(book);
       }
       const cmp = compareTdocListToPage_(book.data, page.parsed);
@@ -37386,6 +37473,76 @@ function readVerifiedTdocList_(cfg, context, reallocationsSnapshot, use, linkedS
   }
   recordTdocListRead_(read);
   return result;
+}
+
+// ---- CENTRAL: failed background updates (owner decision 2026-12-21)
+// A background update that fails was only in the execution log. The registry entry of the report now says so
+// (`lastFailure` { at, since, count, error }, removed by the next update that succeeds; `lastWarnings`: what the last
+// successful one said of its TDoc lists), and the CENTRAL add-on shows it: Add-on Status (this report, and every other
+// registered report with a problem) and Report Status Summary.
+
+const ADDON_RUN_ERROR_MAX_CHARS_ = 600;
+const ADDON_RUN_OVERDUE_GRACE_MS_ = 2 * 3600 * 1000;
+
+/** Keeps a failed background update of a registered report. Never throws: the scheduler goes on with the next report. */
+function recordAddonRunFailure_(documentId, message) {
+  try {
+    const entry = getRegisteredReportDocument_(documentId);
+    if (!entry) return;
+    const old = entry.lastFailure || null;
+    const at = new Date().toISOString();
+    updateRegisteredReportDocument_(documentId, { lastFailure: { at: at, since: old ? old.since : at, count: (old ? old.count : 0) + 1,
+      error: String(message || '').replace(/^continuousUpdateForDocument_: (?:continuousUpdateCore_\(\) did not complete successfully for \S+: )?/, '').slice(0, ADDON_RUN_ERROR_MAX_CHARS_) } });
+  } catch (e) {
+    Logger.log('CENTRAL: the failed update of ' + documentId + ' could not be recorded (' + e.message + ').');
+  }
+}
+
+/** Pure: what the last successful background update said of its TDoc lists, as kept (at most 3 lines); null when nothing. */
+function addonRunWarnings_(lines) {
+  const kept = (lines || []).slice(0, 3).map(function (l) { return String(l).slice(0, ADDON_RUN_ERROR_MAX_CHARS_); });
+  return kept.length ? kept : null;
+}
+
+/** Pure: the lines for a registered report whose background updates have a problem; [] when there is none, or when they are off. */
+function addonRunProblemLines_(entry, nowMs) {
+  if (!entry || !entry.enabled) return [];
+  const when = function (t) { return String(t || '').slice(0, 16).replace('T', ' ') + ' UTC'; };
+  const f = entry.lastFailure;
+  const lines = [];
+  if (f) {
+    lines.push('⚠️ AUTOMATIC UPDATE FAILED: ' + f.count + ' failed update(s) in a row since ' + when(f.since) + ', the last ' + when(f.at) + '. The report was last updated ' + (entry.lastRunAt ? when(entry.lastRunAt) : 'never') + '.');
+    lines.push('   Reason: ' + f.error);
+  } else {
+    // An execution that was stopped (time limit) records no failure: only that no update succeeded for too long (since they were switched on).
+    const last = Math.max.apply(null, [entry.lastRunAt || entry.registeredAt, entry.enabledAt].map(function (t) { return t ? new Date(t).getTime() : 0; }));
+    if (!isNaN(last) && nowMs - last > (entry.intervalHours || 1) * 3600 * 1000 + ADDON_RUN_OVERDUE_GRACE_MS_) {
+      lines.push('⚠️ AUTOMATIC UPDATE OVERDUE: no update succeeded since ' + (entry.lastRunAt ? when(entry.lastRunAt) : 'the registration on ' + when(entry.registeredAt)) + ' (every ' + (entry.intervalHours || 1) + ' hour(s) expected).');
+    }
+  }
+  (entry.lastWarnings || []).forEach(function (w) { lines.push('⚠️ Last automatic update: ' + w); });
+  return lines;
+}
+
+/** Add-on Status: every other registered report with a problem, by name; [] when none. */
+function addonOtherProblemLines_(documentId, nowMs) {
+  const out = [];
+  listRegisteredReportDocuments_().forEach(function (entry) {
+    if (entry.documentId === documentId) return;
+    const lines = addonRunProblemLines_(entry, nowMs);
+    if (lines.length) out.push((entry.meetingName || 'A registered report without a meeting name') + ':', '   ' + lines[0]);
+  });
+  return out.length ? ['', 'Other registered reports with a problem:'].concat(out) : [];
+}
+
+/** Report Status Summary: the problem of this report's background updates, first. [] in a report that has none. Never throws. */
+function addonRunStatusLines_() {
+  try {
+    const lines = addonRunProblemLines_(getRegisteredReportDocument_(currentReportDocument_().getId()), Date.now());
+    return lines.length ? ['\n' + lines.join('\n') + '\n'] : [];
+  } catch (e) {
+    return [];
+  }
 }
 
 /** Keeps the metadata of a list that passed until the run has passed (commitTdocListSources_()). */

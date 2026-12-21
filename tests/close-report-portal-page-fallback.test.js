@@ -29,7 +29,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { loadCode, CODE_JS_PATH } = require('./helpers/load-code.js');
-const { templateReport } = require('./helpers/template-report.js');
+const { updateWithVerifiedPage, templateReport } = require('./helpers/template-report.js');
 const { codeWithoutAgendaWordConversion, codeWithoutCloseReportPageFallback, PAGE_FALLBACK_SECTION_START, PAGE_FALLBACK_SECTION_END, PAGE_FALLBACK_SECTION_FUNCTIONS, PAGE_FALLBACK_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
@@ -334,7 +334,10 @@ console.log('D. MBS, no agenda TDoc: the anchor and the report bootstrap decide 
   // D1. The anchor recorded by the first update; a wrong export without its row refused; the page with it accepted via the anchor.
   const r = built(CLEAN(), CLEAN_DECISIONS);
   withoutAgendaTdoc(r);
-  check('the first update without an agenda TDoc records the anchor', [r.update().success, (anchorOf(r) || {}).tdoc], [true, id(1)]);
+  // Owner decision 2026-12-21: only a list verified against its page records an anchor; so this one update is not in the 'excel' mode.
+  r.docProps.deleteProperty('TDOC_LIST_SOURCE_MODE');
+  check('the first update without an agenda TDoc records the anchor', [updateWithVerifiedPage(r).success, (anchorOf(r) || {}).tdoc], [true, id(1)]);
+  r.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel');
   const store = props(r);
   r.tdocs = [t(2, '4.3', 'withdrawn'), t(41, '4.3')];
   servePage(r, pageOfList(CLEAN(), null));

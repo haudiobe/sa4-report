@@ -27,7 +27,7 @@ const fs = require('fs');
 const path = require('path');
 const { execFileSync } = require('child_process');
 const { CODE_JS_PATH } = require('./helpers/load-code.js');
-const { templateReport } = require('./helpers/template-report.js');
+const { updateWithVerifiedPage, templateReport } = require('./helpers/template-report.js');
 const { codeWithoutCloseReportPageFallback, codeWithoutReportLocalScope, REPORT_LOCAL_SCOPE_NEW_FUNCTIONS, REPORT_LOCAL_SCOPE_CHANGED_FUNCTIONS } = require('./helpers/before-structure-fix.js');
 
 let failures = 0;
@@ -231,7 +231,7 @@ const SCENARIOS = [
   ['6. an MBS-style report without AGENDA_TDOC (the anchor)', (code) => {
     const r = built(code, MEETING(), DECISIONS);
     withoutAgendaTdoc(r);
-    const first = r.update();
+    const first = updateWithVerifiedPage(r);
     const anchor = JSON.parse(r.docProps.getProperty('TDOC_LIST_ANCHOR') || 'null');
     const out = [['the first update without an agenda TDoc records the anchor from the report', [first.success, anchor && anchor.tdoc], [true, id(1)]]];
     portalUnavailable(r);
@@ -244,7 +244,7 @@ const SCENARIOS = [
   ['6a. an MBS-style report without AGENDA_TDOC, a wrong list that overlaps it without the anchor', (code) => {
     const r = built(code, MEETING(), DECISIONS);
     withoutAgendaTdoc(r);
-    r.update();
+    updateWithVerifiedPage(r);
     // Another meeting's list: 02 and 05 of the report (not 01, the anchor), and 41, 42.
     r.tdocs = [t(2, '4.3', 'withdrawn'), t(5, '4.4', 'agreed'), t(41, '4.3'), t(42, '4.7')];
     const doc = snapshot(r.body);

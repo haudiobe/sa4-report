@@ -17,6 +17,8 @@
  *   G.  sessions: an unknown time keeps the Session cell; the snapshot gives the times back
  *   H.  Close Report, a main meeting, TDOC_LIST_SOURCE_MODE
  *   I.  pure rules
+ *   L., M.  owner decisions D1-D6 and their review; N.  owner decisions of 2026-12-21, the Portal defect and the MCC rename
+ *   O.  the real responses of 2026-12-21, after the rename (tests/fixtures/portal-lists-20261221)
  *   J.  what changed in Code.js and ReportCreator.js (ledger)
  *
  * Run: node tests/resilient-tdoc-list.test.js
@@ -109,7 +111,7 @@ const bookRows = (book) => book.rows.map((row, i) => ({ row: row, link: book.tdo
  */
 function report(o) {
   const r = templateReport({ props: Object.assign({ MEETING_ID: '87018', TDOC_LIST_URL: LIST_URL('87018'), AGENDA_TDOC: null, REPORT_SUFFIX: 'MBS', FTP_BASE: MBS_DOCS,
-    AGENDA_CSV_URL: 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/Agenda/agenda.csv', MEETING_NAME: 'SA4-e (AH) MBS SWG post 138/1' }, o.props || {}), agenda: o.agenda || MBS_AGENDA, tableSeparators: true, endParagraph: true, code: o.code });
+    AGENDA_CSV_URL: 'https://ftp.3gpp.org/TSG_SA/WG4_CODEC/3GPP_SA4_AHOC_MTGs/SA4_MBS/Agenda/agenda.csv', MEETING_NAME: 'SA4-e (AH) MBS SWG post 138/1' }, o.props || {}), agenda: o.agenda || MBS_AGENDA, tableSeparators: true, endParagraph: true, code: o.code, requirePortalPage: true });
   r.portal = { pages: Object.assign({}, o.pages || {}), books: Object.assign({}, o.books || {}), reads: [] };
   let current = null;
   const fetch = r.s.UrlFetchApp.fetch;
@@ -159,8 +161,8 @@ console.log('A. Control 86172: the page and the workbook agree');
   const first = snap.tdocs.S4aI260080;
   check('the snapshot: 47 TDocs; S4aI260080 with its contact, upload and reservation time from the workbook', [Object.keys(snap.tdocs).length, !!first.c, first.u, first.r], [47, true, 'T2026-09-28T23:35:31', 'T2026-09-28T16:12:28']);
   check('Update Report Now says nothing more', [u.tdocListSources === undefined, describe(u)], [true, '']);
-  check('with TDOC_LIST_SOURCE_MODE=excel: no page read (the T-2026.10.39 path)', (() => {
-    const x = control(); x.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel'); x.build(); x.update(); return [x.portal.reads.filter((s) => s.indexOf('page') === 0), snapshot(x.body) === snapshot(before.body)];
+  check('with TDOC_LIST_SOURCE_MODE=excel: an update reads no page (the T-2026.10.39 path); the build did', (() => {
+    const x = control(); x.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel'); x.build(); x.portal.reads.length = 0; x.update(); return [x.portal.reads.filter((s) => s.indexOf('page') === 0), snapshot(x.body) === snapshot(before.body)];
   })(), [[], true]);
 }
 
@@ -484,8 +486,13 @@ console.log('K. After the independent review');
   });
   check('a new run, and a new read, start empty (no warning, no page label carried over)', w, [1, 0, 'Excel']);
   const excel = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172'), TDOC_LIST_SOURCE_MODE: 'excel', TDOC_LIST_SOURCE_STATUS: '{"v":1,"at":"2026-12-20T00:00:00Z","reads":[{"meetingId":"1","tdocs":1,"excel":"x"}]}' }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+  excel.portal.reads.length = 0;
+  excel.docProps.deleteProperty('TDOC_LIST_SOURCE_STATUS');
   excel.build();
-  check('the excel mode: an update or a build removes a status left from the verified mode; no page read', [keys(excel, /^TDOC_LIST_SOURCE_STATUS$/), excel.portal.reads.filter((x) => /^page/.test(x))], [[], []]);
+  excel.docProps.setProperty('TDOC_LIST_SOURCE_STATUS', '{"v":1,"at":"2026-12-20T00:00:00Z","reads":[{"meetingId":"1","tdocs":1,"excel":"x"}]}');
+  excel.portal.reads.length = 0;
+  excel.update();
+  check('the excel mode: an update removes a status left from the verified mode; no page read', [keys(excel, /^TDOC_LIST_SOURCE_STATUS$/), excel.portal.reads.filter((x) => /^page/.test(x))], [[], []]);
 
   // 6. A workbook that agrees and says "not reserved" is believed; nothing is known only without any source.
   const rows = s.tdocListPageRowsWithMetadata_(parsed, { [first]: { c: 'x', u: 'T2026-10-01T10:00:00', r: '-' } }, {});
@@ -818,6 +825,271 @@ console.log('M. After the independent review of the owner decisions');
     const room = x.s.tdocListSnapshotRoom_(store, '1', 'é'.repeat(100000));
     check('D6: the properties limit in UTF-8 bytes, the earlier generation counted while the new one is written', [room.ok, /bytes while it is written/.test(room.reason)], [false, true]);
   }
+}
+
+// ---------------------------------------------------------------- N
+console.log('N. Owner decisions of 2026-12-21: no build and no anchor without the page; CENTRAL failures; the Portal defect and the MCC rename');
+{
+  const anchorOf = (r) => { const a = r.docProps.getProperty('TDOC_LIST_ANCHOR'); return a ? JSON.parse(a).tdoc : null; };
+  const statusOf = (r) => r.exec(() => r.s.tdocListSourceStatusLines_(null)).join('\n');
+  const historyOf = (r, m) => (JSON.parse(r.docProps.getProperty('TDOC_LIST_EXPORT_HISTORY') || '{"meetings":{}}').meetings[m] || null);
+  /** SYNTHETIC: the export the Portal should serve for a meeting, made from its real page, with invented contacts. */
+  const correctExport = (s, m) => {
+    const H = BOOK['87018'].header;
+    return bookWith(BOOK['87018'], s.parsePortalTdocListPage_(PAGE[m]).rows.map((p, i) => {
+      const row = H.map(() => ''); const set = (n, v) => { row[H.indexOf(n)] = v; };
+      set('TDoc', p.tdoc); set('Title', p.title); set('Source', p.source); set('Type', p.type); set('For', p.forAction); set('Agenda item', p.agendaItem);
+      set('Agenda item description', p.agendaTopic); set('TDoc Status', p.status); set('Is revision of', p.revisionOf); set('Revised to', p.revisedTo);
+      set('Contact', 'Synthetic Contact ' + i); set('Reservation date', '12/14/2026 10:00:00 AM'); set('Uploaded', p.uploaded ? '2026-12-15 10:00:00' : '');
+      return { row: row, link: p.url || '' };
+    }));
+  };
+
+  // 1. A new report whose list cannot be verified is not built, and no anchor is recorded -- also when the export would be right.
+  {
+    // PARSED_AGENDA: the agenda as read again by every build, also a refused one (as before).
+    const doc0 = (r) => [snapshot(r.body), JSON.stringify(JSON.parse(props(r)).filter((x) => x[0] !== 'PARSED_AGENDA'))];
+    const cases = [['page down, the export is another meeting\'s', '87018', 503, BOOK['87018'], {}], ['page down, the export is right', '86172', 503, BOOK['86172'], {}],
+      ['page of another meeting', '87018', PAGE['87019'], BOOK['87018'], {}], ['page paginated', '86172', PAGE['86172'].replace(/displaying 1 to 47/, 'displaying 1 to 20'), BOOK['86172'], {}],
+      ['page down, TDOC_LIST_SOURCE_MODE=excel', '86172', 'throw', BOOK['86172'], { TDOC_LIST_SOURCE_MODE: 'excel' }]];
+    const out = cases.map(([name, m, page, book, extra]) => {
+      const r = report({ props: Object.assign({ MEETING_ID: m, TDOC_LIST_URL: LIST_URL(m) }, extra), agenda: m === '86172' ? CONTROL_AGENDA : MBS_AGENDA, pages: { [m]: page }, books: { [m]: book } });
+      const before = doc0(r);
+      const b = r.build();
+      return [name, b.ok, b.failedPhase, /^The report was not built: which TDocs belong to meeting \d+ cannot be verified, .*The document was not changed/.test(b.error), anchorOf(r), JSON.stringify(doc0(r)) === JSON.stringify(before)];
+    });
+    check('a build without a verified list: refused, no anchor, document and properties unchanged (but the agenda read again)', out, cases.map((c) => [c[0], false, 'skeleton', true, null, true]));
+    // An existing report: a rebuild is refused before the document is cleared; the page comes back: it is built.
+    const r = report({ props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127') }, pages: { 87018: PAGE['87018'] }, books: { 87018: BOOK['87018'] } });
+    r.build();
+    const doc = snapshot(r.body);
+    r.portal.pages['87018'] = 503;
+    const again = r.build();
+    r.portal.pages['87018'] = PAGE['87018'];
+    const kept = snapshot(r.body) === doc;
+    check('a rebuild while the page is down: refused, the report not cleared; built when the page is back', [again.ok, kept, r.build().ok, r.order().length], [false, true, true, 31]);
+    // A new report without any anchor: the verified build records it from the page.
+    const n = report({ pages: { 87018: PAGE['87018'] }, books: { 87018: BOOK['87018'] } });
+    check('a verified build records an anchor of the meeting itself, not of the foreign export', [n.build().ok, PAGE_87018.indexOf(anchorOf(n)) !== -1, /^S4aI26/.test(anchorOf(n) || '')], [true, true, true]);
+    // A main meeting: unchanged -- the export alone, no page read, an anchor as before.
+    const main = report({ props: { MEETING_TYPE: 'main', MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, pages: {}, books: { 86172: BOOK['86172'] } });
+    main.exec(() => { try { main.s.downloadAndGroupTdocs_(main.s.getReportConfig_(), null, {}, 'build'); } catch (e) { main.failed = e.message; } });
+    check('a main meeting: as before (the export alone, no page read, its anchor recorded)', [main.failed, main.portal.reads, !!anchorOf(main)], [undefined, ['xlsx 86172'], true]);
+  }
+
+  // 2. An update whose list is not verified records no anchor; the next verified one does.
+  {
+    const r = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+    r.build();
+    r.docProps.deleteProperty('TDOC_LIST_ANCHOR');
+    r.portal.pages['86172'] = 503;
+    const u = r.update();
+    const during = anchorOf(r);
+    r.docProps.setProperty('TDOC_LIST_SOURCE_MODE', 'excel');
+    const e = r.update();
+    const excel = anchorOf(r);
+    r.docProps.deleteProperty('TDOC_LIST_SOURCE_MODE');
+    r.portal.pages['86172'] = PAGE['86172'];
+    const v = r.update();
+    check('no anchor from an unverified update (nor in the excel mode); from the first verified one', [u.success, during, e.success, excel, v.success, BOOK['86172'].rows.some((x) => x[0] === anchorOf(r))], [true, null, true, null, true, true]);
+  }
+
+  // 3. Linking a meeting takes its anchor from the page only; a linked report is not rebuilt without every page.
+  {
+    const r = linkedReport();
+    r.build();
+    r.portal.pages['87019'] = 503;
+    const p = r.exec(() => r.s.linkedMeetingPreview_('87019', null));
+    check('linking while the page of the meeting is down: refused, no anchor taken', [p.ok, /The meeting was not linked: which TDocs belong to meeting 87019 cannot be verified/.test(p.error), p.record], [false, true, null]);
+    r.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, nextKey: 2, sources: [RECORD], sessionSources: {} }));
+    const doc = snapshot(r.body);
+    const b = r.build();
+    check('a build while a LINKED meeting\'s page is down: refused, nothing changed', [b.ok, /which TDocs belong to meeting 87019 cannot be verified/.test(b.error), snapshot(r.body) === doc], [false, true, true]);
+  }
+
+  // 4. The current Portal defect (2026-12-21: both meetings named "MBS SWG post 138/1", 87018's export lists 87019's TDocs),
+  //    then MCC's correction: 87019 renamed to "MBS SWG post 138/2" and, later, the exports right. Meeting 87018 is
+  //    configured alone; 87019 is linked through the dialog's own functions.
+  {
+    const name = (id, n) => 'SA4-e (AH) MBS SWG post 138/' + n;
+    const renamed = PAGE['87019'].replace(/MBS SWG post 138\/1(?! \(2026-12-17)/g, 'MBS SWG post 138/2');
+    const in87018 = PAGE['87018'].replace(/MBS SWG post 138\/1 \(2027-02-04/g, 'MBS SWG post 138/2 (2027-02-04');
+    check('(the pages: both meetings named 138/1 today; the synthetic rename changes 87019\'s name only)',
+      [/MBS SWG post 138\/2/.test(PAGE['87019'] + PAGE['87018']), (renamed.match(/MBS SWG post 138\/2/g) || []).length > 5, /post 138\/1 \(2026-12-17/.test(renamed), /post 138\/1/.test(in87018)], [false, true, true, true]);
+    const r = report({ props: { TDOC_LIST_ANCHOR: ANCHOR('87018', 'S4aI260127') }, pages: { 87018: PAGE['87018'], 87019: PAGE['87019'] }, books: { 87018: BOOK['87018'], 87019: BOOK['87019'] } });
+    let suffix = '1';
+    r.s.resolveMeetingById_ = (id) => (String(id) === '87019' ? { meeting: { type: 'adhoc', name: name(87019, suffix), startDate: '2027-02-04 15:30:00', endDate: '2027-02-04 19:30:00' }, documents: {}, sources: { ftpBase: MBS_DOCS } } : null);
+    r.s.setLinkedMeetingsMarker_ = () => true; r.s.refreshLinkedMeetingsMarker_ = () => true;
+    r.build(); const u1 = r.update();
+    check('DEFECT: 87018 alone: 31 TDocs from its page, the export foreign', [u1.success, r.order().slice().sort(), historyOf(r, '87018').verdict], [true, PAGE_87018, 'foreign']);
+    // Minutes typed, a disposition typed: to be there at the end.
+    const typed = tableOf(r, 'S4aI260133');
+    for (let i = 0; i < typed.getNumRows(); i++) { const l = typed.getRow(i).getCell(0).getText().trim(); if (l === 'Minutes') typed.getRow(i).getCell(1).setText('Typed minutes.'); if (l === 'Disposition') typed.getRow(i).getCell(1).setText('Typed disposition'); }
+    // The rename happens between the preview and the acceptance: the meeting is previewed again.
+    const p1 = r.exec(() => r.s.linkedMeetingPreview_('87019', null));
+    suffix = '2'; r.portal.pages['87019'] = renamed; r.portal.pages['87018'] = in87018;
+    const stale = r.exec(() => r.s.acceptLinkedMeeting('87019', p1.token, { duplicates: {}, agendaMap: {}, background: 'confirmed' }));
+    const p2 = r.exec(() => r.s.linkedMeetingPreview_('87019', null));
+    const ok = r.exec(() => r.s.acceptLinkedMeeting('87019', p2.token, { duplicates: {}, agendaMap: {}, background: 'confirmed' }));
+    check('RENAME between preview and acceptance: preview again; then linked as 138/2, by its ID, anchor of its own', [p1.ok, stale.ok, /preview again/.test(stale.error), ok.ok, p2.record.name, p2.record.anchor.tdoc], [true, false, true, true, name(87019, '2'), 'S4aI270001']);
+    const u2 = r.update();
+    check('RENAMED, the exports not corrected yet: 36 TDocs (31 + 5), the predecessors, the export of 87018 still refused as foreign',
+      [u2.success, r.order().slice().sort(), ['S4aI260131', 'S4aI260128', 'S4aI260127', 'S4aI260130'].map((t) => cellOf(tableOf(r, t), 'Disposition')), historyOf(r, '87018').verdict],
+      [true, PAGE_87018.concat(PAGE_87019).sort(), ['S4aI270001', 'S4aI270002', 'S4aI270003', 'S4aI270004'].map((t) => 'Revised to ' + t), 'foreign']);
+    const doc = snapshot(r.body);
+    r.portal.pages['87018'] = 503;
+    const down1 = r.update();
+    r.portal.pages['87018'] = in87018;
+    check('... the page of 87018 down now: refused (the export is known foreign), nothing changed', [down1.success, snapshot(r.body) === doc], [false, true]);
+    // MCC's correction reaches the export.
+    r.portal.books['87018'] = correctExport(r.s, '87018');
+    const u3 = r.update();
+    check('RECOVERY: the export of 87018 right: exact, by itself, without any setting; no warning, no status, the document unchanged',
+      [u3.success, historyOf(r, '87018').verdict, historyOf(r, '87018').foreignSince, u3.tdocListSources === undefined, r.docProps.getProperty('TDOC_LIST_SOURCE_STATUS'), statusOf(r), snapshot(r.body) === doc],
+      [true, 'exact', '', true, null, '', true]);
+    check('... each meeting has its own snapshot; the typed minutes and disposition are kept', [keys(r, /^TDOC_LIST_SNAPSHOT_\d+$/), cellOf(tableOf(r, 'S4aI260133'), 'Minutes'), cellOf(tableOf(r, 'S4aI260133'), 'Disposition')],
+      [['TDOC_LIST_SNAPSHOT_87018', 'TDOC_LIST_SNAPSHOT_87019'], 'Typed minutes.', 'Typed disposition']);
+    r.portal.pages['87018'] = 503;
+    const down2 = r.update();
+    check('... the page of 87018 down after the recovery: the export (agreed since) is used, MEMBERSHIP NOT VERIFIED; the document unchanged',
+      [down2.success, /^MEMBERSHIP NOT VERIFIED -- the TDocs of meeting 87018/.test((down2.tdocListSources || [''])[0]), snapshot(r.body) === doc], [true, true, true]);
+    r.portal.pages['87018'] = in87018; r.portal.books['87018'] = BOOK['87018'];
+    const back = r.update();
+    check('RELAPSE: the export wrong again: the page decides, the contacts from the snapshot, the document unchanged', [back.success, historyOf(r, '87018').verdict, snapshot(r.body) === doc], [true, 'foreign', true]);
+    // A report linked BEFORE the rename: the record keeps the old name (shown in the dialog only); everything goes by ID.
+    const old = linkedReport();
+    old.build();
+    old.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, nextKey: 2, sources: [RECORD], sessionSources: {} }));
+    old.update();
+    const d0 = snapshot(old.body);
+    old.portal.pages['87019'] = renamed; old.portal.pages['87018'] = in87018; old.portal.books['87018'] = correctExport(old.s, '87018');
+    const uo = old.update();
+    check('linked BEFORE the rename: the update after it is the same document, 36 TDocs, both lists exact', [uo.success, snapshot(old.body) === d0, old.order().length, historyOf(old, '87018').verdict, historyOf(old, '87019').verdict], [true, true, 36, 'exact', 'exact']);
+  }
+
+  // 5. CENTRAL: a failed background update is visible in Add-on Status and in Report Status Summary.
+  {
+    const r = report({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172') }, agenda: CONTROL_AGENDA, pages: { 86172: PAGE['86172'] }, books: { 86172: BOOK['86172'] } });
+    r.build();
+    const s = r.s;
+    const DOC = s.DocumentApp.getActiveDocument().getId();
+    const own = r.docProps; const storeOf = s.getReportStateStore_;
+    s.getReportStateStore_ = (context) => (context && context.mode === 'addon-background' ? own : storeOf(context));
+    s.getAddonSchedulerTriggerStatus_ = () => ({ exists: true, count: 1 });
+    r.exec(() => { s.registerReportDocument_(DOC, { enabled: true, meetingName: 'MBS control' }); s.registerReportDocument_('OTHER', { enabled: true, meetingName: 'RTC synthetic' }); s.registerReportDocument_('FINE', { enabled: true, meetingName: 'Fine', lastRunAt: new Date().toISOString() }); });
+    s.recordAddonRunFailure_('OTHER', 'continuousUpdateForDocument_: continuousUpdateCore_() did not complete successfully for OTHER: a synthetic reason');
+    s.unregisterReportDocument_('NONE'); s.recordAddonRunFailure_('NONE', 'x');
+    const entry = () => s.getRegisteredReportDocument_(DOC);
+    const dialog = () => { r.ui.alerts.length = 0; r.exec(() => s.showAddonSchedulerStatusForAddon()); return r.ui.alerts[0][1]; };
+    // The scheduler takes this report only.
+    const list = s.listRegisteredReportDocuments_;
+    const schedule = () => { s.listRegisteredReportDocuments_ = () => [entry()]; const e = entry(); e.lastRunAt = null; s.updateRegisteredReportDocument_(DOC, { lastRunAt: null }); try { return r.exec(() => s.runAddonScheduler_()); } finally { s.listRegisteredReportDocuments_ = list; } };
+    const doc = snapshot(r.body);
+    r.portal.pages['86172'] = 503;
+    const one = schedule(); const two = schedule();
+    check('CENTRAL, the page down: both runs failed and are kept with the registration (count 2, since the first), the report unchanged',
+      [one.failed, two.failed, entry().lastFailure.count, entry().lastFailure.since <= entry().lastFailure.at, /^The TDoc list of meeting 86172 was not used/.test(entry().lastFailure.error), entry().lastRunAt, snapshot(r.body) === doc], [1, 1, 2, true, true, null, true]);
+    const shown = dialog();
+    check('Add-on Status shows it with its reason, and the other report with a problem by name, not the one without',
+      [/⚠️ AUTOMATIC UPDATE FAILED: 2 failed update\(s\) in a row since .* The report was last updated never\./.test(shown), /Reason: The TDoc list of meeting 86172 was not used/.test(shown), /Other registered reports with a problem:\nRTC synthetic:\n   ⚠️ AUTOMATIC UPDATE FAILED/.test(shown), /Fine/.test(shown), /NONE/.test(shown)], [true, true, true, false, false]);
+    check('Report Status Summary shows it', /AUTOMATIC UPDATE FAILED/.test(r.exec(() => s.addonRunStatusLines_()).join('')), true);
+    // The page is back: the next run succeeds and removes the failure; a foreign export is said (D3) although CENTRAL keeps no status.
+    r.portal.pages['86172'] = PAGE['86172']; r.portal.books['86172'] = BOOK['87018'];
+    const three = schedule();
+    check('the next success removes the failure; what it said of its lists is kept and shown', [three.succeeded, entry().lastFailure === undefined, (entry().lastWarnings || []).length, /Last automatic update: METADATA INCOMPLETE|Last automatic update: The TDocs/.test(dialog())], [1, true, 1, true]);
+    r.portal.books['86172'] = BOOK['86172'];
+    schedule();
+    check('... and removed by a success with nothing to say', [entry().lastWarnings === undefined, r.exec(() => s.addonRunStatusLines_())], [true, []]);
+    const now = Date.now(); const h = 3600 * 1000; const at = (ms) => new Date(now - ms).toISOString();
+    check('an update stopped before it could record anything: overdue (interval + 2 h); not for a disabled report',
+      [[1 * h, 2.9 * h, 3.1 * h].map((ms) => s.addonRunProblemLines_({ enabled: true, intervalHours: 1, lastRunAt: at(ms), registeredAt: at(9 * h) }, now).length), s.addonRunProblemLines_({ enabled: false, intervalHours: 1, lastRunAt: at(99 * h) }, now).length, /OVERDUE: no update succeeded since the registration/.test(s.addonRunProblemLines_({ enabled: true, intervalHours: 1, lastRunAt: null, registeredAt: at(9 * h) }, now)[0])], [[0, 0, 1], 0, true]);
+    const long = s.addonRunWarnings_(Array(9).fill('x'.repeat(5000)));
+    check('what is kept is bounded (a property holds 9 KB)', [long.length, long[0].length], [3, 600]);
+    const plain = report({});
+    check('a report that is not registered shows nothing', plain.exec(() => plain.s.addonRunStatusLines_()), []);
+  }
+
+  // 6. The review of 2026-12-21: the other ways to a first list, a main meeting, and what CENTRAL shows.
+  {
+    const control = (o) => report(Object.assign({ props: { MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172'), AGENDA_TDOC: BOOK['86172'].rows[0][0] }, agenda: CONTROL_AGENDA, pages: { 86172: 503 }, books: { 86172: BOOK['86172'] } }, o || {}));
+    ['', 'excel'].forEach((mode) => {
+      const r = control();
+      if (mode) r.docProps.setProperty('TDOC_LIST_SOURCE_MODE', mode);
+      const b = r.build(); const doc = snapshot(r.body); const u = r.update();
+      check('a refused build is not completed by an update' + (mode ? ' (excel mode)' : '') + ': no TDoc table yet, the page down -- refused, although the agenda TDoc is in the export',
+        [b.ok, u.success, /has no TDoc table yet and was not updated: which TDocs belong to meeting 86172 cannot be verified/.test(u.error), r.order().length, snapshot(r.body) === doc, anchorOf(r)], [false, false, true, 0, true, null]);
+      const f = control(); if (mode) f.docProps.setProperty('TDOC_LIST_SOURCE_MODE', mode);
+      const file = { getId: () => 'x', setTrashed() {} }; f.s.DriveApp.getFileById = () => file; f.s.DriveApp.createFile = () => file;
+      let imported = 0; f.s.processWebDownloadedSheet_ = () => { imported++; };
+      const before = snapshot(f.body);
+      let error = '';
+      f.exec(() => { try { f.s.downloadAndProcessFromWeb(); } catch (e) { error = e.message; } });
+      check('Legacy import' + (mode ? ' (excel mode)' : '') + ', the page down: refused, nothing changed', [/^The report was not built: which TDocs belong to meeting 86172/.test(error), snapshot(f.body) === before], [true, true]);
+      f.portal.pages['86172'] = PAGE['86172']; f.portal.books['86172'] = BOOK['87018']; f.docProps.deleteProperty('AGENDA_TDOC'); f.docProps.setProperty('TDOC_LIST_ANCHOR', ANCHOR('86172', 'S4aI270001')); error = '';
+      f.exec(() => { try { f.s.downloadAndProcessFromWeb(); } catch (e) { error = e.message; } });
+      check('... and an export of another meeting is refused by the page', [/^The TDoc list was not imported: the Excel export of meeting 86172 does not list the TDocs/.test(error), snapshot(f.body) === before, imported], [true, true, 0]);
+      f.portal.books['86172'] = BOOK['86172']; f.docProps.deleteProperty('TDOC_LIST_ANCHOR'); f.docProps.setProperty('AGENDA_TDOC', BOOK['86172'].rows[0][0]); error = '';
+      f.exec(() => { try { f.s.downloadAndProcessFromWeb(); } catch (e) { error = e.message; } });
+      check('... and one that agrees with the page is imported as before', [error, imported], ['', 1]);
+    });
+    // A main meeting set to 'verified' (not the default): the page down is as before this rule -- built, its anchor recorded.
+    const m = control({ props: { MEETING_TYPE: 'main', TDOC_LIST_SOURCE_MODE: 'verified', MEETING_ID: '86172', TDOC_LIST_URL: LIST_URL('86172'), AGENDA_TDOC: null } });
+    let e = '';
+    m.exec(() => { try { m.s.downloadAndGroupTdocs_(m.s.getReportConfig_(), null, {}, 'build'); } catch (x) { e = x.message; } });
+    check('a main meeting in the verified mode, the page down: the rule for ad-hoc reports does not apply', [e, !!anchorOf(m)], ['', true]);
+    // CENTRAL: a report whose updates are switched off, on again, and one without a name.
+    const s = m.s;
+    m.exec(() => {
+      s.registerReportDocument_('ENDED', { enabled: true, meetingName: 'Ended' }); s.recordAddonRunFailure_('ENDED', 'x');
+      s.registerReportDocument_('ENDED', { enabled: false });
+      s.registerReportDocument_('NAMELESS', { enabled: true }); s.recordAddonRunFailure_('NAMELESS', 'y');
+    });
+    const others = m.exec(() => s.addonOtherProblemLines_('X', Date.now())).join('\n');
+    check('switched off: not shown; without a name: shown without its document ID', [/Ended/.test(others), /NAMELESS/.test(others), /A registered report without a meeting name/.test(others)], [false, false, true]);
+    m.exec(() => { s.registerReportDocument_('ENDED', { lastRunAt: '2026-01-01T00:00:00.000Z' }); s.registerReportDocument_('ENDED', { enabled: true }); });
+    const again = m.exec(() => s.getRegisteredReportDocument_('ENDED'));
+    check('switched on again: the old failure is gone, and it is not overdue at once', [again.lastFailure === undefined, s.addonRunProblemLines_(again, Date.now()), s.addonRunProblemLines_(again, Date.now() + 4 * 3600 * 1000).length], [true, [], 1]);
+  }
+}
+
+// O. The Portal on 2026-12-21, after MCC renamed 87019 to "MBS SWG post 138/2" (real responses, tests/fixtures/portal-lists-20261221).
+console.log('O. Real responses after the MCC rename of 2026-12-21');
+{
+  const historyOf = (r, m) => (JSON.parse(r.docProps.getProperty('TDOC_LIST_EXPORT_HISTORY') || '{"meetings":{}}').meetings[m] || null);
+  const FIX2 = path.join(__dirname, 'fixtures', 'portal-lists-20261221');
+  const page2 = (m) => zlib.gunzipSync(fs.readFileSync(path.join(FIX2, 'html-' + m + '.html.gz'))).toString('utf8');
+  const book2 = (m) => JSON.parse(fs.readFileSync(path.join(FIX2, 'xlsx-' + m + '.json'), 'utf8'));
+  const M1 = JSON.parse(fs.readFileSync(path.join(FIX, 'MANIFEST.json'), 'utf8')).files;
+  const M2 = JSON.parse(fs.readFileSync(path.join(FIX2, 'MANIFEST.json'), 'utf8')).files;
+  const sha2 = (m) => M2['(export ' + m + ', not stored again)'].sha256OfOriginal;
+  const P = { 87018: page2('87018'), 87019: page2('87019') };
+  const N19 = book2('87019');
+  check('(the evidence: 87019 renamed; the export of 87018 still the file of 2026-12-20; 84512 and 86178, of one name, one file)',
+    [/MBS SWG post 138\/2/.test(P[87019]), sha2('87018') === M1['xlsx-87018.json'].sha256OfOriginal, sha2('84512') === sha2('86178'), sha2('86178') === M1['xlsx-86178.json'].sha256OfOriginal, M2['xlsx-87019.json'].sha256OfOriginal === M1['xlsx-87019.json'].sha256OfOriginal],
+    [true, true, true, true, false]);
+  const s = report({}).s;
+  const verdict = (book, page) => { const c = s.compareTdocListToPage_([book.header].concat(book.rows), s.parsePortalTdocListPage_(page)); return [c.verdict, c.rows, c.foreign.length, c.missing.length]; };
+  check('the verdicts: 87018 foreign, 87019 exact (its new workbook too), 84512 exact and 86178 foreign with the same file',
+    [verdict(BOOK['87018'], P[87018]), verdict(N19, P[87019]), verdict(BOOK['86178'], page2('84512')), verdict(BOOK['86178'], PAGE['86178'])],
+    [['foreign', 5, 5, 31], ['exact', 5, 0, 0], ['exact', 36, 0, 0], ['foreign', 36, 36, 116]]);
+
+  // The report linked before the rename, updated with today's answers: the same document; only the dates of the new workbook are written another way.
+  const r = linkedReport();
+  r.build();
+  r.docProps.setProperty('LINKED_MEETINGS', JSON.stringify({ v: 1, nextKey: 2, sources: [RECORD], sessionSources: {} }));
+  r.update();
+  const doc = snapshot(r.body);
+  const times = (x) => JSON.stringify(x.exec(() => x.s.readTdocListSnapshot_(x.docProps, '87019').tdocs));
+  const t0 = times(r);
+  r.portal.pages['87018'] = P[87018]; r.portal.pages['87019'] = P[87019]; r.portal.books['87019'] = N19;
+  const u = r.update();
+  check('after the rename, no setting changed: 36 TDocs, the document unchanged, 87018 from its page, 87019 with full metadata',
+    [u.success, r.order().length, snapshot(r.body) === doc, historyOf(r, '87018').verdict, historyOf(r, '87019').verdict], [true, 36, true, 'foreign', 'exact']);
+  check('the reservation times of the new workbook (12/17/2026 3:02:02 PM) are those of the old one (17/12/2026 15:02:02)', [t0.length > 50, times(r) === t0], [true, true]);
+
+  // 87027 (6G Media): the right TDocs, but a workbook of 14 December: "Revised to S4aP270001" (reserved on 16 December in 87028) is not in it.
+  const c = s.compareTdocListToPage_([book2('87027').header].concat(book2('87027').rows), s.parsePortalTdocListPage_(page2('87027')));
+  check('87027: the same 35 TDocs, a workbook older than the page: conflict, the page decides', [c.verdict, c.rows, c.conflicts.map((x) => [x.tdoc, x.field, x.page, x.excel])], ['conflict', 35, [['S4aP260183', 'Revised to', 'S4aP270001', '']]]);
 }
 
 // ---------------------------------------------------------------- J

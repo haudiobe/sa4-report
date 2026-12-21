@@ -329,7 +329,7 @@ console.log('F. No Portal agenda; identity');
   i.lists[PRIMARY_ID] = { tdocs: [t('S4aA260218', '1.7'), t('S4aA269999', '1.3')], agenda: null };
   const u = i.update();
   check('a swapped list (no row for the agenda TDoc): refused as without an uploaded agenda, nothing changed', [u.success, /no row for S4aA260090/.test(u.error), snapshot(i.body) === doc, props(i) === store], [false, true, true, true]);
-  check('the identity check is unchanged code (the uploaded agenda is not used by it)', /else assertTdocListIdentity_\(data, cfg, context, use\);/.test(CODE) && !/uploadedAgenda/i.test(CODE.slice(CODE.indexOf('function assertTdocListIdentity_('), CODE.indexOf('\n}\n', CODE.indexOf('function assertTdocListIdentity_(')))), true);
+  check('the identity check is unchanged code (the uploaded agenda is not used by it)', /else assertTdocListIdentity_\(data, cfg, context, book\.unverified && use === 'update' \? 'read' : use\);/.test(CODE) && !/uploadedAgenda/i.test(CODE.slice(CODE.indexOf('function assertTdocListIdentity_('), CODE.indexOf('\n}\n', CODE.indexOf('function assertTdocListIdentity_(')))), true);
 }
 
 // ---------------------------------------------------------------- G

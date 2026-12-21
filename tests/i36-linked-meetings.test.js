@@ -605,7 +605,7 @@ console.log('K. What changed');
   check('the section has no year or TDoc prefix in its code (nothing inferred from them)', section.split('\n').filter((l) => !/^\s*(\/\/|\*)/.test(l)).filter((l) => /\b20(2|3)\d\b|S4a[A-Z]2\d/.test(l)), []);
   check('the hooks are in these released functions only', I36_CHANGED_FUNCTIONS, ['downloadAndGroupTdocs_', 'issue28SessionResolver_', 'updateRevisions_', 'updateRevisionsFast_', 'readPortalTdocListPageScope_', 'downloadAndProcessFromWeb', 'previewAdhocSessionRule', 'continuousUpdateForDocument_', 'continuousUpdateCore_', 'analyzeReportStatus', 'buildSkeletonWithTdocTables', 'enableAutomaticUpdatesForAddon']);
   check('ReportCreator.js: one menu item in the ad-hoc submenu, nothing else', [creatorWithoutIssue36(CREATOR).problems, (CREATOR.match(/openLinkedMeetings/g) || []).length], [[], 1]);
-  check('the identity of the report\'s own list is still assertTdocListIdentity_() (unchanged)', /else assertTdocListIdentity_\(data, cfg, context, use\);/.test(CODE), true);
+  check('the identity of the report\'s own list is still assertTdocListIdentity_() (unchanged)', /else assertTdocListIdentity_\(data, cfg, context, book\.unverified && use === 'update' \? 'read' : use\);/.test(CODE), true);
 }
 
 console.log(failures ? '\n' + failures + ' check(s) FAILED' : '\nall checks passed');

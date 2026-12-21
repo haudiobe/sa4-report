@@ -173,6 +173,8 @@ function loadCode(options) {
   vm.createContext(sandbox);
   vm.runInContext(fs.readFileSync(CODE_JS_PATH, 'utf8'), sandbox, { filename: 'Code.js' });
 
+  // As tests/helpers/load-code.js: no Portal TDoc list page in these suites, so a build takes the Excel export.
+  if (opts.requirePortalPage !== true && typeof sandbox.tdocListReadEstablishes_ === 'function') sandbox.tdocListReadEstablishes_ = () => false;
   return { sandbox, docProps, scriptProps };
 }
 

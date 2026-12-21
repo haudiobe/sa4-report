@@ -963,12 +963,12 @@ const AHG_REVISIONS_CREATOR_CHANGES = [
 const RESILIENT_LIST_SECTION_START = BAR + '// RESILIENT TDOC LIST (2026-12-20)\n' + BAR;
 const RESILIENT_LIST_SECTION_END = BAR + '// END OF RESILIENT TDOC LIST\n' + BAR;
 const RESILIENT_LIST_SECTION_FUNCTIONS = ['tdocListSourceMode_', 'resetTdocListSourceRun_', 'beginTdocListSourceRun_', 'discardTdocListSourceRun_', 'beginTdocListCall_', 'recordTdocListRead_', 'tdocListStateIsShared_',
-  'readExcelOnlyTdocList_', 'tdocListReadKey_', 'withTdocListWorkbook_', 'groupTdocListRows_', 'tdocListPageTimesFor_', 'readTdocListPage_', 'tdocListPageMeetingIds_', 'compareTdocListToPage_',
+  'tdocListReportIsAdhoc_', 'tdocListReadEstablishes_', 'tdocListUnverifiedRefusal_', 'assertLegacyTdocListVerified_', 'readExcelOnlyTdocList_', 'tdocListReadKey_', 'withTdocListWorkbook_', 'groupTdocListRows_', 'tdocListPageTimesFor_', 'readTdocListPage_', 'tdocListPageMeetingIds_', 'compareTdocListToPage_',
   'tdocListFieldText_', 'tdocListFieldConflicts_', 'tdocListSignature_', 'readTdocListExportHistory_', 'mergeTdocListExportHistory_', 'tdocListExportKnownForeign_',
   'encodeTdocListTime_', 'decodeTdocListTime_', 'unknownTdocListTime_', 'tdocListWorkbookMetadata_', 'tdocListPageRowsWithMetadata_', 'readTdocListSnapshot_', 'mergeTdocListSnapshot_',
   'writeTdocListSnapshot_', 'commitTdocListSources_', 'tdocListSnapshotRoom_', 'tdocListSnapshotValues_', 'tdocListSourceStatusText_', 'compactTdocListRead_', 'tdocListReadClass_', 'describeTdocListRead_', 'tdocListSourceRunWarnings_', 'tdocListSourceStatusLines_',
-  'tdocListRunSourceLabel_', 'readVerifiedTdocList_', 'stageTdocListSnapshot_', 'tdocSessionEvidenceUnknown_', 'diagnoseTdocListSources', 'previewTdocMetadataBackfill', 'tdocMetadataBackfillCandidates_', 'verifiedTdocListValues_'];
-const RESILIENT_LIST_CHANGED_FUNCTIONS = ['downloadAndGroupTdocs_', 'refreshRegistrationSessionColumn_', 'continuousUpdateCore_', 'buildSkeletonWithTdocTables', 'analyzeReportStatus', 'readMeetingTdocScope_', 'readTdocListWorkbook_'];
+  'tdocListRunSourceLabel_', 'readVerifiedTdocList_', 'recordAddonRunFailure_', 'addonRunWarnings_', 'addonRunProblemLines_', 'addonOtherProblemLines_', 'addonRunStatusLines_', 'stageTdocListSnapshot_', 'tdocSessionEvidenceUnknown_', 'diagnoseTdocListSources', 'previewTdocMetadataBackfill', 'tdocMetadataBackfillCandidates_', 'verifiedTdocListValues_'];
+const RESILIENT_LIST_CHANGED_FUNCTIONS = ['downloadAndProcessFromWeb', 'continuousUpdateForDocument_', 'runAddonScheduler_', 'showAddonSchedulerStatusForAddon', 'registerReportDocument_', 'downloadAndGroupLinkedTdocs_', 'downloadAndGroupTdocs_', 'refreshRegistrationSessionColumn_', 'continuousUpdateCore_', 'buildSkeletonWithTdocTables', 'analyzeReportStatus', 'readMeetingTdocScope_', 'readTdocListWorkbook_'];
 const RESILIENT_LIST_CREATOR_CHANGED_FUNCTIONS = ['describeUpdateReportNowFailure_'];
 const RESILIENT_LIST_LEDGER = require('./resilient-list-ledger.json');
 

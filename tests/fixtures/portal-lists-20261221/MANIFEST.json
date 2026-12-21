@@ -1,0 +1,51 @@
+{
+ "_meta": {
+  "purpose": "Real, read-only Portal responses of 2026-12-21, after MCC renamed meeting 87019 to \"MBS SWG post 138/2\" -- for tests/resilient-tdoc-list.test.js, section O. Same form as portal-lists-20261220, which stays as captured before the rename. Session cookies were not kept.",
+  "fetchedAt": "2026-12-21T07:26:42Z",
+  "notStoredAgain": {
+   "export 87018": "byte for byte the export of 2026-12-20 (xlsx-87018.json there)",
+   "export 86178 and export 84512": "one and the same file, byte for byte the export of 86178 of 2026-12-20 (xlsx-86178.json there)"
+  }
+ },
+ "files": {
+  "html-87018.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=87018",
+   "sha256OfOriginal": "6556aa01018083676235f918bf39c725abada20263fca15ecf9a046f44580fc2",
+   "bytes": 215309
+  },
+  "html-87019.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=87019",
+   "sha256OfOriginal": "d38b56c6e4474d0d4eded9ef43ace29dd924152141c2b3ae9667ed6a918f6de9",
+   "bytes": 140247
+  },
+  "html-84512.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=84512",
+   "sha256OfOriginal": "d6b01659b7caae9b590551bcafef47da9cbfcf5feb34ff9b0531b4bce722e898",
+   "bytes": 234524
+  },
+  "html-87027.html.gz": {
+   "source": "https://portal.3gpp.org/ngppapp/TdocList.aspx?meetingId=87027",
+   "sha256OfOriginal": "e0f7f2aea939be6f67b1137629d352aab874913160a11d6e80676b57cadaaa14",
+   "bytes": 229881
+  },
+  "xlsx-87019.json": {
+   "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=87019",
+   "sha256OfOriginal": "05fa8fe27e5b3e8271a323764adc1f133df10102bab107254c826553f2e45987",
+   "rows": 5
+  },
+  "xlsx-87027.json": {
+   "source": "https://portal.3gpp.org/ngppapp/GenerateDocumentList.aspx?meetingId=87027",
+   "sha256OfOriginal": "1004e52a256d9d73d0df83de9e8067c0fc99d278347338d212d340817a6132e8",
+   "rows": 35
+  },
+  "(export 87018, not stored again)": {
+   "sha256OfOriginal": "709c11448a0c7880efcad31e324c4422803ad8881d0f232ac11a802878518fa7"
+  },
+  "(export 86178, not stored again)": {
+   "sha256OfOriginal": "2d1abc4cee69e079e50ef1806f32c271aff32acbb1926668f91ae5446c043e7f"
+  },
+  "(export 84512, not stored again)": {
+   "sha256OfOriginal": "2d1abc4cee69e079e50ef1806f32c271aff32acbb1926668f91ae5446c043e7f"
+  }
+ }
+}
