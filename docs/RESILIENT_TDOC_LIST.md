@@ -275,6 +275,17 @@ this code, with the same result:
 - *Reallocations.* A row in Document Reallocations places new TDocs and those of a build. An update does not move a TDoc
   table that is already in the report; *Apply Document Reallocations* does.
 
+**Agenda items in Linked Meetings (2026-12-21).** The dialog said that items 2.4, 2.6 and 2.7 of 87019 did not exist in the
+copy, although their headings were there. It knew only the agenda stored by the last build (`PARSED_AGENDA`), which a copy
+made in Drive does not have. Updates and reallocations find an item by its heading. Now both count, in the preview, the
+mapping, the dialog and the update:
+
+- A heading counts when an update would place TDocs under it: not normal text, the number followed by a blank (not a tab),
+  above the Attendance section and the Disposition Summary. So linking never leads to a second heading.
+- An item without a heading and not in the stored agenda is still to be mapped or excluded by the owner.
+- A build uses the agenda it has just read, not the headings it is about to clear.
+- `diagnoseLinkedMeetingAgenda()` (script editor; writes nothing) shows the stored agenda, the headings and what is offered.
+
 **The MCC rename.** MCC confirmed that the duplicate name was unintentional and proposed the correction. Nothing here
 depends on it. Meetings are read, linked, checked and kept by meeting ID; a name is only shown. If the name changes
 between the preview and the linking, the preview has to be repeated. A meeting linked before the rename keeps the old name
@@ -431,7 +442,7 @@ For each report:
 
 ## Tests
 
-- `tests/resilient-tdoc-list.test.js`, sections A–P:
+- `tests/resilient-tdoc-list.test.js`, sections A–Q:
   - agreement (byte-identical to .39);
   - MBS 87018 and 87019 with the real fixtures (update, preview, link, 36 TDocs, reallocations, predecessors,
     idempotence);
@@ -465,7 +476,8 @@ For each report:
     86178 and 84512, one title and one file; 87027 with an export older than the page.
   - section P, the first validation on the disposable copy: the six e-mail cells and the reallocation reproduced on
     T-2026.10.39 and on this code; the notice after a completed update (shown, not raised; escaped; the update succeeds
-    without it; a refused or incomplete update stays an error).
+    without it; a refused or incomplete update stays an error);
+  - section Q, the agenda items of Linked Meetings, for a copied report and an existing one.
 - The fake Portals of the suites about other features serve no page, so `loadCode()` lets their builds take the export as
   before the 2026-12-21 rule, unless a suite asks for the rule (`requirePortalPage: true`, as this suite does).
 - Suites whose fakes serve no Portal page now see MEMBERSHIP NOT VERIFIED on every ad-hoc update (D2, D3).

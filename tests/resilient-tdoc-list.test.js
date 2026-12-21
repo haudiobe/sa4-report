@@ -20,6 +20,7 @@
  *   L., M.  owner decisions D1-D6 and their review; N.  owner decisions of 2026-12-21, the Portal defect and the MCC rename
  *   O.  the real responses of 2026-12-21, after the rename (tests/fixtures/portal-lists-20261221)
  *   P.  what the first validation on the disposable copy reported (2026-12-21)
+ *   Q.  the agenda items Linked Meetings knows, in a copied and in an existing report (2026-12-21)
  *   J.  what changed in Code.js and ReportCreator.js (ledger)
  *
  * Run: node tests/resilient-tdoc-list.test.js
@@ -1095,7 +1096,6 @@ console.log('O. Real responses after the MCC rename of 2026-12-21');
   check('87027: the same 35 TDocs, a workbook older than the page: conflict, the page decides', [c.verdict, c.rows, c.conflicts.map((x) => [x.tdoc, x.field, x.page, x.excel])], ['conflict', 35, [['S4aP260183', 'Revised to', 'S4aP270001', '']]]);
 }
 
-// ---------------------------------------------------------------- J
 // P. The first validation on the disposable MBS copy (2026-12-21): what it reported, reproduced on T-2026.10.39 and on this code.
 console.log('P. The primary validation of 2026-12-21: e-mail cells, a reallocation not applied, the notice');
 {
@@ -1188,6 +1188,78 @@ console.log('P. The primary validation of 2026-12-21: e-mail cells, a reallocati
   check('nothing to say: the update simply ends', [clean.error, clean.dialogs.length], ['', 0]);
 }
 
+// Q. Linking 87019 in the disposable copy (2026-12-21): "agenda items 2.4, 2.6 and 2.7 do not exist", with their headings in the document.
+console.log('Q. Linked Meetings: the agenda items of a copied and of an existing report');
+{
+  const FIX2 = path.join(__dirname, 'fixtures', 'portal-lists-20261221');
+  const NEW19 = { page: zlib.gunzipSync(fs.readFileSync(path.join(FIX2, 'html-87019.html.gz'))).toString('utf8'), book: JSON.parse(fs.readFileSync(path.join(FIX2, 'xlsx-87019.json'), 'utf8')) };
+  // What Configure Meeting stores: a copy made in Drive has only this, not what a build and the updates of the original stored.
+  const CONFIGURED = ['MEETING_ID', 'MEETING_TYPE', 'MEETING_NAME', 'MEETING_DATE', 'REPORT_SUFFIX', 'TDOC_LIST_URL', 'FTP_BASE', 'AGENDA_CSV_URL', 'MAILING_LIST', 'EMAIL_START_DATE', 'MEETING_TIME_ZONE'];
+  const headings = (r) => r.body._children.filter((c) => c.getType() !== 'TABLE' && c.getHeading && c.getHeading() !== 'NORMAL').map((c) => c.getText());
+  const under = (r, tdoc) => { let at = ''; let found = null; r.body._children.forEach((c) => { if (c.getType() !== 'TABLE') { const m = /^(\d+(?:\.\d+)*)(\s|$)/.exec(c.getText()); if (m && c.getHeading() !== 'NORMAL') at = m[1]; } else if (c.getRow(0).getCell(0).getText() === 'TDoc' && c.getRow(0).getCell(1).getText().split(' ')[0].trim() === tdoc) found = at; }); return found; };
+  const make = (copied) => { const r = linkedReport(); r.s.setLinkedMeetingsMarker_ = () => true; r.s.refreshLinkedMeetingsMarker_ = () => true; /* the fake has no named ranges */ r.portal.pages['87019'] = NEW19.page; r.portal.books['87019'] = NEW19.book; r.build();
+    if (copied) { Object.keys(r.docProps._store).filter((k) => CONFIGURED.indexOf(k) === -1).forEach((k) => r.docProps.deleteProperty(k)); }
+    const u = r.update(); if (!u.success) throw new Error(u.error); return r; };
+  const preview = (r) => r.exec(() => r.s.previewLinkedMeeting('87019'));
+  const accept = (r, p, map) => r.exec(() => r.s.acceptLinkedMeeting('87019', p.token, { duplicates: {}, agendaMap: map || {}, background: 'confirmed' }));
+  const FIVE = ['S4aI270001', 'S4aI270002', 'S4aI270003', 'S4aI270004', 'S4aI270005'];
+  const items = {}; { const s = report({}).s; s.parsePortalTdocListPage_(NEW19.page).rows.forEach((x) => { items[x.tdoc] = x.agendaItem; }); }
+  check('(the evidence: the five TDocs of 87019 are under 2.4, 2.6 and 2.7)', Array.from(new Set(FIVE.map((t) => items[t]))).sort(), ['2.4', '2.6', '2.7']);
+
+  // The defect, with the released rule: only the stored agenda.
+  const old = make(true);
+  old.s.linkedReportItemsWithHeadings_ = () => old.s.linkedReportAgendaItems_(old.docProps.getProperty('PARSED_AGENDA'), {});
+  const pOld = preview(old);
+  check('as released, in a copy: the three items "do not exist" and nothing is offered, with their headings in the document; the link is refused',
+    [pOld.ok, pOld.unmapped.map((u) => u.item), pOld.reportItems, ['2.4', '2.6', '2.7'].every((n) => headings(old).some((h) => h.indexOf(n + ' ') === 0)), /Map agenda item 2\.4/.test(accept(old, pOld).error)], [true, ['2.4', '2.6', '2.7'], [], true, true]);
+
+  [['a copied report (no stored agenda)', true], ['an existing report', false]].forEach(([name, copied]) => {
+    const r = make(copied); const doc = snapshot(r.body); const before = headings(r); const stored = JSON.stringify(r.docProps._store);
+    const p = preview(r);
+    check(name + ': every item of 87019 is recognized, nothing to map; the preview changes nothing',
+      [r.docProps.getProperty('PARSED_AGENDA') === null, p.ok, p.error, p.unmapped, ['2.4', '2.6', '2.7'].every((n) => p.reportItems.indexOf(n) !== -1), p.counts.tdocs, snapshot(r.body) === doc, JSON.stringify(r.docProps._store) === stored], [copied, true, '', [], true, 5, true, true]);
+    const ok = accept(r, p);
+    const saved = JSON.parse(r.docProps.getProperty('LINKED_MEETINGS')).sources[0];
+    check('... linked without a mapping, the document as it was', [ok.ok, saved.meetingId, saved.agendaMap, snapshot(r.body) === doc], [true, '87019', {}, true]);
+    const u = r.update(); const after = snapshot(r.body); const u2 = r.update();
+    check('... the update places the five TDocs under those headings: 36 in all, no heading added, changed or moved; a second update changes nothing',
+      [u.success, u.linkedSkipped || [], r.order().length, FIVE.map((t) => under(r, t)), headings(r), u2.success, snapshot(r.body) === after], [true, [], 36, FIVE.map((t) => items[t]), before, true, true]);
+    const data = r.exec(() => r.s.linkedMeetingsData());
+    check('... the dialog offers the items of the report', ['2.4', '2.6', '2.7'].every((n) => data.reportItems.indexOf(n) !== -1), true);
+  });
+
+  // Only what an update would really find.
+  const n = make(true);
+  const p24 = n.body._children.filter((c) => c.getType() !== 'TABLE' && /^2\.4 /.test(c.getText()))[0]; const title = p24.getText();
+  p24.setText('2.4\t' + title.slice(4));
+  check('a heading an update does not find (a tab after the number) is not recognized: no second heading is created for it', [preview(n).unmapped.map((u) => u.item), n.exec(() => n.s.findAgendaSectionEndIndex_(n.body, '2.4'))], [['2.4'], -1]);
+  p24.setText(title);
+  const p27 = n.body._children.filter((c) => c.getType() !== 'TABLE' && /^2\.7 /.test(c.getText()))[0]; p27.setHeading('NORMAL');
+  const pn = preview(n);
+  check('normal text "2.7 ..." is no heading: still to be mapped, and the items to map to are offered', [pn.unmapped.map((u) => u.item), pn.reportItems.indexOf('2.6') !== -1], [['2.7'], true]);
+  const count = headings(n).length;
+  const mapped = accept(n, pn, { '2.7': '2.6' }); const um = n.update();
+  check('... mapped by the owner to an item known only by its heading: placed there, no heading created', [mapped.ok, um.success, um.linkedSkipped || [], headings(n).length, under(n, 'S4aI270005') === '2.6' && items.S4aI270005 === '2.7'], [true, true, [], count, true]);
+
+  const e = make(false); const body = e.body;
+  check('the stored agenda cannot be read: the headings', (() => { e.docProps.setProperty('PARSED_AGENDA', '{broken'); return preview(e).unmapped; })(), []);
+  const items2 = () => Object.keys(e.exec(() => e.s.agendaHeadingItems_(body)));
+  e.exec(() => { body.appendParagraph(e.s.ADHOC_ATTENDANCE_HEADING_ || 'Attendance').setHeading('HEADING1'); body.appendParagraph('9.9 Below the attendance').setHeading('HEADING2'); });
+  check('a numbered heading below the Attendance section is not an agenda item', items2().indexOf('9.9'), -1);
+
+  // A build clears the document: its old headings do not count, the agenda just read does.
+  const b = make(true); accept(b, preview(b));
+  const seen = []; const orig = b.s.agendaHeadingItems_; b.s.agendaHeadingItems_ = (x) => { seen.push(1); return orig(x); };
+  b.build();
+  check('a build does not take the headings it is about to clear; the five TDocs are placed by its agenda', [seen.length, FIVE.every((t) => under(b, t) === items[t])], [0, true]);
+
+  const g = make(true); const was = snapshot(g.body); const props = JSON.stringify(g.docProps._store);
+  const text = g.exec(() => g.s.diagnoseLinkedMeetingAgenda());
+  check('diagnoseLinkedMeetingAgenda(): says that no agenda is stored and which headings count; writes nothing',
+    [/PARSED_AGENDA\): NONE/.test(text), /"2\.4 /.test(text) && /"2\.6 /.test(text) && /"2\.7 /.test(text), /offered by Linked Meetings…: .*2\.4.*2\.6.*2\.7/.test(text), snapshot(g.body) === was, JSON.stringify(g.docProps._store) === props], [true, true, true, true, true]);
+}
+
+// ---------------------------------------------------------------- J
 console.log('J. What changed (ledger)');
 {
   check('the take-out finds every change exactly once', BEFORE.problems, []);
@@ -1200,7 +1272,8 @@ console.log('J. What changed (ledger)');
   check('ReportCreator.js: one change, in updateReportNow (with its notice)', [creator.problems, names(CREATOR).filter((n) => bodyOf(CREATOR, n) !== bodyOf(creator.code, n)), names(creator.code).filter((n) => names(CREATOR).indexOf(n) === -1)], [[], RESILIENT_LIST_CREATOR_CHANGED_FUNCTIONS, []]);
   check('untouched: the identity guard, the page parser, the workbook download, the linked identity and merge',
     ['evaluateTdocListIdentity_', 'assertTdocListIdentity_', 'tdocListAnchorFor_', 'chooseTdocListAnchor_', 'parsePortalTdocListPage_', 'portalTdocListPageRows_', 'downloadTdocListXlsx_',
-      'assertLinkedSourceIdentity_', 'evaluateLinkedSourceIdentity_', 'mergeLinkedTdocGroups_', 'linkedMeetingPreview_', 'readPortalTdocListPageScope_'].filter((n) => bodyOf(CODE, n) !== bodyOf(BEFORE.code, n)), []);
+      'assertLinkedSourceIdentity_', 'evaluateLinkedSourceIdentity_', 'mergeLinkedTdocGroups_', 'readPortalTdocListPageScope_'].filter((n) => bodyOf(CODE, n) !== bodyOf(BEFORE.code, n)), []);
+  check('linkedMeetingPreview_(): one line, the agenda items of the report', bodyOf(CODE, 'linkedMeetingPreview_').replace('linkedReportItemsWithHeadings_(context, {})', "linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {})") === bodyOf(BEFORE.code, 'linkedMeetingPreview_'), true);
   check('the version: 2.33.0', /\* Version: 2\.33\.0 \(2026-12-20\)/.test(CODE), true);
 }
 

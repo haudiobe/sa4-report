@@ -47,7 +47,8 @@ A record holds:
      they do when a download fails.
 2. **Nothing inferred** from a year or a TDoc prefix. The section has no year or prefix in its code; a test checks
    this.
-3. **Agenda.** The report has one agenda: PARSED_AGENDA plus the items of the primary list (as before). A linked
+3. **Agenda.** The report has one agenda: PARSED_AGENDA plus the items of the primary list (as before),
+   and, since 2.33.0, the agenda headings the document has (docs/RESILIENT_TDOC_LIST.md § Agenda items). A linked
    TDoc is placed under its list's agenda item only if the report has that item, or under the item its `agendaMap`
    names. An item with neither is **skipped and noted** (log and provenance `skipped`). No heading is ever created
    or reordered from a linked list.

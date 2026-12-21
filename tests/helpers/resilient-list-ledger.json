@@ -75,6 +75,26 @@
   [
    "    lines.push('Registered: ' + registryEntry.registeredAt);\n    // Owner decision 2026-12-21: failed or overdue background updates (RESILIENT TDOC LIST section).\n    addonRunProblemLines_(registryEntry, Date.now()).forEach(function (line) { lines.push(line); });\n  }\n  addonOtherProblemLines_(documentId, Date.now()).forEach(function (line) { lines.push(line); });\n",
    "    lines.push('Registered: ' + registryEntry.registeredAt);\n  }\n"
+  ],
+  [
+   "  // Resilient TDoc list (2026-12-21): the headings the document has count too, not for a build, which clears them (RESILIENT TDOC LIST section).\n  const reportItems = use === 'build' ? linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), primary) : linkedReportItemsWithHeadings_(context, primary, linkedTargetItems_(additional));\n  const merged = mergeLinkedTdocGroups_(primary, additional, reportItems, decisions);\n",
+   "  const merged = mergeLinkedTdocGroups_(primary, additional, linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), primary), decisions);\n"
+  ],
+  [
+   "  const reportItems = linkedReportItemsWithHeadings_(context, {});\n",
+   "  const reportItems = linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {});\n"
+  ],
+  [
+   "    const items = linkedReportItemsWithHeadings_(null, {});\n",
+   "    const items = linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {});\n"
+  ],
+  [
+   "  out.reportItems = Object.keys(linkedReportItemsWithHeadings_(null, {})).sort();\n",
+   "  out.reportItems = Object.keys(linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {})).sort();\n"
+  ],
+  [
+   "    return !(String(target) in linkedReportItemsWithHeadings_(context, {}, [String(target)]));\n",
+   "    return !JSON.parse(getReportStateStore_(context).getProperty('PARSED_AGENDA') || '[]').some(function (x) { return String(x.number) === String(target); });\n"
   ]
  ],
  "creator": [

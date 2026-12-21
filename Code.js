@@ -34717,7 +34717,7 @@ function linkedSkipStillOpen_(entry, map, context) {
   const target = (map || {})[entry.item];
   if (target === 'exclude') return false;
   try {
-    return !JSON.parse(getReportStateStore_(context).getProperty('PARSED_AGENDA') || '[]').some(function (x) { return String(x.number) === String(target); });
+    return !(String(target) in linkedReportItemsWithHeadings_(context, {}, [String(target)]));
   } catch (e) {
     return true;
   }
@@ -35833,7 +35833,9 @@ function downloadAndGroupLinkedTdocs_(cfg, context, reallocationsSnapshot, use) 
   });
   const primary = downloadAndGroupTdocs_(cfg, context, reallocations, use, { primary: true });
   const decisions = loadJsonObject_(store.getProperty(LINKED_DUPLICATES_KEY_));
-  const merged = mergeLinkedTdocGroups_(primary, additional, linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), primary), decisions);
+  // Resilient TDoc list (2026-12-21): the headings the document has count too, not for a build, which clears them (RESILIENT TDOC LIST section).
+  const reportItems = use === 'build' ? linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), primary) : linkedReportItemsWithHeadings_(context, primary, linkedTargetItems_(additional));
+  const merged = mergeLinkedTdocGroups_(primary, additional, reportItems, decisions);
   if (!merged.ok) {
     const error = linkedMeetingsError_(merged.error + ' -- nothing was changed');
     error.undecided = merged.undecided;
@@ -36069,7 +36071,7 @@ function linkedMeetingPreview_(meetingId, context) {
   const linkedOf = {};
   Object.keys(groups).forEach(function (item) { groups[item].tdocs.forEach(function (td) { const n = linkedEntryTdoc_(td); listTdocs.push(n); byItem[item] = (byItem[item] || 0) + 1; linkedOf[n] = td; }); });
   const reportTdocs = linkedReportTableTdocs_(context);
-  const reportItems = linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {});
+  const reportItems = linkedReportItemsWithHeadings_(context, {});
   // Duplicates: against the report's TDoc tables and the other linked sources' provenance.
   const provenance = loadJsonObject_(store.getProperty(LINKED_TDOC_SOURCES_KEY_)).tdocs || {};
   // Where each number is now: the report's tables, and the live list of every meeting already in the report. A number in two
@@ -36319,7 +36321,7 @@ function mapLinkedAgendaItems(mapping) {
   try {
     const store = getReportStateStore_(null);
     const config = readLinkedMeetings_(null);
-    const items = linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {});
+    const items = linkedReportItemsWithHeadings_(null, {});
     let n = 0;
     // An agenda item of the report's agenda (no prototype names). An item only the report's own TDoc list has is not offered.
     const known = function (target) { return target in items; };
@@ -36377,7 +36379,7 @@ function linkedMeetingsData() {
   out.skipped = linkedSkippedForStatus_(null);
   out.skippedTotal = linkedSkippedSummary_(null).total;
   out.markMissing = linkedMeetingsMarkerMissing_(null);
-  out.reportItems = Object.keys(linkedReportAgendaItems_(store.getProperty('PARSED_AGENDA'), {})).sort();
+  out.reportItems = Object.keys(linkedReportItemsWithHeadings_(null, {})).sort();
   return out;
 }
 
@@ -37676,6 +37678,85 @@ function verifiedTdocListValues_(url) {
     Logger.log('TDoc list sources: ' + e.message + '; the Excel export is read alone.');
     return null;
   }
+}
+
+// ---------------------------------------------------------------- linked meetings: the agenda items the report has
+
+/**
+ * The agenda items the document itself has a heading for, { item: heading text }: exactly the headings an update and
+ * Apply Reallocations find (findAgendaSectionEndIndex_(): not normal text; the number, alone or followed by a blank),
+ * up to the Attendance section or the Disposition Summary. Read-only.
+ */
+function agendaHeadingItems_(body) {
+  const items = Object.create(null);
+  const count = body.getNumChildren();
+  for (let i = 0; i < count; i++) {
+    const child = body.getChild(i);
+    if (child.getType() !== DocumentApp.ElementType.PARAGRAPH) continue;
+    const p = child.asParagraph();
+    if (p.getHeading() === DocumentApp.ParagraphHeading.NORMAL) continue;
+    const text = p.getText().trim();
+    if (text === ADHOC_ATTENDANCE_HEADING_ || isDispositionSummaryHeadingText_(text)) break;
+    const n = agendaNumberOfHeadingText_(text);
+    if (n && !(n in items) && (text === n || text.indexOf(n + ' ') === 0)) items[n] = text;
+  }
+  return items;
+}
+
+/**
+ * The agenda items of the report for its linked meetings, { item: true }: those of linkedReportAgendaItems_() and those the
+ * document has a heading for. The stored agenda (PARSED_AGENDA) alone is not enough: only a build writes it, and a copy of
+ * a report made in Drive has none of the original's properties (found on the MBS copy, 2026-12-21). With `needed` (item
+ * numbers) the document is read only when one of them is not known without it. Not for a build, which clears the headings.
+ */
+function linkedReportItemsWithHeadings_(context, primaryGroups, needed) {
+  const items = linkedReportAgendaItems_(getReportStateStore_(context).getProperty('PARSED_AGENDA'), primaryGroups);
+  if (needed && needed.every(function (n) { return n in items; })) return items;
+  Object.keys(agendaHeadingItems_(getReportBody_(context))).forEach(function (n) { items[n] = true; });
+  return items;
+}
+
+/** The items of the report the TDocs of the linked sources are placed under ([{ groups, agendaMap }], as mergeLinkedTdocGroups_() maps them). Pure. */
+function linkedTargetItems_(additional) {
+  const out = Object.create(null);
+  (additional || []).forEach(function (src) {
+    const map = src.agendaMap || {};
+    Object.keys(src.groups || {}).forEach(function (item) {
+      const target = Object.prototype.hasOwnProperty.call(map, item) ? String(map[item]) : item;
+      if (target !== 'exclude') out[target] = true;
+    });
+  });
+  return Object.keys(out);
+}
+
+/**
+ * Script editor, writes nothing: which agenda items Linked Meetings… knows in this report, and from where -- the agenda
+ * stored by the last build, and the headings of the document. Returns and logs the text.
+ */
+function diagnoseLinkedMeetingAgenda() {
+  const store = getReportStateStore_(null);
+  const doc = currentReportDocument_();
+  const lines = ['LINKED MEETINGS: AGENDA ITEMS OF THE REPORT (read-only)'];
+  const stored = store.getProperty('PARSED_AGENDA');
+  let state = 'stored agenda of the last build (PARSED_AGENDA): ';
+  if (stored === null || stored === undefined || stored === '') state += 'NONE -- normal for a copy made in Drive, or a report never built here';
+  else { try { const a = JSON.parse(stored); state += Array.isArray(a) ? a.length + ' item(s): ' + a.map(function (x) { return x && x.number; }).join(', ') : 'NOT USABLE (no list)'; } catch (e) { state += 'NOT USABLE (' + e.message + ')'; } }
+  lines.push(state);
+  let uploaded = '';
+  try { uploaded = uploadedAgendaInEffect_(store) ? 'in use' : 'not in use'; } catch (e) { uploaded = 'not readable (' + e.message + ')'; }
+  lines.push('uploaded agenda (Excel): ' + uploaded + '; agenda TDoc: ' + (store.getProperty('AGENDA_TDOC') || '(none)') + '; agenda.csv: ' + (store.getProperty('AGENDA_CSV_URL') || '(none)'));
+  try { const tabs = doc.getTabs(); lines.push('document tabs: ' + tabs.length + (tabs.length > 1 ? ' (' + tabs.map(function (t) { return '"' + t.getTitle() + '"'; }).join(', ') + ') -- the report is read from the same tab as by every update' : '')); } catch (e) { lines.push('document tabs: not readable here'); }
+  const body = getReportBody_(null);
+  const found = agendaHeadingItems_(body);
+  lines.push('headings an update can place TDocs under: ' + Object.keys(found).length);
+  Object.keys(found).sort(compareAgendaNumbers_).forEach(function (n) { lines.push('  "' + found[n].slice(0, 90) + '"'); });
+  const known = linkedReportAgendaItems_(stored, {});
+  const only = function (a, b) { return Object.keys(a).filter(function (n) { return !(n in b); }).sort(compareAgendaNumbers_).join(', ') || '(none)'; };
+  lines.push('only as heading: ' + only(found, known), 'only in the stored agenda: ' + only(known, found));
+  lines.push('offered by Linked Meetings…: ' + (Object.keys(linkedReportItemsWithHeadings_(null, {})).sort(compareAgendaNumbers_).join(', ') || '(NONE)'));
+  const text = lines.join('\n');
+  Logger.log(text);
+  return text;
 }
 
 // =========================================================
